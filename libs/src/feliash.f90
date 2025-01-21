@@ -258,77 +258,6 @@ subroutine get_V_delta_nsoc_flex(chi,Smat,Cmat,Nk,Nw,Nchi,sw_pair)
   end do wloop
 end subroutine get_V_delta_nsoc_flex
 
-subroutine get_V_delta_soc_flex(chi,Vmat,Nk,Nw,Nchi)
-  use,intrinsic:: iso_fortran_env, only:int64,real64,int32
-  implicit none
-  integer(int64),intent(in):: Nk,Nw,Nchi
-  real(real64),intent(in),dimension(Nchi,Nchi):: Vmat
-  complex(real64),intent(inout),dimension(Nk,Nw,Nchi,Nchi):: chi
-
-  integer(int32) i,j,l,m,n,info
-  integer(int32),dimension(Nchi):: ipiv
-  complex(real64),dimension(Nchi,Nchi):: cmat1,cmat2,cmat3
-  complex(real64),dimension(2*Nchi):: work
-
-  wloop:do j=1,Nw
-     qloop:do i=1,Nk
-        !$omp parallel
-        !$omp workshare
-        cmat1(:,:)=0.0d0
-        !$omp end workshare
-        !$omp do private(m,n)
-        do l=1,Nchi
-           do m=1,Nchi
-              do n=1,Nchi
-                 cmat1(m,l)=cmat1(m,l)+chi(i,j,m,n)*Vmat(n,l) !-chi0V
-              end do
-           end do
-        end do
-        !$omp end do
-        !$omp workshare
-        cmat2(:,:)=cmat1(:,:) !chi0V
-        !$omp end workshare
-        !$omp do 
-        do l=1,Nchi
-           cmat1(l,l)=cmat1(l,l)+1.0d0 !I-chi0V
-        end do
-        !$omp end do
-        !$omp end parallel
-        call zgetrf(Nchi,Nchi,cmat1,Nchi,ipiv,info)
-        call zgetri(Nchi,cmat1,Nchi,ipiv,work,2*Nchi,info)
-        !$omp parallel
-        !$omp workshare
-        cmat3(:,:)=0.0d0
-        !$omp end workshare
-        !$omp do private(m,n)
-        do l=1,Nchi
-           do m=1,Nchi
-              do n=1,Nchi
-                 cmat3(m,l)=cmat3(m,l)+cmat1(m,n)*cmat2(n,l) !(1-chi0V)^-1chi0V
-              end do
-           end do
-        end do
-        !$omp end do
-        !$omp workshare
-        cmat2(:,:)=-Vmat(:,:)
-        !$omp end workshare
-        !$omp do private(m,n)
-        do l=1,Nchi
-           do m=1,Nchi
-              do n=1,Nchi
-                 cmat2(m,l)=cmat2(m,l)+Vmat(m,n)*cmat3(n,l)
-              end do
-           end do
-        end do
-        !$omp end do
-        !$omp workshare
-        chi(i,j,:,:)=cmat2(:,:)
-        !$omp end workshare
-        !$omp end parallel
-     end do qloop
-  end do wloop
-end subroutine get_V_delta_soc_flex
-
 subroutine mkfk_trs_nsoc(fk,Gk,delta,invk,Nkall,Nk,Nw,Norb)
   !
   !>calculate linearized anomalous green function Fk with TRS
@@ -563,7 +492,7 @@ subroutine get_initial_delta(delta,uni,kmap,invk,Nkall,Nk,Nw,Norb,Nx,Ny,Nz,gap_s
      delta(:,:,:,:)=0.0d0
      !$omp end workshare
      do l=1,Norb
-        do m=1,Norb
+        do m=l,Norb
            !$omp do private(i,n)
            do i=1,Nkall
               if(invk(2,i)==0)then
@@ -581,6 +510,17 @@ subroutine get_initial_delta(delta,uni,kmap,invk,Nkall,Nk,Nw,Norb,Nx,Ny,Nz,gap_s
            do j=2,Nw
               do i=1,Nkall
                  delta(i,j,m,l)=delta(i,1,m,l)
+              end do
+           end do
+           !$omp end do
+           !$omp do private(i,j)
+           do j=1,Nw
+              do i=1,Nkall
+                 if(l/=m)then
+                    delta(i,j,l,m)=conjg(delta(i,j,m,l))
+                 else
+                    delta(i,j,l,l)=dble(delta(i,j,l,l))
+                 end if
               end do
            end do
            !$omp end do
