@@ -19,7 +19,7 @@
 #Slurm settings
 #SBATCH -p <partition>
 #SBATCH -J job_name
-#SBATCH -c 20
+#SBATCH -c 16
 #SBATCH -o out.o
 #SBATCH -e out.o
 
