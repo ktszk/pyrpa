@@ -34,6 +34,7 @@ subroutine ckchi_soc_impl(chi,Vmat,kmap,invk,Nk,Nkall,Nchi,Nw,maxchi0_out)
   !!@param        Vmat,in: bare spin-orbital interaction
   !!@param maxchi0_out,out: the largest eigenvalue found
   use,intrinsic:: iso_c_binding, only:c_int64_t,c_double,c_int32_t
+  use ferror
   implicit none
   integer(c_int64_t),intent(in):: Nk,Nkall,Nchi,Nw
   integer(c_int64_t),intent(in),dimension(3,Nkall):: kmap,invk
@@ -68,7 +69,7 @@ subroutine ckchi_soc_impl(chi,Vmat,kmap,invk,Nk,Nkall,Nchi,Nw,maxchi0_out)
      !$omp end do
      !$omp end parallel
      call zgeev('N','N',Nchi_i,chi0,Nchi_i,eigc,tmp1,Nchi_i,tmp,Nchi_i,work,lwork,rwork,info)
-     if(info/=0)then; print*,'zgeev failed: info=',info; stop; end if
+     if(info/=0)then; print*,'zgeev failed: info=',info; call ferr_set('ckchi_soc: zgeev of chi0 V failed'); return; end if
      maxchi0=maxval(dble(eigc))
      if(maxchi0>maxchi02)then
         chik=i
@@ -305,6 +306,7 @@ subroutine get_chis_chic_soc(chic,chiszz,chispm,chisxx,chisyy,chi,Vmat,orb_list,
   !>   chic  : s1=s2, s3=s4, all with +           (x 1/2)
   !> With spin-rotation symmetry <S^+S^+> = 0 and chispm = 2 chiszz, so chisxx = chisyy = chiszz.
   use,intrinsic:: iso_c_binding, only:c_int64_t,c_double,c_int32_t
+  use ferror
   implicit none
   integer(c_int64_t),intent(in):: Nk,Nw,Nchi,Norb
   integer(c_int64_t),intent(in),dimension(Nchi,2):: olist
@@ -327,7 +329,7 @@ subroutine get_chis_chic_soc(chic,chiszz,chispm,chisxx,chisyy,chi,Vmat,orb_list,
         cmat1(l,l)=cmat1(l,l)+1.0d0 !I-chi0V
      end do
      call zgesv(Nchi,Nchi,cmat1,Nchi,ipiv,cmat2,Nchi,info) !(I-chi0V)X=chi0 -> cmat2=(I-chi0V)^-1chi0
-     if(info/=0)then; print*,'zgesv failed: info=',info; stop; end if
+     if(info/=0)then; print*,'zgesv failed: info=',info; call ferr_set('get_chis_chic_soc: zgesv failed (singular 1 - chi0 V)'); return; end if
      do l=1,Nchi
         do m=1,Nchi
            if(slist(olist(l,1))==slist(olist(m,1)) .and. slist(olist(l,2))==slist(olist(m,2)))then

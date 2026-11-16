@@ -13,7 +13,9 @@ Functions are organized in submodules by physical topic:
   _eilenberger  : Quasiclassical Eilenberger / Riccati trajectory hot loops
   _grid         : Bilinear grid sampling and the Abrikosov LLL order parameter (vortex lattice)
   _freq         : Frequency grid of the convolution kernels (uniform Matsubara / IR basis)
+A kernel that cannot go on raises FortranError (a RuntimeError) instead of stopping the process.
 """
+from ._loader import FortranError as FortranError   # re-exported: flibs.FortranError
 from ._hamiltonian import *
 from ._green import *
 from ._susceptibility import *

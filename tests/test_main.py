@@ -72,6 +72,39 @@ def test_eilenberger_wannier_fs_lies_on_fixed_mu():
     assert np.max(np.abs(eig[:, 0]-(-0.4))) < 0.006
 
 
+def test_gap_function_passes_the_gap_symmetry():
+    """option 16 without SOC rebuilds Delta(-k) and F(-k) with the parity of gap_sym, so the
+    triplet sign has to reach output_Fk (it used to fall back to the default gap_sym=0)."""
+    s = _setup()
+    with mock.patch.multiple(app, sw_soc=False, gap_sym=-1, sw_self=False), \
+         mock.patch.object(app.plibs, 'output_Fk', return_value=None) as out:
+        app.run_gap_function(s)
+    assert out.call_args.kwargs['gap_sym'] == -1
+
+
+def test_fermi_2d_colours_the_contour_at_its_physical_k():
+    """The 2D cut is taken with the hoppings rotated by RotMat, so a contour point k sits at
+    the physical k RotMat; the velocity colour must be evaluated there with the unrotated
+    model, not at k itself."""
+    rvec = np.array([(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)], dtype=float)
+    ham_r = -np.array([1.0] * 4 + [0.3] * 2, dtype=complex).reshape(-1, 1, 1)
+    avec = np.diag([3.0, 3.0, 5.0])
+    s = app.Setup(rvec=rvec, ham_r=ham_r, S_r=[], Norb=1, plist=np.ones(1), avec=avec,
+                  Arot=np.eye(3), mu=-2.0)
+    rot = np.array([[0., 0., 1.], [0., 1., 0.], [1., 0., 0.]])     # cut normal to a1
+    with mock.patch.multiple(app, Nx=48, kz=0.0, color_option=app.ColorMode.VELOCITY), \
+         mock.patch.object(app, 'RotMat', rot, create=True), \
+         mock.patch.object(app.plots, 'plot_FS') as plot:
+        app.run_fermi_2d(s)
+    colors, klist = plot.call_args.args[:2]
+    got = np.concatenate([c for cc in colors for c in cc])
+    kphys = np.concatenate([k for kk in klist for k in kk]).dot(rot)
+    eig, uni = app.plibs.get_eigs(kphys, ham_r, [], rvec)
+    v = app.flibs.get_veloc(kphys, ham_r, rvec, app.ihbar*avec.T, uni, [], eig)[:, 0, :]
+    want = np.sqrt((v ** 2).sum(axis=1))
+    assert np.abs(got - want).max() < 1.0e-6 * want.max()
+
+
 if __name__ == '__main__':
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import _tools

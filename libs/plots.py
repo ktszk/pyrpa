@@ -175,7 +175,9 @@ def plot_band(eig: np.ndarray, spl: np.ndarray, xlabel: list, xticks: list, uni:
         plt.gca().add_collection(lc)
     for x in xticks[1:-1]:
         plt.axvline(x, ls='-', lw=0.25, color='black')
-    plt.ylim(eig.min()*1.1, eig.max()*1.1)
+    lo, hi = float(eig.min()), float(eig.max())
+    pad = 0.05*(hi-lo) if hi > lo else 1.0
+    plt.ylim(lo-pad, hi+pad)
     plt.xlim(0, spl.max())
     plt.axhline(0., ls='--', lw=0.25, color='black')
     plt.xticks(xticks, xlabel)

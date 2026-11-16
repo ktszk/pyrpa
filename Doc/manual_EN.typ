@@ -587,7 +587,7 @@ orbitals. `imp_V` is a local matrix perturbation of $H$, not of $S$.
 
 == option=22: CPA Conductivity / Spectrum (`SIGMA_CPA`)
 
-Solves the Coherent Potential Approximation (CPA) self-consistency for an alloy and outputs both the real-frequency spectral function (`cpa_spectrum.png`) and the Matsubara self-energy (`sigma.bin`, `self_en.npz`). The concentration and the on-site level shift are passed as fixed values (`x_cpa=0.5`, `VB_shift=1.0` eV) in the `calc_cpa` call of `main.py`; edit that line to change them.
+Solves the Coherent Potential Approximation (CPA) self-consistency for an alloy and outputs the real-frequency spectral function (`cpa_spectrum.png`). With `sw_out_self=True` it also solves the Matsubara self-energy and writes it as a FLEX seed (`sigma.bin`, `self_en.npz`); these replace the FLEX files of the working directory, so they are not written otherwise. The concentration and the on-site level shift are passed as fixed values (`x_cpa=0.5`, `VB_shift=1.0` eV) in the `calc_cpa` call of `main.py`; edit that line to change them.
 
 `x_cpa` is the concentration of the shifted species. For MLO input the CPA medium
 uses $(z+mu) S(k)-H(k)-Sigma(z)$ and the spectrum uses $-"Im" "tr"(S G) \/ pi$.

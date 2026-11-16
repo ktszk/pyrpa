@@ -6,7 +6,7 @@ import numpy as np
 # Public API of this submodule; keeps `from ._x import *` in __init__.py from
 # re-exporting numpy, scipy, ctypes and the sibling packages imported above.
 __all__ = [
-    'i64', 'dbl', 'c_array', 'f_array'
+    'i64', 'dbl', 'c_array', 'f_array', 'FortranError'
 ]
 
 # Resolve lib path relative to this file so import works from any current working directory.
@@ -100,7 +100,39 @@ def _gfortran_runtime_env(path: pathlib.Path) -> None:
         os.environ.setdefault("GFORTRAN_UNBUFFERED_PRECONNECTED", "y")
 
 
-def _load_library() -> np.ndarray:
+class FortranError(RuntimeError):
+    """A Fortran kernel gave up (singular matrix, unusable input, ...) and returned instead of stopping."""
+
+
+_ERR_LEN = 512
+_err_code = ctypes.c_int64(0)
+_err_buf = ctypes.create_string_buffer(_ERR_LEN)
+_err_len = ctypes.c_int64(_ERR_LEN)
+
+
+def _raise_on_error(result: object, func: object, args: tuple) -> object:
+    """ctypes errcheck of every library call: the kernels record a failure in the module ferror
+    (fmod.f90) and return, and it is turned into a FortranError here, so that a failing kernel
+    raises in Python instead of ending the process with a STOP."""
+    _ferr_fetch(ctypes.byref(_err_code), _err_buf, ctypes.byref(_err_len))
+    if _err_code.value:
+        msg = _err_buf.value.decode(errors='replace').strip()
+        # the message names the routine that failed; add the entry point when that was a callee
+        raise FortranError(msg if msg.startswith(func.__name__) else f"{func.__name__}: {msg}")
+    return result
+
+
+class _CheckedCDLL(ctypes.CDLL):
+    """CDLL whose functions all carry the _raise_on_error check (set when first looked up)."""
+
+    def __getattr__(self, name: str) -> object:
+        func = super().__getattr__(name)
+        if name != "ferr_fetch":
+            func.errcheck = _raise_on_error
+        return func
+
+
+def _load_library() -> ctypes.CDLL:
     """Pick the fastest libfmod the current CPU can run.
 
     `make auto` builds one libfmod_<target>.so per distinct CPU type found in the
@@ -113,12 +145,16 @@ def _load_library() -> np.ndarray:
     stems = sorted(p.stem for p in _LIB_DIR.glob("libfmod*.so"))
     for name in _select_library(stems, _cpu_flags()):
         _gfortran_runtime_env(_LIB_DIR / f"{name}.so")
-        return np.ctypeslib.load_library(name, str(_LIB_DIR))
+        return _CheckedCDLL(str(_LIB_DIR / f"{name}.so"))
     # Nothing usable found by name; let load_library raise a clear error.
     return np.ctypeslib.load_library("libfmod", str(_LIB_DIR))
 
 
 _lib = _load_library()
+_ferr_fetch = _lib.ferr_fetch
+_ferr_fetch.argtypes = [ctypes.POINTER(ctypes.c_int64), ctypes.POINTER(ctypes.c_char),
+                        ctypes.POINTER(ctypes.c_int64)]
+_ferr_fetch.restype = None
 
 
 def c_array(dtype: type) -> type:

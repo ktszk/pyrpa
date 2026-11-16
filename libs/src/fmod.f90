@@ -4,6 +4,52 @@ module constant
   real(c_double),parameter:: pi=3.141592653589793238462643383279d0
 end module constant
 
+module ferror
+  !> Recoverable error state of the library.  A routine that cannot go on records the reason
+  !> with ferr_set and returns, instead of a STOP that would take the Python interpreter down
+  !> with it; the ctypes layer reads the state after every call (ferr_fetch) and raises.
+  !> Inside a parallel region the failing thread only records the error and carries on: the
+  !> loop finishes on garbage, which is discarded when Python raises.
+  use,intrinsic:: iso_c_binding, only:c_int64_t
+  implicit none
+  integer,parameter:: ferr_len=512
+  logical,save:: ferr_flag=.false.
+  character(len=ferr_len),save:: ferr_text=''
+contains
+  subroutine ferr_set(msg)
+    character(len=*),intent(in):: msg
+    !$omp critical(ferr_lock)
+    if(.not.ferr_flag)then   ! keep the first error: later ones are usually its consequences
+       ferr_flag=.true.
+       ferr_text=msg
+    end if
+    !$omp end critical(ferr_lock)
+  end subroutine ferr_set
+
+  logical function ferr_on()
+    ferr_on=ferr_flag
+  end function ferr_on
+end module ferror
+
+subroutine ferr_fetch(code,msg,lmsg) bind(C)
+  !> Read and clear the error state: code=1 with the message in msg(1:lmsg) (blank padded) after
+  !> a failed call, code=0 otherwise
+  use ferror
+  use,intrinsic:: iso_c_binding, only:c_int64_t,c_char
+  implicit none
+  integer(c_int64_t),intent(in):: lmsg
+  integer(c_int64_t),intent(out):: code
+  character(kind=c_char),intent(out):: msg(lmsg)
+  integer(c_int64_t) i
+  code=merge(1_c_int64_t,0_c_int64_t,ferr_flag)
+  do i=1,lmsg
+     msg(i)=' '
+     if(ferr_flag .and. i<=len_trim(ferr_text))msg(i)=ferr_text(i:i)
+  end do
+  ferr_flag=.false.
+  ferr_text=''
+end subroutine ferr_fetch
+
 module numerics
   use,intrinsic:: iso_c_binding, only:c_double,c_int64_t
   implicit none
@@ -79,6 +125,7 @@ module eliash_krylov
   !> stored differs between the solvers (irreducible list, or the full BZ), so the geometry is
   !> carried by a kspace and the arrays are taken as flat assumed-size dummies.
   use,intrinsic:: iso_c_binding, only:c_int32_t,c_int64_t,c_double
+  use ferror
   implicit none
   private
   public:: kspace,kspace_init,kv_norm,kv_dot,kv_err,real_ritz,arnoldi_two_pass
@@ -360,6 +407,7 @@ contains
     complex(c_double),allocatable:: VL_dum(:,:),VR(:,:),zwork(:)
     real(c_double),allocatable:: rwork(:)
 
+    lambda=0.0d0
     m_dim=max(int(m_arnoldi,c_int32_t),2)
     lwork=max(64,2*m_dim)
     allocate(V(ks%nvec,0:m_dim-1),w(ks%nvec),x1(ks%nvec),yd(m_dim),vres(ks%nvec),Vk(ks%nvec,m_dim))
@@ -369,12 +417,15 @@ contains
     ! ===== Pass 1: no shift, find lambda_- ==================================
     print'(A,I4,A)','Arnoldi pass 1 (no shift): Krylov dim =',m_dim,' ...'
     call set_v0(seed)
+    if(ferr_on())return
     j0=0
     want_max=.false.
     sw_keep=.false.
     pass1: do irs=1,max_restart
        call arnoldi_loop(0.0d0,.false.,j0,apply_op)
+       if(ferr_on())return
        call diagonalize('pass 1')
+       if(ferr_on())return
        if(irs==1)then
           ! early exit: if the first space already resolved the wanted branch at a clearly
           ! positive, CONVERGED Ritz value, that is lambda_+ and the shifted pass is unnecessary
@@ -398,12 +449,14 @@ contains
           exit pass1
        end if
        call thick_restart(j0)
+       if(ferr_on())return
     end do pass1
     ! deflation direction x1 = Ritz vector of lambda_-
     yd(1:m_act)=VR(1:m_act,idx)
     call real_ritz(yd,m_act)
     call ritz_vector(x1,V,yd,ks,m_act)
     call normalize(x1)
+    if(ferr_on())return
     print'(A,F12.6,A,I0,A,ES9.2,A)','  lambda_- =',lambda1,'  (',irs,' Krylov spaces, residual ',&
          res/abs(lambda1),')'
 
@@ -415,11 +468,14 @@ contains
     call set_v0(seed)
     call deflate(V(1,0))
     call normalize(V(1,0))
+    if(ferr_on())return
     j0=0
     want_max=.true.
     pass2: do irs=1,max_restart
        call arnoldi_loop(shift,.true.,j0,apply_op)
+       if(ferr_on())return
        call diagonalize('pass 2')
+       if(ferr_on())return
        call pick_branch(idx,x,eigenvals,VR,m_dim,V,ks,m_act,shift,classify)
        if(idx==0)then
           idx=maxloc(dble(eigenvals(1:m_act)),1)  ! nothing positive: largest Ritz value
@@ -443,6 +499,7 @@ contains
        sw_keep=.true.
        keep_ar=dble(eigenvals(idx))
        call thick_restart(j0)
+       if(ferr_on())return
     end do pass2
     print'(A,F12.6,A,I0,A,ES9.2,A)','  eliash   =',lambda,'  (',irs,' Krylov spaces, residual ',&
          res/max(abs(lambda),1.0d-3),')'
@@ -504,7 +561,12 @@ contains
       sel_keep_ar=keep_ar
       sel_keep_tol=keep_tol
       call dgees('V','S',sel_wanted,m_dim,Hr,m_dim,sdim,wr,wi,Q,m_dim,work,lw,bwork,linfo)
-      if(linfo/=0)then; print*,'DGEES failed in thick_restart: info=',linfo; stop; end if
+      if(linfo/=0)then
+         print*,'DGEES failed in thick_restart: info=',linfo
+         call ferr_set('arnoldi_two_pass: DGEES failed in the thick restart')
+         jnext=0
+         return
+      end if
       k=max(sdim,1)
       if(k<m_dim .and. abs(Hr(min(k+1,m_dim),k))>0.0d0)k=k+1   ! do not split a 2x2 block
       if(k>=m_dim)then
@@ -572,7 +634,11 @@ contains
       integer(c_int32_t) q
       real(c_double) nrm
       nrm=kv_norm(ks,y)
-      if(nrm<=0.0d0)then; print*,'Error(arnoldi_two_pass): zero vector'; stop; end if
+      if(nrm<=0.0d0)then
+         print*,'Error(arnoldi_two_pass): zero vector'
+         call ferr_set('arnoldi_two_pass: zero vector (vanishing seed or kernel)')
+         return
+      end if
       !$omp parallel do private(q)
       do q=1,ks%nvec
          y(q)=y(q)*(1.0d0/nrm)
@@ -617,6 +683,7 @@ contains
       m_act=m_dim
       do jj=jstart,m_dim-1
          call op(w,V(1,jj))
+         if(ferr_on())return
          if(shft/=0.0d0)then
             !$omp parallel do private(q)
             do q=1,ks%nvec
@@ -673,7 +740,11 @@ contains
       integer(c_int32_t) kk
       A_mat(1:m_act,1:m_act)=H_mat(1:m_act,1:m_act)   ! ZGEEV destroys its input
       call zgeev('N','V',m_act,A_mat,m_dim,eigenvals,VL_dum,1,VR,m_dim,zwork,lwork,rwork,info)
-      if(info/=0)then; print*,'ZGEEV failed ',tag,': info=',info; stop; end if
+      if(info/=0)then
+         print*,'ZGEEV failed ',tag,': info=',info
+         call ferr_set('arnoldi_two_pass: ZGEEV failed in '//tag)
+         return
+      end if
       print'(A,A,A)','Ritz values (',tag,', real):'
       do kk=1,m_act
          print'(I4,F14.6)',kk,dble(eigenvals(kk))
@@ -688,6 +759,7 @@ module flex_scf
   !> but the chemical-potential search around them is the same algorithm, so it lives here
   !> instead of being copied (it was, and the copies had already started to drift).
   use,intrinsic:: iso_c_binding, only:c_int32_t,c_int64_t,c_double
+  use ferror
   implicit none
   private
   public:: flex_rn_if,solve_mu
@@ -911,7 +983,8 @@ contains
             end if
             if(i_iter==itemax)then
                print*,'Too many'
-               stop
+               call ferr_set('solve_mu: no upper bracket for the chemical potential')
+               return
             end if
          end do upper_lim
 
@@ -932,7 +1005,8 @@ contains
             end if
             if(i_iter==itemax)then
                print*,'Too many'
-               stop
+               call ferr_set('solve_mu: no lower bracket for the chemical potential')
+               return
             end if
          end do lower_lim
       end if
@@ -990,7 +1064,8 @@ contains
          end if
          if(i_iter==itemax)then
             print *,'Too many loop!'
-            stop
+            call ferr_set('solve_mu: Brent search for the chemical potential did not converge')
+            return
          end if
       end do brent_loop
       if(rnL==rnS)then
@@ -1301,6 +1376,7 @@ module freq_grid
   !> the transform (fg_set_static subtracts it); fg_static_term then gives the raw sum of the other
   !> factor, sum_k sum_n X(k, i w_n) = (Nk/T) X_loc(tau=0, midpoint), to add V(inf) times it.
   use,intrinsic:: iso_c_binding, only:c_int32_t,c_int64_t,c_double
+  use ferror
   implicit none
   private
   integer(c_int32_t),parameter,public:: FG_FERMION=1, FG_BOSON=2
@@ -1507,7 +1583,8 @@ contains
     nk=Nx*Ny*Nz; n2=2*Nw; nt=fg_nt(Nw)
     if(Nw/=ir_Nw)then
        print'(A,2I8)','ERROR(freq_grid): Nw of the call and of the IR grid differ:',Nw,ir_Nw
-       stop
+       call ferr_set('freq_grid: Nw of the call and of the installed IR grid differ')
+       return
     end if
     nf=merge(n2,n2-1,stat==FG_FERMION)            ! used frequency slots
     if(fwd)then
@@ -1661,6 +1738,7 @@ subroutine get_eig(eig,uni,ham_k,Nk,Norb) bind(C)
   !!@param    Nk,in: The number of k-points
   !!@param  Norb,in: The number of orbitals
   use,intrinsic:: iso_c_binding, only:c_int32_t,c_int64_t,c_double
+  use ferror
   implicit none
   integer(c_int64_t),intent(in):: Nk,Norb
   complex(c_double),intent(in),dimension(Norb,Norb,Nk):: ham_k
@@ -1684,7 +1762,7 @@ subroutine get_eig(eig,uni,ham_k,Nk,Norb) bind(C)
      call zheev('V','U',Norb,en,Norb,eq,work,lwork,rwork,info)
      if(info/=0)then
         print*,'zheev failed in get_eig: info=',info
-        stop
+        call ferr_set('get_eig: zheev failed')
      end if
      uni(:,:,i)=en(:,:)
      eig(:,i)=eq(:)
@@ -1703,6 +1781,7 @@ subroutine get_eig_mlo(eig,uni,ham_k,Ovlk,Nk,Norb) bind(C)
   !!@param    Nk,in: The number of k-points
   !!@param  Norb,in: The number of orbitals
   use,intrinsic:: iso_c_binding, only:c_int32_t,c_int64_t,c_double
+  use ferror
   implicit none
   integer(c_int64_t),intent(in):: Nk,norb
   complex(c_double),intent(in),dimension(Norb,Norb,Nk):: ham_k,Ovlk
@@ -1728,7 +1807,7 @@ subroutine get_eig_mlo(eig,uni,ham_k,Ovlk,Nk,Norb) bind(C)
      call zheev('V','U',norb,tmp,norb,eq,work,lwork,rwork,info)
      if(info/=0)then
         print*,'zheev failed in get_eig_mlo (overlap): info=',info
-        stop
+        call ferr_set('get_eig_mlo: zheev of the overlap failed')
      end if
      ! Canonical orthogonalization: rescale eigenvectors by 1/sqrt(eigenvalue) of S
      do j=1,Norb
@@ -1744,7 +1823,7 @@ subroutine get_eig_mlo(eig,uni,ham_k,Ovlk,Nk,Norb) bind(C)
      call zheev('V','U',norb,tmp,norb,eq,work,lwork,rwork,info)
      if(info/=0)then
         print*,'zheev failed in get_eig_mlo (ham): info=',info
-        stop
+        call ferr_set('get_eig_mlo: zheev of the hamiltonian failed')
      end if
      eig(:,i)=eq(:)
      ! uni = tmp2 * tmp  (compose transformations)
@@ -2244,6 +2323,7 @@ subroutine get_vnm_mlo(vk,vk0,sk0,Ovlk,eig,mrot,uni,Nk,Norb) bind(C)
   !!@param    Nk,in: The number of k-points
   !!@param  Norb,in: The number of orbitals
   use,intrinsic:: iso_c_binding, only:c_int32_t,c_int64_t,c_double
+  use ferror
   implicit none
   integer(c_int64_t),intent(in):: Nk,Norb
   real(c_double),intent(in),dimension(3,3):: mrot
@@ -2274,7 +2354,7 @@ subroutine get_vnm_mlo(vk,vk0,sk0,Ovlk,eig,mrot,uni,Nk,Norb) bind(C)
      call zheev('V','U',Norb,Umat,Norb,eq,work,lwork,rwork,info)
      if(info/=0)then
         print*,'zheev failed in get_vnm_mlo (overlap): info=',info
-        stop
+        call ferr_set('get_vnm_mlo: zheev of the overlap failed')
      end if
      do n=1,Norb
         sq(n)=sqrt(max(eq(n),ovl_thresh))

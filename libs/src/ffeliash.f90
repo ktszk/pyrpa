@@ -64,6 +64,7 @@ subroutine eliashberg(delta,sigmak,Gk,hamk,Smat,Cmat,olist,prt,iprm,kmap,invk,mu
   use,intrinsic:: iso_c_binding, only:c_int64_t,c_double,c_int32_t,c_bool
   use,intrinsic:: ieee_arithmetic, only:ieee_is_finite
   use grid_work, only:grid_work_free
+  use ferror
   implicit none
   integer(c_int64_t),intent(in):: Nkall,Nk,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,gap_sym,m_diis,sub_sigma
   integer(c_int64_t),intent(out):: status
@@ -104,7 +105,9 @@ subroutine eliashberg(delta,sigmak,Gk,hamk,Smat,Cmat,olist,prt,iprm,kmap,invk,mu
 
   if(sw_sigma .and. sub_sigma/=0 .and. sub_sigma/=1)then
      print'(A,I0,A)','ERROR(eliashberg): sub_sigma=',sub_sigma,' (0: none, 1: Hermitian part of Sigma(iw_0))'
-     stop
+     status=3
+     call ferr_set('eliashberg: sub_sigma must be 0 (none) or 1 (Hermitian part of Sigma(iw_0))')
+     return
   end if
   ! All FLEX vertex / chi0 routines expect (Nk,Nw,Nchi,Nchi) ordering.
   allocate(newdelta(Nk,Nw,Norb,Norb),fk(Nk,Nw,Norb,Norb),Gk0(Nk,Nw,Norb,Norb),v0(Nk,Nw,Norb,Norb))
@@ -349,6 +352,7 @@ subroutine eliashberg(delta,sigmak,Gk,hamk,Smat,Cmat,olist,prt,iprm,kmap,invk,mu
         ! 7. update FLEX vertices V_σ (Vsigma), V_Δ (Vdelta)
         call mkV_flex_nosoc(Vdelta,Vsigma,Smat,Cmat,Nk,Nw,Nchi,sw_pair)
      end if
+     if(ferr_on())exit iter_loop
   end do iter_loop
 
   deallocate(xout_hist,res_hist,B_diis,rhs_diis,ipiv_diis)
@@ -382,6 +386,7 @@ subroutine mkgreliah_trs_nsoc(Gk,Gk0,delta,Nk,Nw,Norb)
   !> (G used to be iterated as Gk0·(I+Δ·F†) with the previous F; that sub-iteration diverges once
   !> |Δ| exceeds the lowest |iω-ξ| on the Fermi surface, i.e. for gaps larger than ~πT.)
   use,intrinsic:: iso_c_binding, only:c_int64_t,c_double,c_int32_t
+  use ferror
   implicit none
   integer(c_int64_t),intent(in):: Nk,Nw,Norb
   complex(c_double),intent(in),dimension(Nk,Nw,Norb,Norb):: Gk0,delta
@@ -418,7 +423,8 @@ contains
     call zgesv(Norb,Norb,lu,Norb,ipiv,ainv,Norb,info)
     if(info/=0)then
        print*,'zgesv failed in mkgreliah_trs_nsoc: info=',info
-       stop
+       call ferr_set('mkgreliah_trs_nsoc: zgesv failed (singular Green function)')
+       return
     end if
   end subroutine invert
 end subroutine mkgreliah_trs_nsoc
@@ -471,6 +477,7 @@ subroutine mkV_flex_nosoc(Vdelta,Vsigma,Smat,Cmat,Nk,Nw,Nchi,sw_pair)
   !>   on entry  Vsigma = χ_0_S, Vdelta = χ_0_C
   !>   on exit   Vsigma = V_σ,   Vdelta = V_Δ
   use,intrinsic:: iso_c_binding, only:c_int64_t,c_double,c_int32_t
+  use ferror
   implicit none
   integer(c_int64_t),intent(in):: Nk,Nw,Nchi
   logical(1),intent(in):: sw_pair
@@ -506,9 +513,9 @@ subroutine mkV_flex_nosoc(Vdelta,Vsigma,Smat,Cmat,Nk,Nw,Nchi,sw_pair)
         end do
         ! χ_s, χ_c via RPA inversion
         call zgesv(Nchi,Nchi,cmat1,Nchi,ipiv,cmat3,Nchi,info) ! (I-χ_0_S·S) X = χ_0_S·S  -> cmat3 = χ_s
-        if(info/=0)then; print*,'zgesv failed: info=',info; stop; end if
+        if(info/=0)then; print*,'zgesv failed: info=',info; call ferr_set('mkV_flex_nosoc: zgesv failed (singular RPA denominator)'); end if
         call zgesv(Nchi,Nchi,cmat2,Nchi,ipiv,cmat4,Nchi,info) ! (I+χ_0_C·C) X = χ_0_C·C  -> cmat4 = χ_c
-        if(info/=0)then; print*,'zgesv failed: info=',info; stop; end if
+        if(info/=0)then; print*,'zgesv failed: info=',info; call ferr_set('mkV_flex_nosoc: zgesv failed (singular RPA denominator)'); end if
         cmat1(:,:)=cmat3(:,:) ! χ_s
         cmat2(:,:)=cmat4(:,:) ! χ_c
         ! ----- V_σ (self-energy vertex) -------------------------------------

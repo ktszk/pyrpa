@@ -36,6 +36,7 @@ subroutine get_kshift_nosym(iks,kmap,ksgn,iQ,Nkall,Nx,Ny,Nz)
   !!@param    Ny,in: Number of ky mesh
   !!@param    Nz,in: Number of kz mesh
   use,intrinsic:: iso_c_binding, only:c_int64_t
+  use ferror
   implicit none
   integer(c_int64_t),intent(in):: Nkall,Nx,Ny,Nz,ksgn
   integer(c_int64_t),intent(in),dimension(3):: iQ
@@ -48,7 +49,8 @@ subroutine get_kshift_nosym(iks,kmap,ksgn,iQ,Nkall,Nx,Ny,Nz)
   allocate(iflat(0:Nx-1,0:Ny-1,0:Nz-1))
   if(Nkall/=Nx*Ny*Nz)then
      print*,'Error(get_kshift_nosym): Nkall /= Nx*Ny*Nz; nosym routines need the full BZ'
-     stop
+     call ferr_set('get_kshift_nosym: Nkall /= Nx*Ny*Nz; the nosym routines need the full BZ')
+     return
   end if
   iflat(:,:,:)=0
   do i=1,Nkall
@@ -61,7 +63,8 @@ subroutine get_kshift_nosym(iks,kmap,ksgn,iQ,Nkall,Nx,Ny,Nz)
   !$omp end parallel do
   if(any(iks(:)==0))then
      print*,'Error(get_kshift_nosym): kmap does not cover the full mesh'
-     stop
+     call ferr_set('get_kshift_nosym: kmap does not cover the full mesh')
+     return
   end if
 end subroutine get_kshift_nosym
 
@@ -346,6 +349,7 @@ subroutine get_initial_delta_nosym(delta,init_delta,Nkall,Nw,Norb)
   !!@param         Nw,in: Number of Matsubara frequencies
   !!@param       Norb,in: Number of orbitals
   use,intrinsic:: iso_c_binding, only:c_int64_t,c_double,c_int32_t
+  use ferror
   implicit none
   integer(c_int64_t),intent(in):: Nkall,Nw,Norb
   complex(c_double),intent(in),dimension(Nkall,Norb,Norb):: init_delta
@@ -362,7 +366,8 @@ subroutine get_initial_delta_nosym(delta,init_delta,Nkall,Nw,Norb)
   norm=sqrt(2.0d0*sum(abs(delta(:,:,:,:))**2)) !factor 2: w_n<0 half
   if(norm <= 0.0d0)then
      print*,'Error: get_initial_delta_nosym norm <= 0'
-     stop
+     call ferr_set('get_initial_delta_nosym: the initial gap vanishes')
+     return
   end if
   !$omp parallel workshare
   delta(:,:,:,:)=delta(:,:,:,:)/norm
@@ -441,6 +446,7 @@ subroutine lin_eliash_nosym(delta,chi,Gk,init_delta,Vmat,olist,kmap,iQ,temp,eps,
   !!@param     itemax,in: maximum iteration of power method
   !!@param  arnoldi_m,in: Krylov subspace dimension (0=power method, >0=Arnoldi)
   use,intrinsic:: iso_c_binding, only:c_int64_t,c_double,c_int32_t
+  use ferror
   implicit none
   integer(c_int64_t),intent(in):: Nkall,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,arnoldi_m
   integer(c_int64_t),intent(in),dimension(Nchi,2):: olist
@@ -470,6 +476,7 @@ subroutine lin_eliash_nosym(delta,chi,Gk,init_delta,Vmat,olist,kmap,iQ,temp,eps,
   call get_kshift_nosym(ikm,kmap,-1_c_int64_t,iQ0,Nkall,Nx,Ny,Nz)   !-k
   call get_kshift_nosym(ikmq,kmap,-1_c_int64_t,-iQ,Nkall,Nx,Ny,Nz)  !-k-Q
   print'(A,3I5)','pair momentum iQ =',iQ
+  if(ferr_on())return
   if(arnoldi_m>0)then !--- Arnoldi solver
      call solve_arnoldi(arnoldi_m)
   else !--- Power method (shift + deflation)
@@ -488,6 +495,7 @@ subroutine lin_eliash_nosym(delta,chi,Gk,init_delta,Vmat,olist,kmap,iQ,temp,eps,
         lambda_prev=0.0d0
         iter_loop:do i_iter=1,itemax !iteration
            call apply_op(newdelta,delta)
+           if(ferr_on())exit eigenval_loop
            ! explicit orthogonal deflation + shift (i_eig==2):
            ! shift by -lambda1 (=|lambda1|>0) makes most-positive eigenvalue dominant
            if(i_eig==2)then
@@ -502,7 +510,8 @@ subroutine lin_eliash_nosym(delta,chi,Gk,init_delta,Vmat,olist,kmap,iQ,temp,eps,
            call get_norm(norm,newdelta)
            if(norm <= 0.0d0)then
               print*,'Error: norm <= 0 in iter_loop'
-              stop
+              call ferr_set('lin_eliash_nosym: zero gap vector in the power iteration')
+              exit eigenval_loop
            end if
            inorm=1.0d0/norm
            call get_rayleigh(lambda_rq,delta,newdelta)
@@ -537,12 +546,13 @@ subroutine lin_eliash_nosym(delta,chi,Gk,init_delta,Vmat,olist,kmap,iQ,temp,eps,
      call get_norm(norm,newdelta)
      if(norm <= 0.0d0)then
         print*,'Error: final norm <= 0'
-        stop
+        call ferr_set('lin_eliash_nosym: zero gap vector after the power iteration')
+     else
+        inorm=1.0d0/norm
+        !$omp parallel workshare
+        delta(:,:,:,:)=newdelta(:,:,:,:)*inorm
+        !$omp end parallel workshare
      end if
-     inorm=1.0d0/norm
-     !$omp parallel workshare
-     delta(:,:,:,:)=newdelta(:,:,:,:)*inorm
-     !$omp end parallel workshare
   end if
   deallocate(newdelta,fk,delta1)
 contains
@@ -636,6 +646,7 @@ contains
     m_act=m_dim
     do j=0,m_dim-1
        call apply_op(newdelta,V(:,:,:,:,j))                ! w = A v_j
+       if(ferr_on())return
        do ii=0,j                                            ! modified Gram-Schmidt
           call get_inner(hij,V(:,:,:,:,ii),newdelta)
           H_mat(ii+1,j+1)=hij
@@ -654,7 +665,7 @@ contains
     end do
     A_mat(1:m_act,1:m_act)=H_mat(1:m_act,1:m_act)
     call zgeev('N','V',m_act,A_mat,m_dim,eigenvals,VL_dum,1,VR,m_dim,zwork,lwork,rwork,info)
-    if(info/=0)then; print*,'ZGEEV failed pass 1: info=',info; stop; end if
+    if(info/=0)then; print*,'ZGEEV failed pass 1: info=',info; call ferr_set('lin_eliash_nosym: ZGEEV failed in Arnoldi pass 1'); return; end if
     print'(A)','Pass 1 Ritz values (real, imag):'
     do ii=1,m_act
        print'(I4,2F14.6)',ii,dble(eigenvals(ii)),aimag(eigenvals(ii))
@@ -688,6 +699,7 @@ contains
     m_act=m_dim
     do j=0,m_dim-1
        call apply_op(newdelta,V(:,:,:,:,j))
+       if(ferr_on())return
        !$omp parallel workshare
        newdelta(:,:,:,:)=newdelta(:,:,:,:)+shift*V(:,:,:,:,j)   !shift
        !$omp end parallel workshare
@@ -713,7 +725,7 @@ contains
     end do
     A_mat(1:m_act,1:m_act)=H_mat(1:m_act,1:m_act)
     call zgeev('N','V',m_act,A_mat,m_dim,eigenvals,VL_dum,1,VR,m_dim,zwork,lwork,rwork,info)
-    if(info/=0)then; print*,'ZGEEV failed pass 2: info=',info; stop; end if
+    if(info/=0)then; print*,'ZGEEV failed pass 2: info=',info; call ferr_set('lin_eliash_nosym: ZGEEV failed in Arnoldi pass 2'); return; end if
     print'(A)','Pass 2 Ritz values - physical (real, imag):'
     do ii=1,m_act
        print'(I4,2F14.6)',ii,dble(eigenvals(ii))-shift,aimag(eigenvals(ii))

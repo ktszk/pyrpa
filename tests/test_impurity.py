@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import libs.flibs as F
 import libs.plibs as P
+import libs.plibs._calc as PC
 
 
 def _chiral_square(t: float = 1.0, phi: float = 0.7) -> tuple:
@@ -176,9 +177,16 @@ def test_nonorthogonal_cpa_host_spectrum_and_saved_self_energy(tmp_path):
     cwd = os.getcwd()
     try:
         os.chdir(tmp_path)
+        # the FLEX seed files are written only on request (they replace a FLEX run's files)
+        P.calc_cpa(h, r, mu, 0.1, 4, 1, 1, 5, -0.5, 0.5, eta, path, 4, np.eye(3), x_cpa=0.0, S_r=s)
+        assert not os.path.exists('sigma.bin') and not os.path.exists('self_en.npz')
         _, _, w, A = P.calc_cpa(h, r, mu, 0.1, 4, 1, 1, 5, -0.5, 0.5, eta,
-                                 path, 4, np.eye(3), x_cpa=0.0, VB_shift=1.0, S_r=s)
-        assert np.allclose(np.load('self_en.npz')['arr_0'], 0)
+                                 path, 4, np.eye(3), x_cpa=0.0, VB_shift=1.0, S_r=s, sw_out_self=True)
+        npz = np.load('self_en.npz')
+        assert np.allclose(npz['arr_0'], 0)
+        assert np.isclose(float(npz['temp']), 0.1) and len(npz['iw']) == 5
+        # with the footer the sw_in_self checks can verify the mesh: (temp, Nw, Norb, Nk_irr)
+        assert np.allclose(PC._read_sigma_bin_meta(), (0.1, 5, 1, len(F.gen_irr_k_TRS(4, 1, 1)[0])))
     finally:
         os.chdir(cwd)
     klist, _, _ = P.mk_klist(path, 4, np.eye(3))

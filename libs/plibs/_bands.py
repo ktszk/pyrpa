@@ -1306,6 +1306,8 @@ def get_colors(klist: np.ndarray, blist: list, mrot: np.ndarray, rvec: np.ndarra
                   for kk, (eigk, unk), b in zip(klist, eu, blist)]
             clist = [np.sqrt((abs(vkk)*abs(vkk)).sum(axis=1)) for vkk in vk]
         return clist
+    raise ValueError(f"get_colors: color_option={int(color_option)} is not supported here "
+                     "(0: no color, 1: orbital weight, 2: velocity)")
 
 
 def get_emesh(Nx: int, Ny: int, Nz: int, ham_r: np.ndarray, S_r: np.ndarray, rvec: np.ndarray,

@@ -827,7 +827,7 @@ def calc_conductivity_lrt(rvec: np.ndarray, ham_r: np.ndarray, S_r: np.ndarray, 
     # sigma in S/m, w in eV (hbar converts the eV grid to angular frequency).
     # Frequency-resolved like sigma; the w=0 point is skipped (eps ~ 1/w there).
     eps0 = scconst.epsilon_0
-    epsilon = 1.+1j*units.hbar/eps0*(sigma.T/(wlist+1e-8)).T
+    epsilon = np.eye(3)+1j*units.hbar/eps0*(sigma.T/(wlist+1e-8)).T
     # console summary at the lowest positive frequency (static-limit estimate)
     print(f'dielectric function at w = {wlist[1]:9.3e} eV', flush=True)
     print_matrix('Re[eps] matrix', epsilon[1].real)

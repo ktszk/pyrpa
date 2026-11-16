@@ -567,6 +567,8 @@ _CART_GAP = {1: ('dx2-y2', +1.0, 1.0), 2: ('s', +1.0, 1.0), 3: ('dxy', -1.0, 1.0
              4: ('dxz', -1.0, 1.0), 5: ('dyz', -1.0, 1.0),
              -1: ('px', +1.0, np.sqrt(2.0)), -2: ('py', +1.0, np.sqrt(2.0))}
 _CART_CHIRAL = {6: (1, 3), 7: (4, 5), -3: (-1, -2)}   # chiral = partner_1 + i * partner_2
+_GAP_LABELS = {0: 's', 1: 'dx2-y2', 2: 'spm', 3: 'dxy', 4: 'dxz', 5: 'dyz', 6: 'd+id', 7: 'dxz+idyz',
+               -1: 'px', -2: 'py', -3: 'p+ip'}
 
 _HARM_AVEC = None
 _HARM_RVEC = None
@@ -783,12 +785,7 @@ def get_initial_gap(klist: np.ndarray, Norb: int, gap_sym: int,
     @param s_rcut: explicit |R| cutoff for the s+- harmonic
     @return init_gap: Initial gap function array [Norb, Nk]
     """
-    if gap_sym >= 0:
-        gapsym = ['s', 'dx2-y2', 'spm', 'dxy', 'dxz', 'dyz', 'd+id', 'dxz+idyz']
-        print('gap symmetry is '+gapsym[gap_sym], flush=True)
-    else:
-        gapsym = ['s', 'px', 'py', 'p+ip']
-        print('gap symmetry is '+gapsym[-gap_sym], flush=True)
+    print('gap symmetry is '+_GAP_LABELS.get(gap_sym, f'unknown ({gap_sym}): zero form factor'), flush=True)
     globals()['_HARM_LAST_RC'] = None
     row = gap_symms(klist, Norb, gap_sym, avec=avec, rvec=rvec, use_global=use_global, s_rcut=s_rcut)
     if _HARM_LAST_RC is not None:

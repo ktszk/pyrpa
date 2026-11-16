@@ -295,6 +295,28 @@ def test_metal_is_opaque_in_both_non_metal_routes():
     assert _color.spectrum_color(W, R)['Y'] > 0.5          # but it is a bright mirror
 
 
+def test_dielectric_tensor_has_the_unit_only_on_the_diagonal(tmp_path):
+    """eps(w) = 1 + i sigma(w)/(eps0 w) is a tensor relation: the vacuum term is the unit
+    MATRIX.  On a cubic model sigma_xy = 0, so eps_xy must vanish (it came out as 1)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import _tools as T
+    import libs.plibs as P
+    rvec = np.array([(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)], dtype=float)
+    ham_r = -np.ones((6, 1, 1), dtype=complex)
+    cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        with T.silence():
+            res = P.calc_conductivity_lrt(rvec, ham_r, [], 3.0 * np.eye(3), 6, 6, 6, 0.5, 0.05, 40, 0.1,
+                                          P.unit_constants(True), 6.0)
+    finally:
+        os.chdir(cwd)
+    eps = res['epsilon'][1:]
+    off = ~np.eye(3, dtype=bool)
+    assert np.abs(eps[:, off]).max() < 1.0e-6 * np.abs(eps[:, ~off]).max()
+    assert np.allclose(eps[:, 0, 0], eps[:, 1, 1]) and np.allclose(eps[:, 0, 0], eps[:, 2, 2])
+
+
 # --------------------------------------------------------------------------- #
 #  standalone runner (no pytest required)
 # --------------------------------------------------------------------------- #

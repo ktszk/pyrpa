@@ -215,6 +215,7 @@ subroutine lin_eliash_soc(delta_full,chi,Gk,uni,init_delta,Vmat,sgnsig,sgnsig2,p
   use eliash_krylov
   use lin_eliash_soc_op
   use grid_work, only:grid_work_free
+  use ferror
   implicit none
   integer(c_int64_t),intent(in):: Nkall,Nk,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,gap_sym
   integer(c_int64_t),intent(in):: arnoldi_m  !! Krylov subspace dimension (0=power method, >0=Arnoldi)
@@ -314,6 +315,7 @@ subroutine lin_eliash_soc(delta_full,chi,Gk,uni,init_delta,Vmat,sgnsig,sgnsig2,p
         call mkfk_trs_soc(fk,Gk,delta,sgnsig,slist,invk,invs,idk,ipk,Nkall,Nk,Ndk,Nw,Norb,gap_sym)
         call mkdelta_soc(newdelta,fk,chi,Vmat,sgnsig2,prt,kmap,invk,invs,invschi,olist,slist,idk,ipk,&
              Nkall,Nk,Ndk,Nw,Nchi,Norb,Nx,Ny,Nz,gap_sym)
+        if(ferr_on())exit eigenval_loop
         call project_parity(newdelta)
         call project_spin(newdelta)
         !$omp parallel workshare
@@ -322,7 +324,8 @@ subroutine lin_eliash_soc(delta_full,chi,Gk,uni,init_delta,Vmat,sgnsig,sgnsig2,p
         norm=kv_norm(ks,newdelta)
         if(norm <= 0.0d0)then
            print*,'Error: norm <= 0 in iter_loop'
-           stop
+           call ferr_set('lin_eliash_soc: zero gap vector in the power iteration')
+           exit eigenval_loop
         end if
         inorm=1.0d0/norm
         ! Rayleigh quotient: lambda_rq = Re(<delta, newdelta>) assuming ||delta||=1

@@ -608,6 +608,30 @@ def test_wannier_fs_matches_model_tb():
     assert abs(Dw - Dm) / Dm < 0.01
 
 
+def test_wannier_fs_weight_uses_the_cell_metric():
+    """For the same H(k_frac) a change of cell is a linear map of k: the DOS measure
+    delta(eps-mu) d^3k only picks up a constant (det B), while v_F -> avec^T v_F.  So
+    sum nf v v^T has to equal avec^T [its avec = 1 value] avec.  This fails when the
+    arc length is measured in a = 1 units (rectangular a != b or hexagonal cells), and
+    on a body-centred cell, whose k_z slices are tilted, when the measure is taken in
+    the xy projection rather than in the slice plane."""
+    import libs.plibs as p
+    rvec = np.array([(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)], dtype=float)
+    ham_r = -np.array([1.0] * 4 + [0.3] * 2, dtype=complex).reshape(-1, 1, 1)
+
+    def vv(avec, nkz):
+        fs = E.build_wannier_fs(rvec, ham_r, [], avec, -1.0, mesh=120, nkz=nkz)
+        v = np.stack([fs['vx'], fs['vy'], fs['vz']], axis=1)
+        return (fs['nf'][:, None, None] * v[:, :, None] * v[:, None, :]).sum(axis=0)
+
+    cells = {'a != b': (np.diag([3.96, 4.10, 13.02]), 1),
+             'hexagonal': (p.get_ptv(np.array([3.0, 3.0, 5.0]), np.array([90., 90., 120.]), 3)[0], 1),
+             'body-centred, 3D FS': (p.get_ptv(np.array([3.96, 3.96, 13.02]), np.array([90., 90., 90.]), 2)[0], 8)}
+    for name, (avec, nkz) in cells.items():
+        want = avec.T @ vv(np.eye(3), nkz) @ avec
+        assert np.abs(vv(avec, nkz) - want).max() < 5e-4 * np.abs(want).max(), name
+
+
 def test_multiband_gap_projection():
     """Low-energy projection of an orbital-basis pair potential onto the FS bands
     (Nagai-Nakamura JPSJ 85, 074707 (2016), Eq. 43): build_wannier_fs stores the band
@@ -687,9 +711,11 @@ def test_gap_orbital_from_wannier_round_trips_the_exporter(tmp_path):
     the exporter is handed the reversed ctypes view (gap[a,b] = Delta_ba) and stores the
     physical Delta_ab, which is what the reader must hand to project_gap.  The fixture is
     neither symmetric nor Hermitian in the orbital indices, so that transpose is pinned
-    here too, not just the Fourier sign."""
+    here too, not just the Fourier sign.  The exporter rebuilds Delta(-k) with the solvers'
+    parity rule (flibs.remap_gap); opposite orbital parities make the off-diagonal odd in k,
+    so Delta(-k) != Delta(k)."""
     import libs.plibs as p
-    import libs.plibs._wannier_io as _wannier_io
+    plist = np.array([1.0, -1.0])
     Nx = Ny = 8
     Nz, Norb, Nw, temp = 1, 2, 3, 0.02
     klist, kmap, invk = F.gen_irr_k_TRS(Nx, Ny, Nz)
@@ -699,21 +725,22 @@ def test_gap_orbital_from_wannier_round_trips_the_exporter(tmp_path):
     cwd = os.getcwd()
     os.chdir(tmp_path)
     try:
-        p.output_gap_wannier(gap, kmap, invk, Nx, Ny, Nz, Nw, temp, N_cut=Nw, zero_tol=0.0)
+        p.output_gap_wannier(gap, kmap, invk, Nx, Ny, Nz, Nw, temp, N_cut=Nw, zero_tol=0.0,
+                             plist=plist, gap_sym=0)
     finally:
         os.chdir(cwd)
 
     g0 = p.gap_orbital_from_wannier(str(tmp_path / 'gap_wannier'))
-    full = _wannier_io._irr_to_full_kgrid(gap, invk, kmap, Nx, Ny, Nz)      # what the exporter saw
+    full = F.remap_gap(gap, plist, invk, 0)          # what the exporter saw, [..., Nkall] in kmap order
     kfull = kmap / np.array([Nx, Ny, Nz], dtype=np.float64)
     err = wrong = flipped = 0.0
     for i, kf in enumerate(kfull):
-        want = full[:, :, 0, kmap[i, 0], kmap[i, 1], kmap[i, 2]].T    # Delta_ab
+        want = full[:, :, 0, i].T                                   # Delta_ab
         got = g0(kf)
         err = max(err, np.abs(got - want).max())
         # what the flipped Fourier sign would have produced at this k: Delta(-k)
         j = np.argmin(np.abs(kfull - (-kf) % 1.0).sum(axis=1))
-        wrong = max(wrong, np.abs(full[:, :, 0, kmap[j, 0], kmap[j, 1], kmap[j, 2]].T - want).max())
+        wrong = max(wrong, np.abs(full[:, :, 0, j].T - want).max())
         flipped = max(flipped, np.abs(want.T - want).max())           # ... and Delta^T(k)
     assert err < 1.0e-12, f'inverse FT does not round-trip the exporter (max err {err:.3e})'
     assert wrong > 1.0e-3, 'fixture too symmetric to distinguish Delta(k) from Delta(-k)'
