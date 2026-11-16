@@ -260,6 +260,7 @@ subroutine get_V_delta_nsoc_flex(chi,Smat,Cmat,Nk,Nw,Nchi,sw_pair)
   !!@param    Nchi,in: Number of footnote of chi
   !!@param sw_pair,in: switch of singlet or triplet paring interacton
   use,intrinsic:: iso_c_binding, only:c_int64_t,c_double,c_int32_t
+  use ferror
   implicit none
   integer(c_int64_t),intent(in):: Nk,Nw,Nchi
   logical(1),intent(in):: sw_pair
@@ -298,9 +299,9 @@ subroutine get_V_delta_nsoc_flex(chi,Smat,Cmat,Nk,Nw,Nchi,sw_pair)
            cmat2(l,l)=cmat2(l,l)+1.0d0 !I+chi0C
         end do
         call zgesv(Nchi,Nchi,cmat1,Nchi,ipiv,cmat3,Nchi,info) !(I-chi0S)X=chi0S -> cmat3=chiS
-        if(info/=0)then; print*,'zgesv failed: info=',info; stop; end if
+        if(info/=0)then; print*,'zgesv failed: info=',info; call ferr_set('RPA vertex: zgesv failed (singular 1 - chi0 V)'); end if
         call zgesv(Nchi,Nchi,cmat2,Nchi,ipiv,cmat4,Nchi,info) !(I+chi0C)X=chi0C -> cmat4=chiC
-        if(info/=0)then; print*,'zgesv failed: info=',info; stop; end if
+        if(info/=0)then; print*,'zgesv failed: info=',info; call ferr_set('RPA vertex: zgesv failed (singular 1 - chi0 V)'); end if
         cmat1(:,:)=cmat3(:,:) !cmat1=chiS
         cmat2(:,:)=cmat4(:,:) !cmat2=chiC
         cmat4(:,:)=V0_c(:,:)   !start from bare static vertex
@@ -331,6 +332,7 @@ subroutine get_vsigma_flex_nosoc(chi,Smat,Cmat,Nk,Nw,Nchi)
   !!@param      Nw,in: Number of Matsubara frequencies
   !!@param    Nchi,in: Number of footnote of chi
   use,intrinsic:: iso_c_binding, only:c_int64_t,c_double,c_int32_t
+  use ferror
   implicit none
   integer(c_int64_t),intent(in):: Nk,Nw,Nchi
   real(c_double),intent(in),dimension(Nchi,Nchi):: Smat,Cmat
@@ -361,9 +363,9 @@ subroutine get_vsigma_flex_nosoc(chi,Smat,Cmat,Nk,Nw,Nchi)
            cmat2(l,l)=cmat2(l,l)+1.0d0 !I+chi0C
         end do
         call zgesv(Nchi,Nchi,cmat1,Nchi,ipiv,cmat3,Nchi,info) !(I-chi0S)X=chi0S -> cmat3=chiS
-        if(info/=0)then; print*,'zgesv failed: info=',info; stop; end if
+        if(info/=0)then; print*,'zgesv failed: info=',info; call ferr_set('RPA vertex: zgesv failed (singular 1 - chi0 V)'); end if
         call zgesv(Nchi,Nchi,cmat2,Nchi,ipiv,cmat4,Nchi,info) !(I+chi0C)X=chi0C -> cmat4=chiC
-        if(info/=0)then; print*,'zgesv failed: info=',info; stop; end if
+        if(info/=0)then; print*,'zgesv failed: info=',info; call ferr_set('RPA vertex: zgesv failed (singular 1 - chi0 V)'); end if
         ! FLEX self-energy kernel: V_σ = 3/2·S·χ_s + 1/2·C·χ_c - 1/4·(S+C)·(χ_s+χ_c) + static (3/2·S - 1/2·C)
         cmat1(:,:)=1.5d0*Smat(:,:)-0.5d0*Cmat(:,:)   !static (HF-like) bare vertex
         call zgemm('N','N',Nchi,Nchi,Nchi,(1.5d0,0.0d0),Smat_c,Nchi,cmat3,Nchi,(1.0d0,0.0d0),cmat1,Nchi)  !+3/2·S·χ_s
@@ -403,6 +405,7 @@ subroutine get_V_soc_flex(chi,Vmat,olist,slist,Nk,Nw,Nchi,sw_dcsub)
   !!@param    slist,in: spin of each spin-orbital
   !!@param sw_dcsub,in: subtract the second-order double counting (self-energy channel)
   use,intrinsic:: iso_c_binding, only:c_int64_t,c_double,c_int32_t
+  use ferror
   implicit none
   integer(c_int64_t),intent(in):: Nk,Nw,Nchi
   integer(c_int64_t),intent(in),dimension(Nchi,2):: olist
@@ -448,7 +451,7 @@ subroutine get_V_soc_flex(chi,Vmat,olist,slist,Nk,Nw,Nchi,sw_dcsub)
            cmat1(l,l)=cmat1(l,l)+1.0d0 !I+chi0V
         end do
         call zgesv(Nchi,Nchi,cmat1,Nchi,ipiv,cmat2,Nchi,info) !(I+chi0V)X=chi0V -> cmat2=chi (RPA)
-        if(info/=0)then; print*,'zgesv failed: info=',info; stop; end if
+        if(info/=0)then; print*,'zgesv failed: info=',info; call ferr_set('RPA vertex: zgesv failed (singular 1 - chi0 V)'); end if
         cmat3(:,:)=-cmatv(:,:)   !start from -V
         call zgemm('N','N',Nchi,Nchi,Nchi,(1.0d0,0.0d0),cmatv,Nchi,cmat2,Nchi,(1.0d0,0.0d0),cmat3,Nchi) !-V + V*chi
         chi(i,j,:,:)=cmat3(:,:)-cmat4(:,:)

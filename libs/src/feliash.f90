@@ -90,6 +90,7 @@ subroutine lin_eliash(delta,chi,Gk,uni,init_delta,Smat,Cmat,vph,olist,prt,iprm,k
   use eliash_krylov
   use lin_eliash_op
   use grid_work, only:grid_work_free
+  use ferror
   implicit none
   integer(c_int64_t),intent(in):: Nkall,Nk,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,gap_sym
   integer(c_int64_t),intent(in):: arnoldi_m  !! Krylov subspace dimension (0=power method, >0=Arnoldi)
@@ -175,6 +176,7 @@ subroutine lin_eliash(delta,chi,Gk,uni,init_delta,Smat,Cmat,vph,olist,prt,iprm,k
         iter_loop:do i_iter=1,itemax !iteration
            call mkfk_trs_nsoc(fk,Gk,delta,Nk,Nw,Norb)
            call mkdelta_nsoc(newdelta,fk,chi,Smat,Cmat,kmap,invk,prt,iprm,olist,Nkall,Nk,Nw,Nchi,Norb,Nx,Ny,Nz,sw_pair)
+           if(ferr_on())exit eigenval_loop
            !$omp parallel workshare
            newdelta(:,:,:,:)=newdelta(:,:,:,:)*weight
            !$omp end parallel workshare
@@ -192,7 +194,8 @@ subroutine lin_eliash(delta,chi,Gk,uni,init_delta,Smat,Cmat,vph,olist,prt,iprm,k
            norm=kv_norm(ks,newdelta)
            if(norm <= 0.0d0)then
               print*,'Error: norm <= 0 in iter_loop'
-              stop
+              call ferr_set('lin_eliash: zero gap vector in the power iteration')
+              exit eigenval_loop
            end if
            inorm=1.0d0/norm
            lambda_rq=kv_dot(ks,delta,newdelta)
@@ -227,12 +230,13 @@ subroutine lin_eliash(delta,chi,Gk,uni,init_delta,Smat,Cmat,vph,olist,prt,iprm,k
      norm=kv_norm(ks,newdelta)
      if(norm <= 0.0d0)then
         print*,'Error: final norm <= 0'
-        stop
+        call ferr_set('lin_eliash: zero gap vector after the power iteration')
+     else
+        inorm=1.0d0/norm
+        !$omp parallel workshare
+        delta(:,:,:,:)=newdelta(:,:,:,:)*inorm
+        !$omp end parallel workshare
      end if
-     inorm=1.0d0/norm
-     !$omp parallel workshare
-     delta(:,:,:,:)=newdelta(:,:,:,:)*inorm
-     !$omp end parallel workshare
   end if
   call grid_work_free()   ! mkdelta_nsoc's work arrays, kept across the iterations
 end subroutine lin_eliash
@@ -486,6 +490,7 @@ subroutine get_initial_delta(delta,init_delta,uni,kmap,invk,Nkall,Nk,Nw,Norb,gap
   !!                      and 0 means the unit-matrix seed
   use,intrinsic:: iso_c_binding, only:c_int64_t,c_double,c_int32_t
   use constant
+  use ferror
   implicit none
   integer(c_int64_t),intent(in):: Nw,Norb,Nkall,Nk,gap_sym
   integer(c_int64_t),intent(in),dimension(3,Nkall):: kmap,invk
@@ -556,7 +561,8 @@ subroutine get_initial_delta(delta,init_delta,uni,kmap,invk,Nkall,Nk,Nw,Norb,gap
   ! norm=0 check
   if(norm <= 0.0d0)then
      print*,'Error: get_initial_delta norm <= 0'
-     stop
+     call ferr_set('get_initial_delta: the initial gap vanishes (gap_sym has no weight on this mesh/basis)')
+     return
   end if
   !$omp parallel
   !$omp workshare

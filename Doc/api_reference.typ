@@ -69,7 +69,7 @@
 #fn("spectrum_on_path(k_sets, kmesh, bvec, mu, ham_r, S_r, rvec, Emin, Emax, delta, Nw, temp, sw_self, sw_maxent, maxent_noise)", "Spectral function A(k,w) = -Im Tr[S(k) G(k,w+i delta)] along a symmetry line.")
 #fn("output_Fk(Nx, Ny, Nz, Nw, ham_r, S_r, rvec, plist, mu, temp, sw_self, sw_soc, invs, slist, gap_sym, sw_maxent, maxent_noise, iperm)", "Post-process a converged gap (gap.npy): the trace of the anomalous Green's function F(k, iw_0) on the kz=0 plane (Fk_tr.dat), the real-axis spectrum along kx (Gpade.dat, Pade or MaxEnt), and the gap function itself …")
 #fn("calc_cpa_Akw(k_sets, kmesh, bvec, ham_r, rvec, mu, sigma_cpa, wlist, zlist_real, S_r)", "Compute the CPA spectral function A(k,w) along a symmetry-line k-path.")
-#fn("calc_cpa(ham_r, rvec, mu, temp, Nx, Ny, Nz, Nw, Emin, Emax, delta, k_sets, kmesh, bvec, x_cpa, VB_shift, S_r)", "Binary-alloy CPA: species A is the host (no perturbation), species B shifts every on-site level by VB_shift.")
+#fn("calc_cpa(ham_r, rvec, mu, temp, Nx, Ny, Nz, Nw, Emin, Emax, delta, k_sets, kmesh, bvec, x_cpa, VB_shift, S_r, sw_out_self)", "Binary-alloy CPA: species A is the host (no perturbation), species B shifts every on-site level by VB_shift.")
 
 === `plibs._color`
 
@@ -336,7 +336,7 @@
 #fn("read_epa_output(filename)", "Read epa.x (job='egrid') output file and return EPA data arrays.")
 #fn("output_self_wannier(sigmak, mu_self, kmap, invk, Nx, Ny, Nz, Nw, temp, N_cut, zero_tol, fname, invs, slist)", "Convert self-energy Sigma(k, iw_n) -> Sigma(R, iw_n) in Wannier-real-space format.")
 #fn("gap_orb_ab(gap_R, npz, fname)", "Return a stored Delta(R) with its orbital pair in the PHYSICAL order, gap[a, b] = Delta_ab, whichever convention the file was written in.")
-#fn("output_gap_wannier(gap, kmap, invk, Nx, Ny, Nz, Nw, temp, N_cut, zero_tol, fname)", "Convert gap function Delta(k, iw_n) -> Delta(R, iw_n) in Wannier-real-space format.")
+#fn("output_gap_wannier(gap, kmap, invk, Nx, Ny, Nz, Nw, temp, N_cut, zero_tol, fname, plist, gap_sym, iperm)", "Convert gap function Delta(k, iw_n) -> Delta(R, iw_n) in Wannier-real-space format.")
 #fn("read_UJ(material, dirname)", "Read an orbital-dependent Coulomb parameter set (e.g. cRPA U/J of the Fe-based superconductors) and return it as the Umat/Jmat matrices used when orb_dep=True.")
 
 == `libs.flibs`

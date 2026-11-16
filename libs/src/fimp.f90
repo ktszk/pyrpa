@@ -93,6 +93,7 @@ subroutine gen_imp_ham(ham_imp,ham_r,rvec,ham_i,ham_ri,imp_list,rlist,eps,Nimp,N
 ! If a required R-vector is not found in the table, that pair is skipped.
 ! -----------------------------------------------------------------------------
   use,intrinsic:: iso_c_binding, only: c_int64_t,c_double
+  use ferror
   implicit none
   integer(c_int64_t),intent(in):: Nimp,Nsite,Norb,Nr
   integer(c_int64_t),intent(in),dimension(Nimp):: imp_list  ! 0-based impurity site indices
@@ -123,7 +124,8 @@ subroutine gen_imp_ham(ham_imp,ham_r,rvec,ham_i,ham_ri,imp_list,rlist,eps,Nimp,N
   end do
   if(k_onsite==0)then
      print*,'Error: no onsite R-vector (R=0) found in gen_imp_ham'
-     stop
+     call ferr_set('gen_imp_ham: no on-site R-vector (R=0) among the hoppings')
+     return
   end if
 
   ! Parallelise over sites.  All scalar temporaries are thread-private.
@@ -552,6 +554,7 @@ subroutine calc_tmat_cpa(sigma_new,Gloc,sigma,VA,VB,x,Norb) bind(C)
 !   This is the standard BEB / Velicky-KE single-site form.
 ! -----------------------------------------------------------------------------
   use,intrinsic:: iso_c_binding, only:c_int32_t,c_int64_t,c_double
+  use ferror
   implicit none
   integer(c_int64_t),intent(in):: Norb
   real(c_double),intent(in):: x
@@ -575,9 +578,11 @@ subroutine calc_tmat_cpa(sigma_new,Gloc,sigma,VA,VB,x,Norb) bind(C)
   end do
   ! Invert matA in-place → matA = (I - Gloc*delta_A)^{-1}
   call zgetrf(Norb, Norb, matA, Norb, ipiv, info)
-  if (info /= 0) then; print*, 'CPA: zgetrf(A) failed, info=', info; stop; end if
+  if (info /= 0) then; print*, 'CPA: zgetrf(A) failed, info=', info; sigma_new(:,:) = sigma(:,:)
+     call ferr_set('calc_tmat_cpa: zgetrf failed for species A'); return; end if
   call zgetri(Norb, matA, Norb, ipiv, work, Norb*Norb, info)
-  if (info /= 0) then; print*, 'CPA: zgetri(A) failed, info=', info; stop; end if
+  if (info /= 0) then; print*, 'CPA: zgetri(A) failed, info=', info; sigma_new(:,:) = sigma(:,:)
+     call ferr_set('calc_tmat_cpa: zgetri failed for species A'); return; end if
   ! tA = delta_A * (I - Gloc*delta_A)^{-1}
   call zgemm('N','N',Norb,Norb,Norb,(1.0d0,0.0d0),dA,Norb,matA,Norb,(0.0d0,0.0d0),tA,Norb)
 
@@ -589,9 +594,11 @@ subroutine calc_tmat_cpa(sigma_new,Gloc,sigma,VA,VB,x,Norb) bind(C)
   end do
   ! Invert matB in-place → matB = (I - Gloc*delta_B)^{-1}
   call zgetrf(Norb, Norb, matB, Norb, ipiv, info)
-  if (info /= 0) then; print*, 'CPA: zgetrf(B) failed, info=', info; stop; end if
+  if (info /= 0) then; print*, 'CPA: zgetrf(B) failed, info=', info; sigma_new(:,:) = sigma(:,:)
+     call ferr_set('calc_tmat_cpa: zgetrf failed for species B'); return; end if
   call zgetri(Norb, matB, Norb, ipiv, work, Norb*Norb, info)
-  if (info /= 0) then; print*, 'CPA: zgetri(B) failed, info=', info; stop; end if
+  if (info /= 0) then; print*, 'CPA: zgetri(B) failed, info=', info; sigma_new(:,:) = sigma(:,:)
+     call ferr_set('calc_tmat_cpa: zgetri failed for species B'); return; end if
   ! tB = delta_B * (I - Gloc*delta_B)^{-1}
   call zgemm('N','N',Norb,Norb,Norb,(1.0d0,0.0d0),dB,Norb,matB,Norb,(0.0d0,0.0d0),tB,Norb)
 
@@ -634,6 +641,7 @@ subroutine solve_cpa(sigma_cpa,hamk,VA,VB,x,z,pp,Nk,Norb,maxiter,tol) bind(C)
 !   update, smaller pp stabilises iteration near singular points.
 ! -----------------------------------------------------------------------------
   use,intrinsic:: iso_c_binding, only:c_int64_t,c_double
+  use ferror
   implicit none
   integer(c_int64_t),intent(in):: Nk,Norb,maxiter
   real(c_double),intent(in):: x,pp,tol
@@ -671,6 +679,7 @@ subroutine solve_cpa(sigma_cpa,hamk,VA,VB,x,z,pp,Nk,Norb,maxiter,tol) bind(C)
 
      ! Steps 2–3: compute t-matrices and candidate new self-energy
      call calc_tmat_cpa(sigma_new, Gloc, sigma_cpa, VA, VB, x, Norb)
+     if (ferr_on()) return
 
      ! Convergence check: Frobenius norm of the CPA residual x*tA + (1-x)*tB
      diff = 0.0d0

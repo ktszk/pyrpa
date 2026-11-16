@@ -471,7 +471,8 @@ def _eliashberg(st: dict, chi0: np.ndarray, tables: list | None, Gk: np.ndarray,
                                                st['olist'], plist, st['kmap'], st['invk'], st['Nx'], st['Ny'],
                                                st['Nz'], temp, gap_sym, iperm=iperm, overlap=st['ovlk'])
     with _workdir():
-        plibs.output_gap_wannier(gap, st['kmap'], st['invk'], st['Nx'], st['Ny'], st['Nz'], Nw, temp)
+        plibs.output_gap_wannier(gap, st['kmap'], st['invk'], st['Nx'], st['Ny'], st['Nz'], Nw, temp,
+                                 plist=plist, gap_sym=gap_sym, iperm=iperm)
         out = {'lambda_eliash': orm.Float(lam), 'gap_wannier': _npz_to_arraydata('gap_wannier.npz')}
     if opts['store_gap']:
         out['gap'] = _arrays(gap=gap, klist=st['klist'], iw=plibs.fermion_frequencies(temp, Nw))

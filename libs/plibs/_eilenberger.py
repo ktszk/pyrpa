@@ -39,6 +39,7 @@ without touching the high-level orchestration in ``calc_eilenberger``.
 import numpy as np
 import scipy.optimize as scopt
 import libs.plibs._bands as _bands
+import libs.plibs._lattice as _lattice
 import libs.plibs._response as _response
 import collections.abc
 
@@ -1894,7 +1895,8 @@ def build_wannier_fs(rvec: np.ndarray, ham_r: np.ndarray, S_r: np.ndarray, avec:
     mesh (get_kf_points), the group velocity v_F = grad_k eps is the Wannier band
     velocity (get_veloc), and the DOS weight is nf = dl/|v_F| (arc length over speed).
     @param rvec,ham_r,S_r: Wannier R-vectors, hopping, overlap (S_r=[] for orthogonal)
-    @param           avec: lattice vectors (velocity metric; Cartesian k = 2 pi * fractional)
+    @param           avec: lattice vectors as rows [3, 3]; the metric of both the Cartesian k
+                           (k_frac . bvec) and v_F, which nf = dl/|v| combines
     @param             mu: chemical potential [eV];  mesh: 2D k-mesh
     @param           mesh: k-mesh per axis of the 2D band mesh used to extract the FS contour
     @param             kz: fixed k_z slice used when nkz == 1 and kz_list is None
@@ -1918,16 +1920,18 @@ def build_wannier_fs(rvec: np.ndarray, ham_r: np.ndarray, S_r: np.ndarray, avec:
     @param gauge,spin_map: pair-partner gauge for the projection (set_pair_gauge)
     @return dict th,kx,ky,kz,kf,band,vx,vy,vz,vabs,vabs3,vhx,vhy,nf,nkz,evec,evec_mk [,phi]
 
-    @note  ``vabs`` (and vhx,vhy) is the IN-PLANE speed |v_par| = sqrt(vx^2+vy^2),
-           and it is the right quantity in both places it is used, also in 3D:
-           for a z-independent Delta(x,y) the transport term is v_F.grad =
-           v_par.grad_par, so the chord velocity is |v_par|; and the Fermi-surface
-           measure factorizes as
-               int dS/|v_F| = int dk_z ( contour_int dl / |v_par| ),
-           so the per-slice weight nf = dl/|v_par| with a uniform dk_z (which
-           cancels in the normalization) is the exact 3D DOS weight.  The full
-           3D velocity is kept as vz / vabs3 for quantities that need it
-           (e.g. rho_zz, out-of-plane response).
+    @note  ``vabs`` (and vhx,vhy) is the IN-PLANE speed |v_par| = sqrt(vx^2+vy^2): for a
+           z-independent Delta(x,y) the transport term is v_F.grad = v_par.grad_par, so the
+           chord velocity is |v_par|, also in 3D.  The DOS weight is set by the slicing
+           instead: a slice of fixed fractional k_z is the plane spanned by b1, b2 (normal
+           to a3), and the Fermi-surface measure factorizes as
+               int dS/|v_F| = int dk_n ( contour_int dl / |v_sl| ),
+           with dl the Cartesian arc length in that plane and v_sl the part of v_F lying in
+           it.  Uniform k_z slices are uniform in k_n (whose step cancels in the
+           normalization), so nf = dl/|v_sl| is the exact 3D DOS weight.  With a3 along z
+           the slices are planes of constant k_z and v_sl = v_par; in e.g. a body- or
+           face-centred cell they are tilted.  The full 3D velocity is kept as vz / vabs3
+           for quantities that need it (e.g. rho_zz, out-of-plane response).
     """
     import libs.flibs as flibs
     if RotMat is None:
@@ -1938,6 +1942,9 @@ def build_wannier_fs(rvec: np.ndarray, ham_r: np.ndarray, S_r: np.ndarray, avec:
         kzs = np.linspace(-0.5, 0.5, int(nkz), endpoint=False)   # uniform dk_z
     else:
         kzs = np.array([float(kz)])
+    bvec = _lattice.get_bvec(np.asarray(avec, dtype=np.float64))
+    nsl = np.cross(bvec[0], bvec[1])
+    nsl /= np.sqrt((nsl ** 2).sum())                   # normal of the fixed-k_z slices
     kxs, kys, vxs, vys, vzs, nfs, kfs, bnd, evs, evms = ([] for _ in range(10))
     for kz_i in kzs:
         eig2d = _bands.get_eigs_2d(mesh, rvec, ham_r, S_r, RotMat, kz_i)
@@ -1959,15 +1966,15 @@ def build_wannier_fs(rvec: np.ndarray, ham_r: np.ndarray, S_r: np.ndarray, avec:
                 _, uni_m = _bands.get_eigs(np.ascontiguousarray(-pts), ham_r, S_r, rvec)
                 umb = uni_m[:, b, :].copy()
                 umb /= np.sqrt((np.abs(umb) ** 2).sum(axis=1))[:, None]
-                kc = 2.0 * np.pi * pts[:, :2]          # Cartesian in-plane k (a=1)
+                kc = pts.dot(bvec)                     # Cartesian k
                 seg = np.sqrt((np.diff(kc, axis=0) ** 2).sum(axis=1))  # piece segments
                 dl = np.zeros(len(pts))
                 dl[:-1] += 0.5 * seg
                 dl[1:] += 0.5 * seg
-                vab = np.sqrt(v[:, 0] ** 2 + v[:, 1] ** 2)             # in-plane speed
+                vsl = v - np.outer(v.dot(nsl), nsl)    # v_F within the slice (see @note)
                 kxs.append(kc[:, 0]); kys.append(kc[:, 1])
                 vxs.append(v[:, 0]); vys.append(v[:, 1]); vzs.append(v[:, 2])
-                nfs.append(dl / np.maximum(vab, 1e-12))                # dk_z is uniform
+                nfs.append(dl / np.maximum(np.sqrt((vsl ** 2).sum(axis=1)), 1e-12))
                 kfs.append(pts); bnd.append(np.full(len(pts), b, dtype=int))
                 evs.append(ub); evms.append(umb)
     if not kxs:

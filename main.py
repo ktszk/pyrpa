@@ -137,7 +137,7 @@ abc=[3.96,3.96,13.02]
 # alpha_beta_gamma=[90.,90.,90]  #lattice angles alpha,beta,gamma [deg] (default 90,90,90 if undefined)
 # temp=2.0e-2 #2.59e-2   #directly set k_B*T [eV]; if defined it overrides tempK
 tempK = 200  # Kelvin        #temperature [K] (converted internally to temp=k_B*tempK [eV])
-fill = 5.5  # band filling; mu solved from sum f(eps-mu)=Nk*fill (no SOC: per spin, full=Norb; SOC: total, full=2*Norb)
+fill = 5.5  # band filling; mu solved from sum f(eps-mu)=Nk*fill (no SOC: per spin; SOC: total over the spinful bands); full=number of bands of the hamiltonian (with SOC 2x the spatial orbitals)
 # site_prof=[5]
 
 inv_tol = 3.0e-2  # relative residual below which the inversion operator is accepted as a
@@ -271,7 +271,7 @@ ir_wmax = None  # freq_grid='ir': spectral cutoff [eV]; None = 2 x the largest |
 ir_eps = 1.0e-8  # freq_grid='ir': accuracy of the IR basis
 sw_chi0_tail = True  # True: tail-corrected chi0 in FLEX/Eliashberg (conv[G]-conv[G0]+analytic reference; O(1/Nw^2) Matsubara truncation error). no-SOC path only
 sw_self = False  # True: use calculated self energy for spectrum band plot
-sw_out_self = False  # True: write the FLEX self-energy to sigma.bin/self_en.npz (also triggers gap output in option 15,23; option 23 with sw_self also writes the SC-state self-energy to self_en_sc.npz)
+sw_out_self = False  # True: write the FLEX self-energy to sigma.bin/self_en.npz (also triggers gap output in option 15,23; option 23 with sw_self also writes the SC-state self-energy to self_en_sc.npz; option 22 writes the CPA self-energy there as a FLEX seed)
 sw_in_self = False  # True: load the previous self-energy from sigma.bin as the initial guess for the SC loop (a seed with a different Nw is auto re-gridded in place onto the current Nw)
 sigma_in_scale = 1.0  # factor multiplying the sigma seed loaded via sw_in_self; for U-annealing set (U_new/U_old)**2 (Sigma ~ U^2)
 sw_from_file = False  # True (with sw_self): read the self-energy from self_en.npz and skip FLEX (solve Eliashberg with it directly)
@@ -356,12 +356,20 @@ if 'alpha_beta_gamma' not in globals():
     print('alpha_beta_gamma not found, set to 90,90,90')
 alatt = np.array(abc)
 deg = np.array(alpha_beta_gamma)
-# symmetry line: the header's k_sets/xlabel if both are given, else the standard line of brav
-# (a header xlabel is kept when its length still matches)
-sw_gen_sym = option in MODES_SYMLINE and not ('k_sets' in globals() and 'xlabel' in globals())
-if sw_gen_sym:
-    k_sets, xlabel_gen = plibs.get_symm_line(brav)
-    if 'xlabel' not in globals() or len(xlabel) != len(k_sets):
+# symmetry line: the header's k_sets if given, else the standard line of brav.  A header xlabel
+# is kept when its length matches the path; otherwise the standard labels are used, or for a
+# header k_sets the coordinates of its points
+sw_gen_sym = option in MODES_SYMLINE and 'k_sets' not in globals()
+if option in MODES_SYMLINE:
+    if sw_gen_sym:
+        k_sets, xlabel_gen = plibs.get_symm_line(brav)
+    else:
+        xlabel_gen = ['('+','.join(f'{c:g}' for c in k)+')' for k in k_sets]
+    xlabel = globals().get('xlabel')
+    if xlabel is None or len(xlabel) != len(k_sets):
+        if xlabel is not None:
+            print(f'xlabel has {len(xlabel)} labels for {len(k_sets)} points of k_sets; '
+                  'using the default labels', flush=True)
         xlabel = xlabel_gen
 # physical constants in SI/eV units, or all 1 in the dimensionless test mode (sw_unit=False)
 units = plibs.unit_constants(sw_unit)
@@ -780,7 +788,10 @@ def run_dos(s: Setup) -> None:
 def run_fermi_2d(s: Setup) -> None:
     eig2d = plibs.get_eigs_2d(Nx, s.rvec, s.ham_r, s.S_r, RotMat, kz)
     klist, blist = plibs.get_kf_points(eig2d, Nx, s.mu, kz)
-    clist = plibs.get_colors(klist, blist, ihbar*s.avec.T, s.rvec, s.ham_r, s.S_r, olist, color_option, True)
+    # the contours are in the frame of get_eigs_2d, whose hoppings sit at RotMat R, i.e. at the
+    # physical k = k RotMat: colour them there, with the unrotated hoppings and velocity metric
+    kphys = [[c.dot(RotMat) for c in kk] for kk in klist]
+    clist = plibs.get_colors(kphys, blist, ihbar*s.avec.T, s.rvec, s.ham_r, s.S_r, olist, color_option, True)
     plots.plot_FS(clist, klist, color_option)
 
 
@@ -998,7 +1009,7 @@ def run_gap_function(s: Setup) -> None:
         slist, invs = get_spin_lists(s.Norb)
         sig = plibs.output_Fk(*common, sw_soc, invs, slist, gap_sym)
     else:
-        sig = plibs.output_Fk(*common, iperm=s.iperm)
+        sig = plibs.output_Fk(*common, gap_sym=gap_sym, iperm=s.iperm)
     if sig is not None:
         plots.plot_sigma_iw(*sig)
 
@@ -1135,7 +1146,8 @@ def run_sigma_cpa(s: Setup) -> None:
     print_temperature_mu(mu)
     # binary alloy: species B shifts every on-site level by 1 eV, concentration 0.5
     spa_length, xticks, wlist, Akw = plibs.calc_cpa(s.ham_r, s.rvec, mu, temp, Nx, Ny, Nz, Nw, Emin, Emax, delta,
-                                                    k_sets, kmesh, s.bvec, x_cpa=0.5, VB_shift=1.0, S_r=s.S_r)
+                                                    k_sets, kmesh, s.bvec, x_cpa=0.5, VB_shift=1.0, S_r=s.S_r,
+                                                    sw_out_self=sw_out_self)
     plots.plot_cpa_spectrum(spa_length, xticks, xlabel, wlist, Akw)
 
 

@@ -230,8 +230,11 @@ def test_nmr_qmesh_folding_reproduces_unfolded_sum():
 # --------------------------------------------------------------------------- #
 def _write_gap_wannier(tmpdir, Nx=8, Ny=8, Nz=1, Norb=2, Nw=6, temp=0.02, decay=0.3):
     """Export a known Delta(k, iw_n) through output_gap_wannier and return what it
-    should read back as: (path, exact full-grid Delta(k,iw_0), klist, Delta(0) target)."""
-    import libs.plibs._wannier_io as _wannier_io
+    should read back as: (path, exact full-grid Delta(k,iw_0), klist, Delta(0) target).
+    The exporter rebuilds Delta(-k) with the solvers' parity rule (flibs.remap_gap); the
+    orbitals are given opposite parities, so that Delta(-k) != Delta(k) on the off-diagonal
+    and the read-back still pins the Fourier sign."""
+    plist = np.array([1.0, -1.0])[:Norb]
     klist, kmap, invk = F.gen_irr_k_TRS(Nx, Ny, Nz)
     rng = np.random.default_rng(7)
     g = (rng.standard_normal((Norb, Norb, len(klist)))
@@ -244,15 +247,16 @@ def _write_gap_wannier(tmpdir, Nx=8, Ny=8, Nz=1, Norb=2, Nw=6, temp=0.02, decay=
     cwd = os.getcwd()
     os.chdir(tmpdir)
     try:
-        P.output_gap_wannier(gap, kmap, invk, Nx, Ny, Nz, Nw, temp, N_cut=Nw, zero_tol=0.0)
+        P.output_gap_wannier(gap, kmap, invk, Nx, Ny, Nz, Nw, temp, N_cut=Nw, zero_tol=0.0,
+                             plist=plist, gap_sym=0)
     finally:
         os.chdir(cwd)
-    full = _wannier_io._irr_to_full_kgrid(gap, invk, kmap, Nx, Ny, Nz)
+    full = F.remap_gap(gap, plist, invk, 0)                      # [Norb,Norb,Nw,Nkall], kmap order
     kfull = kmap / np.array([Nx, Ny, Nz], dtype=np.float64)
-    exact_iw0 = np.transpose(full[:, :, 0, kmap[:, 0], kmap[:, 1], kmap[:, 2]], (2, 0, 1))
+    exact_iw0 = np.transpose(full[:, :, 0, :], (2, 0, 1))
     # the exact w_n -> 0 limit on the full grid, in the same [Nk,Norb,Norb] layout
-    g_full = _wannier_io._irr_to_full_kgrid(g[:, :, None, :], invk, kmap, Nx, Ny, Nz)
-    exact_w0 = np.transpose(g_full[:, :, 0, kmap[:, 0], kmap[:, 1], kmap[:, 2]], (2, 0, 1))
+    g_full = F.remap_gap(np.ascontiguousarray(g[:, :, None, :]), plist, invk, 0)
+    exact_w0 = np.transpose(g_full[:, :, 0, :], (2, 0, 1))
     return str(tmpdir), exact_iw0, exact_w0, kfull
 
 
@@ -268,6 +272,40 @@ def test_gap_from_eliashberg_round_trips_the_exported_gap(tmp_path):
     assert np.abs(got - exact_iw0).max() < 1.0e-10
     # the wrong sign would give Delta(-k); confirm the test can actually tell them apart
     assert np.abs(exact_iw0 - exact_iw0[_minus_k_index(kfull)]).max() > 1.0e-3
+
+
+def test_exported_triplet_gap_stays_odd(tmp_path):
+    """A triplet gap on the irreducible k-points must be exported with the solvers' own
+    rule Delta(-k) = -P Delta(k) P.  A real p_x gap 2 sin(2 pi k_x) used to come back from
+    gap_wannier with Delta(-k) = Delta(k)^*, i.e. even in k and wrong on half the zone."""
+    Nx = Ny = 8
+    Nz, Nw, temp = 1, 2, 0.02
+    klist, kmap, invk = F.gen_irr_k_TRS(Nx, Ny, Nz)
+    kx = klist[:, 0]
+    gap = np.ascontiguousarray(np.broadcast_to(2.0 * np.sin(2.0 * np.pi * kx), (1, 1, Nw, len(klist))),
+                               dtype=np.complex128)
+    cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        P.output_gap_wannier(gap, kmap, invk, Nx, Ny, Nz, Nw, temp, N_cut=Nw, zero_tol=0.0,
+                             plist=np.ones(1), gap_sym=-1)
+    finally:
+        os.chdir(cwd)
+    kfull = kmap / np.array([Nx, Ny, Nz], dtype=np.float64)
+    got = P.gap_from_eliashberg(kfull, str(tmp_path / 'gap_wannier'), sw_extrapolate=False,
+                                verbose=False)[:, 0, 0]
+    assert np.abs(got - 2.0 * np.sin(2.0 * np.pi * kfull[:, 0])).max() < 1.0e-10
+
+
+def test_gap_export_needs_the_parity_rule(tmp_path):
+    """Without plist/gap_sym the -k half of an irreducible-k gap is undetermined: refuse."""
+    klist, kmap, invk = F.gen_irr_k_TRS(4, 4, 1)
+    gap = np.ones((1, 1, 1, len(klist)), dtype=np.complex128)
+    try:
+        P.output_gap_wannier(gap, kmap, invk, 4, 4, 1, 1, 0.02, fname=str(tmp_path / 'g'))
+    except ValueError:
+        return
+    raise AssertionError('output_gap_wannier accepted an irreducible-k gap without its parity rule')
 
 
 def _minus_k_index(kfull):

@@ -207,3 +207,6 @@ results/
 
 # local design notes (not part of the repository)
 Doc/design_freq_grid.md
+
+# code-review fix list (local working notes)
+/FIX_LIST.md

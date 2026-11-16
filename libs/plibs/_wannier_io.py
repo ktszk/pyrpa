@@ -55,28 +55,6 @@ def read_epa_output(filename: str) -> tuple[int, int, np.ndarray, np.ndarray, np
     return ngrid, nmodes, edge, step, nbin, wavg, gavg
 
 
-def _irr_to_full_kgrid(data_irr: np.ndarray, invk: np.ndarray, kmap: np.ndarray,
-                       Nx: int, Ny: int, Nz: int) -> np.ndarray:
-    """
-    @brief Expand data from irreducible k-points to the full BZ using TRS symmetry.
-    @param data_irr: (..., Nk_irr) complex128
-    @param     invk: [Nkall, 3] int64 — col-0: Fortran 1-based irr-k index, col-1: 0=direct / !=0=TRS conjugate
-    @param     kmap: [Nkall, 3] int64 — FFT grid indices (ix, iy, iz), 0-based
-    @return    full: (..., Nx, Ny, Nz) complex128
-    """
-    ik_arr             = invk[:, 0] - 1        # Fortran 1-based → Python 0-based
-    is_tr              = invk[:, 1] != 0       # True when this BZ point is reached via TRS: k -> -k
-    ix_arr, iy_arr, iz_arr = kmap[:, 0], kmap[:, 1], kmap[:, 2]
-    full = np.zeros(data_irr.shape[:-1] + (Nx, Ny, Nz), dtype=np.complex128)
-    d = np.where(~is_tr)[0]
-    t = np.where(is_tr)[0]
-    # Direct k-points: copy irreducible value unchanged
-    full[..., ix_arr[d], iy_arr[d], iz_arr[d]] = data_irr[..., ik_arr[d]]
-    # TRS-related k-points: apply complex conjugation (TRS: f(k) = f*(-k))
-    full[..., ix_arr[t], iy_arr[t], iz_arr[t]] = np.conj(data_irr[..., ik_arr[t]])
-    return full
-
-
 def _irr_to_full_kgrid_normal(data_irr: np.ndarray, invk: np.ndarray, kmap: np.ndarray, Nx: int, Ny: int,
                               Nz: int, invs: np.ndarray | None = None,
                               slist: np.ndarray | None = None) -> np.ndarray:
@@ -275,12 +253,16 @@ def gap_orb_ab(gap_R: np.ndarray, npz: np.lib.npyio.NpzFile, fname: str = '') ->
 
 
 def output_gap_wannier(gap: np.ndarray, kmap: np.ndarray, invk: np.ndarray, Nx: int, Ny: int, Nz: int, Nw: int,
-                       temp: float, N_cut: int = 64, zero_tol: float = 1e-5, fname: str = 'gap_wannier') -> None:
+                       temp: float, N_cut: int = 64, zero_tol: float = 1e-5, fname: str = 'gap_wannier', *,
+                       plist: np.ndarray | None = None, gap_sym: int | None = None,
+                       iperm: np.ndarray | None = None) -> None:
     """
     @brief Convert gap function Delta(k, iw_n) -> Delta(R, iw_n) in Wannier-real-space format.
     R-vectors are all grid points with at least one non-zero (orbital, Matsubara) component
     after zero_tol zeroing. Writes fname.npz (binary) and fname.dat (text).
-    Without SOC: gap is on irreducible k-points [Norb, Norb, Nw, Nk_irr]; expanded via invk+TRS.
+    Without SOC: gap is on irreducible k-points [Norb, Norb, Nw, Nk_irr]; the -k half is rebuilt
+                 with the solvers' own parity rule (flibs.remap_gap: plist, iperm and the
+                 singlet/triplet sign of gap_sym), so plist and gap_sym are required.
     With SOC:    gap is on full BZ              [Norb, Norb, Nw, Nkall];   mapped directly via kmap.
 
     Orbital order.  The solvers hand this routine the numpy view of the Fortran array
@@ -300,16 +282,22 @@ def output_gap_wannier(gap: np.ndarray, kmap: np.ndarray, invk: np.ndarray, Nx: 
     @param    N_cut: number of leading Matsubara frequencies to keep (default 64)
     @param zero_tol: Re/Im components below zero_tol * max|Delta| are set to 0 (default 1e-5)
     @param    fname: output file base name
+    @param    plist: inversion parity (or signed-permutation sign) per orbital [Norb] (non-SOC)
+    @param  gap_sym: gap symmetry index; its sign selects singlet (even) / triplet (odd) (non-SOC)
+    @param    iperm: orbital permutation of the inversion operator, None = identity (non-SOC)
     """
-    gap = gap.swapaxes(0, 1)     # -> Delta_ab, the order stored in the file
+    import libs.flibs as flibs
     Nkall = Nx * Ny * Nz
-    if gap.shape[-1] == Nkall:   # SOC: already on full BZ
-        Norb = gap.shape[0]
-        ix_arr, iy_arr, iz_arr = kmap[:, 0], kmap[:, 1], kmap[:, 2]
-        gap_full = np.zeros((Norb, Norb, Nw, Nx, Ny, Nz), dtype=np.complex128)
-        gap_full[:, :, :, ix_arr, iy_arr, iz_arr] = gap
-    else:                        # non-SOC: on irreducible k-points, expand with TRS
-        gap_full = _irr_to_full_kgrid(gap, invk, kmap, Nx, Ny, Nz)
+    gap = gap[:, :, :min(N_cut, gap.shape[2])]   # only the kept frequencies are transformed
+    if gap.shape[-1] != Nkall:   # non-SOC: irreducible k-points; the -k half by the parity rule
+        if plist is None or gap_sym is None:
+            raise ValueError('output_gap_wannier: a gap on the irreducible k-points needs plist and gap_sym '
+                             '(the parity rule that rebuilds Delta(-k))')
+        gap = flibs.remap_gap(gap, np.ascontiguousarray(plist, dtype=np.float64), invk, gap_sym, iperm=iperm)
+    gap = gap.swapaxes(0, 1)     # -> Delta_ab, the order stored in the file
+    Norb = gap.shape[0]
+    gap_full = np.zeros((Norb, Norb, gap.shape[2], Nx, Ny, Nz), dtype=np.complex128)
+    gap_full[:, :, :, kmap[:, 0], kmap[:, 1], kmap[:, 2]] = gap
     g11_iw0 = gap_full[0, 0, 0]
     print(f'[Pre-FFT] Delta_11(iw_0): Gamma={gap_full[0, 0, 0, 0, 0, 0]:.6e}, '
           f'max|..|={np.abs(g11_iw0).max():.6e}', flush=True)

@@ -584,7 +584,7 @@ unfolding にはスーパーセル重なりの対称 Löwdin 直交化を用い,
 
 == option=22: CPA 伝導 / スペクトル (`SIGMA_CPA`)
 
-Coherent Potential Approximation により混晶の自己エネルギーを反復解で求め, 実周波数のスペクトル関数（`cpa_spectrum.png`）と松原周波数の自己エネルギー（`sigma.bin`, `self_en.npz`）を出力します。濃度とオンサイト準位のずれは `main.py` の `calc_cpa` 呼び出しで固定値（`x_cpa=0.5`, `VB_shift=1.0` eV）を渡しています。変える場合はその行を編集してください。
+Coherent Potential Approximation により混晶の自己エネルギーを反復解で求め, 実周波数のスペクトル関数（`cpa_spectrum.png`）を出力します。`sw_out_self=True` のときは松原周波数の自己エネルギーも求め, FLEX の初期値として `sigma.bin`, `self_en.npz` に書き出します。これらは作業ディレクトリの FLEX の出力を置き換えるため, 指定しない限り書き出しません。濃度とオンサイト準位のずれは `main.py` の `calc_cpa` 呼び出しで固定値（`x_cpa=0.5`, `VB_shift=1.0` eV）を渡しています。変える場合はその行を編集してください。
 
 `x_cpa` は準位がずれた成分の濃度です。MLO 入力の CPA 媒質は
 $(z+mu) S(k)-H(k)-Sigma(z)$ を用い, スペクトルは $-"Im" "tr"(S G) \/ pi$ で評価します。

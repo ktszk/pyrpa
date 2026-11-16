@@ -5,6 +5,7 @@ Lattice and reciprocal space utilities: hopping import, k/r-mesh generation, BZ 
 """
 import os
 import numpy as np
+import scipy.constants as scconst
 import scipy.linalg as sclin
 
 # Public API of this submodule; keeps `from ._x import *` in __init__.py from
@@ -15,7 +16,7 @@ __all__ = [
     'bz_faces', 'bz_face_planes', 'fold_to_bz'
 ]
 
-RY_TO_EV = 13.6          # Rydberg -> eV conversion for the MLO (ecalj) importers
+RY_TO_EV = scconst.physical_constants['Rydberg constant times hc in eV'][0]   # Rydberg -> eV (MLO / ecalj importers)
 
 
 def import_hoppings(fname: str, ftype: int) -> tuple[np.ndarray, np.ndarray, int, int]:
@@ -418,11 +419,17 @@ def mk_qlist(k_set: np.ndarray | list, Nx: int, Ny: int, Nz: int,
     # the path length (splen) keeps the ideal positions for the plot axis.
     qlist = np.array(qlist, dtype=np.float64)
     qsnap = np.round(qlist*Narray)/Narray
-    dev = np.abs(qsnap-qlist).max() if len(qlist) else 0.0
-    if dev > 1.0e-8:
+    shift = np.abs(qsnap-qlist).max(axis=1)
+    if shift.max() > 1.0e-8:
         print(f'mk_qlist: q-points snapped to the {Nx}x{Ny}x{Nz} k-mesh '
-              f'(max shift {dev:.3g} in reciprocal-lattice units)', flush=True)
-    return qsnap, np.array(splen), xticks
+              f'(max shift {shift.max():.3g} in reciprocal-lattice units)', flush=True)
+    # Snapping can land neighbours on one mesh point (Z on an Nz=1 mesh falls onto Gamma).
+    # Of each such run keep the point that moved least, so that a symmetry point stays at
+    # its own place on the axis.
+    run = np.concatenate([[0], np.cumsum(np.any(qsnap[1:] != qsnap[:-1], axis=1))])
+    order = np.lexsort((shift, run))
+    keep = np.sort(order[np.unique(run[order], return_index=True)[1]])
+    return qsnap[keep], np.array(splen)[keep], xticks
 
 
 def get_ptv(alatt: np.ndarray, deg: np.ndarray, brav: int) -> tuple[np.ndarray, np.ndarray]:

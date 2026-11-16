@@ -9,6 +9,7 @@ subroutine generate_irr_kpoint_inv(klist,kmap,invk_ft_list,Nk,Nx,Ny,Nz) bind(C)
   !!@param            Nz,in: kz mesh
   use constant
   use,intrinsic:: iso_c_binding, only:c_int32_t,c_int64_t,c_double
+  use ferror
   implicit none
   integer(c_int64_t),intent(in):: Nx,Ny,Nz,Nk
   integer(c_int64_t),intent(out),dimension(3,Nx*Ny*Nz):: invk_ft_list,kmap
@@ -91,7 +92,8 @@ subroutine generate_irr_kpoint_inv(klist,kmap,invk_ft_list,Nk,Nx,Ny,Nz) bind(C)
             ' full-grid k-points have no irreducible representative'
        write(*,'(a,i0,a,i0,a,i0)') '  mesh Nx=',Nx,' Ny=',Ny,' Nz=',Nz
        write(*,'(a)') '  gen_irr_k did not cover this mesh; use a different k-mesh'
-       error stop 1
+       call ferr_set('generate_irr_kpoint_inv: the irreducible wedge does not cover this k-mesh; use another mesh')
+       return
     end if
   end block gen_inv_ft
 contains

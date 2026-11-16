@@ -26,6 +26,7 @@ subroutine mkself_soc(sigmak,mu,Vmat,kmap,invk,invs,olist,slist,hamk,eig,uni,mu_
   use flex_scf, only:solve_mu,diis_state,diis_init,diis_free,mix_sigma
   use mkself_soc_rn
   use freq_grid, only:fg_uniform
+  use ferror
   implicit none
   integer(c_int64_t),intent(in):: Nw,Norb,Nchi,Nkall,Nk,Nx,Ny,Nz,scf_loop,m_diis
   integer(c_int64_t),intent(in),dimension(Nchi,2):: olist
@@ -71,7 +72,8 @@ subroutine mkself_soc(sigmak,mu,Vmat,kmap,invk,invs,olist,slist,hamk,eig,uni,mu_
      ! sub_sigma=2 averages over a uniform grid, and sigma.bin is read back as one (plibs.regrid_sigma_bin)
      if(sub_sigma==2 .or. sw_in .or. sw_out)then
         print'(A)','ERROR(mkself_soc): sub_sigma=2 and sw_in/sw_out are for the uniform Matsubara grid only'
-        stop
+        call ferr_set('mkself_soc: sub_sigma=2 and sw_in/sw_out are for the uniform Matsubara grid only')
+        return
      end if
   end if
   allocate(Gk(Nk,Nw,Norb,Norb),sigmak0(Nk,Nw,Norb,Norb),chi(Nk,Nw,Nchi,Nchi),kmult(Nk))
@@ -85,6 +87,7 @@ subroutine mkself_soc(sigmak,mu,Vmat,kmap,invk,invs,olist,slist,hamk,eig,uni,mu_
   if(sw_in)then
      print*,"load self"
      call io_sigma(.false.)
+     if(ferr_on())return
      if(sigma_scale/=1.0d0)then
         print'(A,F10.6)','[FLEX] scale loaded sigma seed by',sigma_scale
         !$omp parallel workshare
@@ -178,6 +181,7 @@ subroutine mkself_soc(sigmak,mu,Vmat,kmap,invk,invs,olist,slist,hamk,eig,uni,mu_
      sigmak0(:,:,:,:)=sigmak(:,:,:,:)
      !$omp end workshare
      !$omp end parallel
+     if(ferr_on())exit iter_loop
   end do iter_loop
   if(maxchi0_global>=1.0d0)then
      print'(A)','[FLEX] WARNING: Stoner factor >= 1 at the final iteration:'
@@ -191,10 +195,12 @@ subroutine mkself_soc(sigmak,mu,Vmat,kmap,invk,invs,olist,slist,hamk,eig,uni,mu_
      end if
   end if
   call diis_free(diis)
-  if(sw_out)then
-     call io_sigma(.true.)
+  if(.not.ferr_on())then   ! after an error neither write the seed nor search mu again
+     if(sw_out)then
+        call io_sigma(.true.)
+     end if
+     call renew_mu()
   end if
-  call renew_mu()
   nullify(rn_Gk,rn_sigmak,rn_hamk,rn_uni,rn_ovlk,rn_eig,rn_kmult)
 contains
   subroutine make_green_inverse()
@@ -267,7 +273,8 @@ contains
        print'(A,I6,A,I4,A,I8)','   file: Nw=',nint(meta(2)),'  Norb=',nint(meta(3)),'  Nk=',nint(meta(4))
        print'(A,I6,A,I4,A,I8)','   run:  Nw=',int(Nw,c_int32_t),'  Norb=',int(Norb,c_int32_t),'  Nk=',int(Nk,c_int32_t)
        print'(A)','   convert the seed with plibs.regrid_sigma_bin first'
-       stop
+       call ferr_set('io_sigma: sigma.bin was written on a different mesh (convert it with plibs.regrid_sigma_bin)')
+       return
     end if
     if(abs(meta(1)-temp)>1.0d-10)then
        print'(A,F10.6,A,F10.6,A)','io_sigma: seed was written at T=',meta(1),&

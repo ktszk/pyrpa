@@ -754,6 +754,57 @@ def test_auto_regrid_sigma_seed(tmp_path):
         os.chdir(olddir)
 
 
+def test_flex_seed_is_checked_before_fortran_reads_it(tmp_path):
+    """sw_in_self with no sigma.bin used to end the process inside io_sigma (a Fortran read
+    error) and leave an empty sigma.bin behind; a seed from another k-mesh stopped it in the
+    footer check.  Both are now Python exceptions raised before the Fortran reader runs."""
+    m = _tiny_one_orbital_model()
+
+    def flex(N, sw_out, sw_in):
+        with T.silence():
+            P.calc_flex(N, N, 1, 16, m['ham_r'], [], m['rvec'], 0.0, 0.1, m['olist'], m['site'], False,
+                        1.0, 0.0, 0.5, sw_out, sw_in)
+
+    olddir = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        try:
+            flex(4, False, True)
+            raise AssertionError('a missing seed must raise')
+        except FileNotFoundError:
+            pass
+        assert not os.path.exists('sigma.bin')
+        flex(4, True, False)                    # a seed of the 4x4 mesh
+        try:
+            flex(6, False, True)
+            raise AssertionError('a seed of another k-mesh must raise')
+        except ValueError as err:
+            assert 'Nk*Nw*Norb^2' in str(err)
+        flex(4, False, True)                    # ... and is accepted on its own mesh
+    finally:
+        os.chdir(olddir)
+
+
+def test_fortran_errors_raise_instead_of_stopping():
+    """A kernel that cannot go on records the error and returns; the ctypes layer raises
+    FortranError (it used to STOP, which ends the Python process).  This covers a serial
+    exit (gen_imp_ham) and a failure inside an OpenMP loop (singular RPA denominator), and
+    the error state must be cleared for the next call."""
+    rvec = np.array([[1., 0., 0.], [-1., 0., 0.]])
+    h = np.ones((2, 1, 1), dtype=np.complex128)
+    rlist = np.array([[0., 0., 0.], [1., 0., 0.]])
+    for call in (lambda: F.gen_imp_ham(rvec, h, h, h, rlist, np.array([0], dtype=np.int64)),
+                 lambda: F.get_chis(np.full((3, 1, 1), 0.5, dtype=np.complex128), np.full((1, 1), 2.0))):
+        try:
+            with T.silence():
+                call()
+            raise AssertionError('the Fortran error was not raised')
+        except F.FortranError:
+            pass
+    chis = F.get_chis(np.full((3, 1, 1), 0.25, dtype=np.complex128), np.full((1, 1), 2.0))
+    assert np.allclose(chis, 0.25 / (1.0 - 0.5))
+
+
 # --------------------------------------------------------------------------- #
 #  real-frequency chi0 kernel: static limit and near-degenerate bands
 #  (occ_factor in fmod.f90, used by calc_chi / irr_chi_sc)
@@ -1335,6 +1386,16 @@ def test_cartesian_chiral_partners_share_a_shell_on_a_hexagonal_lattice():
     assert np.abs(f3 - f0).max() / f0.max() > 0.5
 
 
+def test_initial_gap_of_an_unknown_index_is_zero():
+    """gap_symms turns a mistyped gap_sym into a vanishing gap rather than a crash; the
+    symmetry label get_initial_gap prints first must not raise on it either."""
+    kf = np.random.default_rng(2).random((16, 3))
+    for gs in (8, -4):
+        with T.silence():
+            gap = P.get_initial_gap(kf, 2, gs, use_global=False)
+        assert gap.shape == (2, 16) and not np.any(gap)
+
+
 def test_set_harmonic_lattice_switches_the_route_and_survives_a_tiny_r_set():
     """The module default (what main.py registers) must reach gap_symms, be clearable,
     and degrade to the fractional formula with a warning -- not raise -- when the R set
@@ -1647,14 +1708,24 @@ def test_remap_gap_rejects_a_dropped_matsubara_axis():
 
 def test_mk_qlist_puts_every_q_on_the_k_mesh():
     """Hexagonal K = (2/3,-1/3) and Z on an Nz=1 mesh are not commensurate with the step
-    mk_qlist picks; get_qshift needs exact mesh points, so they are snapped."""
-    bvec = P.get_bvec(P.get_ptv(np.array([3.0, 3.0, 5.0]), np.array([90., 90., 120.]), 3)[0])
-    k_sets, _ = P.get_symm_line(3)
-    for N in [(64, 64, 4), (16, 16, 1)]:
-        qlist, splen, xticks = P.mk_qlist(k_sets, *N, bvec)
-        n = qlist*np.array(N)
-        assert np.allclose(n, np.round(n), atol=1e-9)
-        assert len(splen) == len(qlist) and np.all(np.diff(splen) >= 0)
+    mk_qlist picks; get_qshift needs exact mesh points, so they are snapped.  Snapping must
+    not leave the same q twice in a row (Z falls onto Gamma at the start of the simple
+    path and at the end of the hexagonal one), and a symmetry point that is on the mesh
+    keeps its own position on the axis."""
+    for brav, abc, deg in [(3, [3.0, 3.0, 5.0], [90., 90., 120.]), (0, [4.0, 4.0, 6.0], [90., 90., 90.])]:
+        bvec = P.get_bvec(P.get_ptv(np.array(abc), np.array(deg), brav)[0])
+        k_sets, _ = P.get_symm_line(brav)
+        for N in [(64, 64, 4), (16, 16, 1)]:
+            with T.silence():
+                qlist, splen, xticks = P.mk_qlist(k_sets, *N, bvec)
+            n = qlist*np.array(N)
+            assert np.allclose(n, np.round(n), atol=1e-9)
+            assert len(splen) == len(qlist) and np.all(np.diff(splen) > 0)
+            assert np.all(np.any(np.diff(qlist, axis=0) != 0, axis=1))
+            for k, x in zip(np.array(k_sets), xticks):
+                if np.allclose(k*N, np.round(k*N)):
+                    i = np.argmin(np.abs(splen-x))
+                    assert np.isclose(splen[i], x) and np.allclose(qlist[i], k)
 
 
 def test_get_chi_orb_list_raises_on_an_inconsistent_site_profile():

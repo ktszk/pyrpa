@@ -300,6 +300,7 @@ subroutine chiq_map(trchis,trchi,uni,eig,ffermi,klist,Smat,ol,temp,ecut,idelta,e
   !!@param    Norb,in: The number of orbitals
   !!@param    Nchi,in: The footnote of chi
   use calc_irr_chi
+  use ferror
   implicit none
   integer(c_int64_t),intent(in):: Nx,Ny,Nk,Norb,Nchi
   integer(c_int64_t),intent(in),dimension(Nchi,2):: ol
@@ -338,7 +339,7 @@ subroutine chiq_map(trchis,trchi,uni,eig,ffermi,klist,Smat,ol,temp,ecut,idelta,e
            tmp(l,l)=tmp(l,l)+(1.0d0,0.0d0)
         end do
         call zgesv(Nchi,Nchi,tmp,Nchi,ipiv,tmp2,Nchi,info)
-        if(info/=0)then; print*,'zgesv failed: info=',info; stop; end if
+        if(info/=0)then; print*,'zgesv failed: info=',info; call ferr_set('RPA chi_s: zgesv failed (singular 1 - chi0 S)'); end if
         !take chis_llmm
         do l=1,Nchi
            if(ol(l,1)==ol(l,2))then
@@ -365,6 +366,7 @@ subroutine get_chis(chis,chi0,Smat,Nchi,Nw) bind(C)
   !!@param  Nchi,in: The footnote of chi
   !!@param    Nw,in: The number of w mesh
   use,intrinsic:: iso_c_binding, only:c_int32_t,c_int64_t,c_double
+  use ferror
   implicit none
   integer(c_int64_t),intent(in):: Nchi,Nw
   real(c_double),dimension(Nchi,Nchi):: Smat
@@ -385,7 +387,7 @@ subroutine get_chis(chis,chi0,Smat,Nchi,Nw) bind(C)
         tmp(l,l)=tmp(l,l)+(1.0d0,0.0d0)
      end do
      call zgesv(Nchi,Nchi,tmp,Nchi,ipiv,chis(:,:,i),Nchi,info)
-     if(info/=0)then; print*,'zgesv failed: info=',info; stop; end if
+     if(info/=0)then; print*,'zgesv failed: info=',info; call ferr_set('RPA chi_s: zgesv failed (singular 1 - chi0 S)'); end if
   end do
   !$omp end parallel do
 end subroutine get_chis
@@ -675,6 +677,7 @@ subroutine chi0_ref_tau(chi,eig,uni,mu,kmap,invk,irr_chi,chi_map,olist,temp,&
   use constant
   use,intrinsic:: iso_c_binding, only:c_int64_t,c_double,c_int32_t
   use freq_grid, only:fg_uniform
+  use ferror
   implicit none
   integer(c_int64_t),intent(in):: Nw,Norb,Nchi,Nkall,Nk,Nx,Ny,Nz
   integer(c_int64_t),intent(in),dimension(Nchi,2):: olist
@@ -699,7 +702,8 @@ subroutine chi0_ref_tau(chi,eig,uni,mu,kmap,invk,irr_chi,chi_map,olist,temp,&
 
   if(.not.fg_uniform())then
      print'(A)','ERROR(chi0_ref_tau): the chi0 tail correction is for the uniform Matsubara grid only (sw_tail)'
-     stop
+     call ferr_set('chi0_ref_tau: the chi0 tail correction (sw_tail) is for the uniform Matsubara grid only')
+     return
   end if
   allocate(tmpA(0:Nx-1,0:Ny-1,0:Nz-1,2*Nw),tmpB(0:Nx-1,0:Ny-1,0:Nz-1,2*Nw),tmp(0:Nx-1,0:Ny-1,0:Nz-1,2*Nw))
   M32=int(2*Nw,c_int32_t)
@@ -953,6 +957,7 @@ subroutine get_chi0_sum(chi,Gk,klist,invk,irr_chi,chi_map,olist,temp,Nw,Nk,Nkall
   !> It obtains chi_0 using summation. Its cost is O(Nk^2), so it is heavy. You should use get_chi0_conv.
   use,intrinsic:: iso_c_binding, only:c_int64_t,c_double,c_int32_t
   use freq_grid, only:fg_uniform
+  use ferror
   implicit none
   integer(c_int64_t),intent(in):: Nw,Norb,Nchi,Nk,Nkall
   integer(c_int64_t),intent(in),dimension(Nchi,2):: olist
@@ -972,7 +977,8 @@ subroutine get_chi0_sum(chi,Gk,klist,invk,irr_chi,chi_map,olist,temp,Nw,Nk,Nkall
 
   if(.not.fg_uniform())then
      print'(A)','ERROR(get_chi0_sum): the direct-sum reference chi0 is for the uniform Matsubara grid only'
-     stop
+     call ferr_set('get_chi0_sum: the direct-sum reference chi0 is for the uniform Matsubara grid only')
+     return
   end if
   allocate(qshift(Nkall),tmpgk13(Nkall,2*Nw),tmpgk42(Nkall,2*Nw))
   !$omp parallel workshare

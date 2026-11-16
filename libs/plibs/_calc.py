@@ -98,30 +98,50 @@ def _save_gap(gap: np.ndarray, temp: float) -> None:
     np.save('gap_iw', _freq_grid.fermion_frequencies(temp, gap.shape[2]))
 
 
-def _sigma_bin_flags(sw_out_self: bool, sw_in_self: bool, temp: float, Nw: int) -> tuple[bool, bool]:
-    """sw_out/sw_in of the Fortran FLEX drivers (sigma.bin), with the seed re-gridded first.  sigma.bin is
-    a uniform-Matsubara file, so on the IR grid neither is used (self_en.npz is still written)."""
+def _sigma_bin_flags(sw_out_self: bool, sw_in_self: bool, temp: float, Nw: int, Nk: int | None = None,
+                     Norb: int | None = None) -> tuple[bool, bool]:
+    """sw_out/sw_in of the Fortran FLEX drivers (sigma.bin), with the seed re-gridded and checked first.
+    sigma.bin is a uniform-Matsubara file, so on the IR grid neither is used (self_en.npz is still written).
+    Nk (irreducible k-points) and Norb, when given, are checked against the size of the stored Sigma."""
     if _freq_grid.active_freq_grid() is not None:
         if sw_in_self:
             print('Note: sw_in_self (sigma.bin seed) is for the uniform Matsubara grid; starting from Sigma = 0',
                   flush=True)
         return False, False
     if sw_in_self:
-        _auto_regrid_sigma_seed(temp, Nw)
+        _check_sigma_seed(temp, Nw, Nk, Norb)
     return sw_out_self, sw_in_self
 
 
-def _read_sigma_bin_meta(path: str = 'sigma.bin') -> tuple | None:
-    """Metadata footer (temp, Nw, Norb, Nk) of a sigma.bin as a tuple, or None
-    if the file is missing, malformed, or carries no footer (older io_sigma).
-    Walks the sequential records by their 4-byte markers without loading the
-    sigma payload; records larger than 2 GiB (compiler subrecords) are not
-    handled and yield None."""
+def _check_sigma_seed(temp: float, Nw: int, Nk: int | None, Norb: int | None, path: str = 'sigma.bin') -> None:
+    """Make the sw_in_self seed safe to hand to the Fortran reader: it must exist, be a sigma.bin
+    (records mu, mu_OLD, Sigma[, footer]), and -- after the Nw re-grid -- hold Nk*Nw*Norb^2 values.
+    A missing or mismatched seed used to end the process inside io_sigma (a Fortran read error).
+    A file whose records cannot be walked (> 2 GiB records) is left to the Fortran-side check."""
+    import os
+    if not os.path.isfile(path) or os.path.getsize(path) == 0:
+        raise FileNotFoundError(f"sw_in_self: no self-energy seed '{path}' (write one with a FLEX run "
+                                "with sw_out_self=True, or set sw_in_self=False)")
+    _auto_regrid_sigma_seed(temp, Nw, path)
+    recs = _sigma_bin_records(path)
+    if recs is None:
+        return
+    if len(recs) < 3 or recs[0][1] != 8 or recs[1][1] != 8:
+        raise ValueError(f"sw_in_self: '{path}' is not a FLEX self-energy file (records mu, mu_OLD, Sigma)")
+    if Nk is not None and Norb is not None and recs[2][1] != 16*Nk*Nw*Norb*Norb:
+        raise ValueError(f"sw_in_self: '{path}' holds {recs[2][1]//16} values of Sigma, this run needs "
+                         f"Nk*Nw*Norb^2 = {Nk}*{Nw}*{Norb}^2 = {Nk*Nw*Norb*Norb} (another k-mesh or model?)")
+
+
+def _sigma_bin_records(path: str = 'sigma.bin') -> list | None:
+    """(offset, length) of every sequential record of a sigma.bin, or None if the file is missing
+    or its 4-byte record markers are inconsistent.  Walks the markers without loading the payload;
+    records larger than 2 GiB (compiler subrecords) are not handled and yield None."""
     import os, struct
+    recs = []
     try:
         fsize = os.path.getsize(path)
         with open(path, 'rb') as f:
-            last = None
             while f.tell() < fsize:
                 head = f.read(4)
                 if len(head) < 4:
@@ -129,19 +149,26 @@ def _read_sigma_bin_meta(path: str = 'sigma.bin') -> tuple | None:
                 n, = struct.unpack('=i', head)
                 if n < 0 or f.tell() + n + 4 > fsize:
                     return None
-                if n == 32:
-                    last = f.read(32)
-                else:
-                    f.seek(n, 1)
-                    last = None
+                recs.append((f.tell(), n))
+                f.seek(n, 1)
                 tail = f.read(4)
                 if len(tail) < 4 or struct.unpack('=i', tail)[0] != n:
                     return None
     except OSError:
         return None
-    if last is None:
+    return recs
+
+
+def _read_sigma_bin_meta(path: str = 'sigma.bin') -> tuple | None:
+    """Metadata footer (temp, Nw, Norb, Nk) of a sigma.bin as a tuple, or None
+    if the file is missing, malformed, or carries no footer (older io_sigma)."""
+    import struct
+    recs = _sigma_bin_records(path)
+    if not recs or recs[-1][1] != 32:
         return None
-    return struct.unpack('=4d', last)
+    with open(path, 'rb') as f:
+        f.seek(recs[-1][0])
+        return struct.unpack('=4d', f.read(32))
 
 
 def _auto_regrid_sigma_seed(temp: float, Nw: int, path: str = 'sigma.bin') -> None:
@@ -311,7 +338,8 @@ def _prepare_green_state_normal(state: dict, olist: np.ndarray, interaction: tup
                 return None
             sigmak, mu_self = loaded
         else:
-            sw_out, sw_in = _sigma_bin_flags(sw_out_self, sw_in_self, temp, Nw)
+            sw_out, sw_in = _sigma_bin_flags(sw_out_self, sw_in_self, temp, Nw,
+                                             len(state['klist']), state['eig'].shape[1])
             sigmak, mu_self = flibs.mkself(Smat, Cmat, state['kmap'], state['invk'], olist,
                                            state['ham_k'], state['eig'], state['uni'],
                                            mu, fill, temp, Nw, Nx, Ny, Nz, sw_out, sw_in,
@@ -339,7 +367,8 @@ def _prepare_green_state_soc(state: dict, olist: np.ndarray, slist: np.ndarray, 
                 return None
             sigmak, mu_self = loaded
         else:
-            sw_out, sw_in = _sigma_bin_flags(sw_out_self, sw_in_self, temp, Nw)
+            sw_out, sw_in = _sigma_bin_flags(sw_out_self, sw_in_self, temp, Nw,
+                                             len(state['klist']), state['eig'].shape[1])
             sigmak, mu_self = flibs.mkself_soc(Vmat, state['kmap'], state['invk'], invs, olist, slist,
                                                state['ham_k'], state['eig'], state['uni'],
                                                mu, fill, temp, Nw, Nx, Ny, Nz, sw_out, sw_in,
@@ -896,7 +925,8 @@ def calc_flex(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray, S_r: np.nda
     # FLEX uses the irreducible k-mesh Green's function together with the same orbital-pair
     # interaction basis used in the response routines above.
     Smat, Cmat = _prepare_normal_interaction(olist, site, orb_dep, U, J, Umat, Jmat)
-    sw_out, sw_in = _sigma_bin_flags(sw_out_self, sw_in_self, temp, Nw)
+    sw_out, sw_in = _sigma_bin_flags(sw_out_self, sw_in_self, temp, Nw,
+                                     len(state['klist']), state['eig'].shape[1])
     sigmak, mu_self = flibs.mkself(Smat, Cmat, state['kmap'], state['invk'], olist, state['ham_k'], state['eig'],
                                    state['uni'], mu, fill, temp, Nw, Nx, Ny, Nz, sw_out, sw_in, eps=eps,
                                    pp=pp, m_diis=m_diis, sw_rescale=sw_rescale, sw_tail=sw_tail,
@@ -945,7 +975,8 @@ def calc_flex_soc(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray, S_r: np
     """
     state = _prepare_kspace_state(Nx, Ny, Nz, ham_r, S_r, rvec, need_ham=True)
     Vmat = _prepare_soc_interaction(olist, slist, site, invs, orb_dep, U, J, Umat, Jmat)
-    sw_out, sw_in = _sigma_bin_flags(sw_out_self, sw_in_self, temp, Nw)
+    sw_out, sw_in = _sigma_bin_flags(sw_out_self, sw_in_self, temp, Nw,
+                                     len(state['klist']), state['eig'].shape[1])
     sigmak, mu_self = flibs.mkself_soc(Vmat, state['kmap'], state['invk'], invs, olist, slist, state['ham_k'],
                                        state['eig'], state['uni'], mu, fill, temp, Nw, Nx, Ny, Nz, sw_out,
                                        sw_in, eps=eps, pp=pp, m_diis=m_diis, sw_rescale=sw_rescale,
@@ -1043,7 +1074,8 @@ def calc_lin_eliashberg_eq(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray
     print(f'Stoner factor = {stoner:.6f}, lambda_eliash = {lambda_eliash:.6f}', flush=True)
     if sw_out_self:
         _save_gap(gap, temp)
-        _wannier_io.output_gap_wannier(gap, state['kmap'], state['invk'], Nx, Ny, Nz, Nw, temp)
+        _wannier_io.output_gap_wannier(gap, state['kmap'], state['invk'], Nx, Ny, Nz, Nw, temp,
+                                       plist=plist, gap_sym=gap_sym, iperm=iperm)
     output_gap_function(state['invk'], state['kmap'], gap, state['uni'], plist, gap_sym, Nx, iperm=iperm,
                         sw_extrapolate=sw_gap_extrapolate, temp=temp,
                         n_points=gap_extrap_points, order=gap_extrap_order)
@@ -1255,7 +1287,8 @@ def calc_eliashberg_eq(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray, S_
         return
     if sw_out_self:
         _save_gap(delta, temp)
-        _wannier_io.output_gap_wannier(delta, state['kmap'], state['invk'], Nx, Ny, Nz, Nw, temp)
+        _wannier_io.output_gap_wannier(delta, state['kmap'], state['invk'], Nx, Ny, Nz, Nw, temp,
+                                       plist=plist, gap_sym=gap_sym, iperm=iperm)
         if sw_self:   # without sw_self the loop keeps Sigma = 0 and there is nothing to save
             _save_sigma(sigmak, mu_self, temp, fname='self_en_sc')
             _wannier_io.output_self_wannier(sigmak, mu_self, state['kmap'], state['invk'], Nx, Ny, Nz, Nw, temp,
@@ -1312,7 +1345,7 @@ def spectrum_on_path(k_sets: list, kmesh: int, bvec: np.ndarray, mu: float, ham_
             npz = np.load('self_en_wannier.npz')
         except FileNotFoundError:
             print("Error: 'self_en_wannier.npz' not found (run FLEX with sw_out_self=True)", flush=True)
-            return
+            return None
         sig_r, rvec_s, iw_grid = npz['sigma'], npz['rvec'], npz['iw']
         mu_self = float(npz['mu'])
         # Sigma is stored on the Matsubara mesh of the FLEX run, so G must be built at THAT
@@ -1374,7 +1407,7 @@ def output_Fk(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray, S_r: np.nda
     if sw_self:
         loaded = _load_sigma_from_file(temp, Nw)
         if loaded is None:
-            return
+            return None
         sigmak, mu_self = loaded
         print(f'chem. pot. with self= {mu_self:.4f} eV', flush=True)
         Gk = flibs.gen_green(sigmak, ham_k, mu_self, temp, overlap=overlap)
@@ -1384,7 +1417,7 @@ def output_Fk(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray, S_r: np.nda
         gap = np.load('gap.npy')
     except FileNotFoundError:
         print("Error: 'gap.npy' not found", flush=True)
-        return
+        return None
     iwlist = _freq_grid.fermion_frequencies(temp, Nw)
     try:
         gap_iw = np.load('gap_iw.npy')
@@ -1393,7 +1426,7 @@ def output_Fk(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray, S_r: np.nda
     if gap.shape[2] != len(gap_iw) or not _on_active_grid(gap_iw, temp, Nw):
         print(f"Error: 'gap.npy' was solved on another frequency grid ({gap.shape[2]} points) than this run "
               f"(Nw = {Nw}, freq_grid / temp)", flush=True)
-        return
+        return None
     if sw_soc:
         Fk = flibs.gen_Fk_soc(Gk, gap, invk, invs, slist, gap_sym)
         Norb = int(len(slist)/2)
@@ -1504,12 +1537,15 @@ def calc_cpa_Akw(k_sets: list, kmesh: int, bvec: np.ndarray,
 
 def calc_cpa(ham_r: np.ndarray, rvec: np.ndarray, mu: float, temp: float, Nx: int, Ny: int, Nz: int, Nw: int,
              Emin: float, Emax: float, delta: float, k_sets: list, kmesh: int, bvec: np.ndarray,
-             x_cpa: float = 0.5, VB_shift: float = 1.0, S_r: np.ndarray | list | None = None) -> tuple:
+             x_cpa: float = 0.5, VB_shift: float = 1.0, S_r: np.ndarray | list | None = None,
+             sw_out_self: bool = False) -> tuple:
     """
     @brief Binary-alloy CPA: species A is the host (no perturbation), species B shifts every
            on-site level by VB_shift.  Solves the CPA self-energy on the real axis for the
-           spectral function along the symmetry line (returned), then on the Matsubara
-           axis and writes it as a k-independent seed in the FLEX layout (sigma.bin, self_en.npz).
+           spectral function along the symmetry line (returned).  With sw_out_self it is also
+           solved on the Matsubara axis and written as a k-independent seed in the FLEX layout
+           (sigma.bin with its metadata footer, self_en.npz with iw/temp) -- which replaces the
+           FLEX files of the working directory, hence only on request.
     @param ham_r, rvec: Wannier Hamiltonian and R-vectors
     @param mu, temp: chemical potential and temperature [eV]
     @param Nx, Ny, Nz: k-mesh of the CPA k-sum (and of the irreducible mesh of sigma.bin)
@@ -1519,6 +1555,7 @@ def calc_cpa(ham_r: np.ndarray, rvec: np.ndarray, mu: float, temp: float, Nx: in
     @param   x_cpa: concentration of species B
     @param VB_shift: on-site shift of species B [eV]
     @param      S_r: host overlap S(R), or None for an orthogonal basis
+    @param sw_out_self: also write the Matsubara CPA self-energy as a FLEX seed (sigma.bin, self_en.npz)
     @return (spa_length, xticks, wlist, Akw): the real-axis CPA spectrum along the path
     """
     import scipy.io as scio
@@ -1544,6 +1581,8 @@ def calc_cpa(ham_r: np.ndarray, rvec: np.ndarray, mu: float, temp: float, Nx: in
     print("CPA converged", flush=True)
     # --- spectrum along symmetry line ---
     Akw, spa_length, xticks = calc_cpa_Akw(k_sets, kmesh, bvec, ham_r, rvec, mu, sigma_cpa, wlist, zlist_real, S_r)
+    if not sw_out_self:
+        return spa_length, xticks, wlist, Akw
     # --- CPA on Matsubara frequencies -> sigma.bin ---
     iwlist_mats = 1j*np.pi*temp*(2*np.arange(Nw, dtype=np.float64)+1)
     print(f"CPA Matsubara: Norb={Norb}, Nk={Nk}, Nw={Nw}, x={x_cpa}", flush=True)
@@ -1558,13 +1597,16 @@ def calc_cpa(ham_r: np.ndarray, rvec: np.ndarray, mu: float, temp: float, Nx: in
         sigma_cpa_mats.transpose(1, 2, 0)[:, :, :, np.newaxis],
         (Norb, Norb, Nw, Nk_irr)
     ).copy()
-    # write sigma.bin in Fortran unformatted format
-    # records: mu (float64), mu_OLD (float64), sigmak (Nk_irr,Nw,Norb,Norb) = (Norb,Norb,Nw,Nk_irr) C-order
+    # write sigma.bin in Fortran unformatted format, as io_sigma (fself.f90) does
+    # records: mu (float64), mu_OLD (float64), sigmak (Nk_irr,Nw,Norb,Norb) = (Norb,Norb,Nw,Nk_irr) C-order,
+    # and the metadata footer (temp, Nw, Norb, Nk) that the seed checks read
     with scio.FortranFile('sigma.bin', 'w') as f:
         f.write_record(np.float64(mu))
         f.write_record(np.float64(mu))   # mu_OLD = mu (no iteration history for CPA)
         f.write_record(sigma_out.flatten().astype(np.complex128))
-    np.savez('self_en', sigma_out, np.float64(mu))
+        f.write_record(np.array([temp, float(Nw), float(Norb), float(Nk_irr)]))
+    # the frequencies are the uniform Matsubara ones whatever grid is installed (as _save_sigma records them)
+    np.savez('self_en', sigma_out, np.float64(mu), iw=_freq_grid.uniform_fermion_frequencies(temp, Nw), temp=temp)
     print(f"CPA Matsubara self-energy written to sigma.bin and self_en.npz"
           f" (Nk_irr={Nk_irr}, Nw={Nw})", flush=True)
     return spa_length, xticks, wlist, Akw
