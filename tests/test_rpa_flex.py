@@ -423,6 +423,112 @@ def test_linearized_eliashberg_arnoldi_converges_independently_of_krylov_size():
     assert np.allclose(lams, lams[-1], rtol=1e-6), lams
 
 
+def _c4_square(ty, N=16, temp=0.05, mu=-0.4, U=1.6, g2=0.1, w0=0.1, Nw=64, op='c4'):
+    """One-band square lattice (t_x = 1, t_y = ty) with Hubbard U (spin fluctuations: d-wave)
+    plus a k-independent phonon-like attraction (s-wave), tuned so that both channels are
+    positive and close; ty != 1 breaks C4 and mixes them."""
+    rvec = np.array([[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]], dtype=np.float64)
+    ham_r = np.zeros((5, 1, 1), dtype=np.complex128)
+    ham_r[1:3, 0, 0], ham_r[3:5, 0, 0] = -1.0, -ty
+    klist, kmap, invk = F.gen_irr_k_TRS(N, N, 1)
+    eig, uni = F.get_eig(F.gen_ham(klist, ham_r, rvec))
+    Gk = F.gen_Green0(eig, uni, mu=mu, temp=temp, Nw=Nw)
+    olist, site = P.get_chi_orb_list(1, [1])
+    Smat, Cmat = F.gen_SCmatrix(olist, site, U=U, J=0.0)
+    vj = P.boson_frequencies(temp, Nw)
+    vph = (-g2*2*w0/(vj**2+w0**2))[None, None, :]
+    c4 = P.c4_kmap(kmap, N, N, 1, np.eye(3), op=op)
+
+    def solve(seed, parity):
+        with _silence_stdout():
+            chi, _ = F.get_chi0(Smat, Cmat, Gk, olist, kmap, invk, temp, N, N, 1)
+            d, lam = F.linearized_eliashberg(chi, Gk, uni, P.get_initial_gap(klist, 1, seed), Smat, Cmat, olist,
+                                             np.ones(1), kmap, invk, N, N, 1, temp, seed, eps=1e-10, vph=vph,
+                                             c4_map=(c4 if parity else None), c4_parity=parity)
+        t = d[0, 0, 0, :][invk[:, 0]-1]                # Tr Delta(k, iw_0) on the full mesh
+        even, odd = np.sum(np.abs(t+t[c4])**2), np.sum(np.abs(t-t[c4])**2)
+        return lam, even/(even+odd)
+    return solve
+
+
+def test_linearized_eliashberg_c4_branch_test_picks_the_requested_channel():
+    """c4_parity selects the largest eigenvalue of the C4-even (A1g) or -odd (B1g) branch.  With
+    C4 broken (t_y = 1.03) the two channels are one representation, so the plain solver returns
+    whichever is larger, from any seed; the branch test returns the other one on request.  In the
+    exactly symmetric model (t_y = 1) it reproduces the channel the seed already lives in."""
+    solve = _c4_square(1.03)
+    l0, e0 = solve(0, 0)                              # leading: the s-like (C4-even) solution
+    lp, ep = solve(0, +1)
+    lm, em = solve(0, -1)
+    assert e0 > 0.8 and abs(lp-l0) < 1e-8*l0 and ep > 0.8
+    assert 0 < lm < l0 - 1e-3 and em < 0.5            # the d-like branch, below the leading one
+    solve = _c4_square(1.0)
+    ls, es = solve(0, 0)                              # exact C4: s seed stays A1g, d seed B1g
+    ld, ed = solve(1, 0)
+    assert es > 1-1e-12 and ed < 1e-12 and ld > ls > 0
+    assert abs(solve(0, +1)[0]-ls) < 1e-8*ls and abs(solve(1, -1)[0]-ld) < 1e-8*ld
+
+
+def test_mirror_branch_test_picks_the_dxy_like_channel():
+    """op='mx' (k_x -> -k_x) instead of C4: B2g/A2g are odd, A1g/B1g even.  The rectangular model
+    (t_y = 1.03) keeps that mirror exactly, so a dxy seed with parity -1 returns a pure mirror-odd
+    solution below the leading (mirror-even) one, which the plain solver returns from that seed."""
+    solve = _c4_square(1.03, op='mx')
+    l0, e0 = solve(3, 0)
+    lm, em = solve(3, -1)
+    assert e0 > 1-1e-8 and 0 < lm < l0 - 1e-3 and em < 1e-8
+
+
+def test_triplet_mirror_branches_and_reported_weights(tmp_path):
+    """A mixed px + py seed reaches both mirror branches of the rectangular model."""
+    from unittest.mock import patch
+    from libs.plibs import _response
+
+    n, nw, temp = 16, 32, 0.05
+    st = _tiny_one_orbital_model(Nx=n, Ny=n, Nw=nw, temp=temp)
+    st['ham_r'][3:, 0, 0] = -1.03
+    k = st['klist']
+    seed = (np.sin(2*np.pi*k[:, 0]) + np.sin(2*np.pi*k[:, 1]))[None, :]
+    mirror = P.c4_kmap(st['kmap'], n, n, 1, np.eye(3), op='mx')
+    with contextlib.chdir(tmp_path), patch.object(_response, 'get_initial_gap', return_value=seed):
+        for parity in (-1, 1):
+            report = io.StringIO()
+            with contextlib.redirect_stdout(report):
+                P.calc_lin_eliashberg_eq(
+                    n, n, 1, nw, st['ham_r'], [], st['rvec'], st['olist'], st['site'], st['plist'],
+                    mu=-0.4, temp=temp, gap_sym=-1, sw_self=False, orb_dep=False, U=1.6, J=0.0, fill=0.4,
+                    sw_from_file=False, sw_out_self=True, sw_in_self=False, c4_parity=parity,
+                    avec=np.eye(3), branch_op='mx')
+            gap = np.load('gap.npy')[:, :, :1, :]
+            t = F.remap_gap(gap, st['plist'], st['invk'], -1)[0, 0, 0]
+            even = np.linalg.norm(t + t[mirror])**2
+            odd = np.linalg.norm(t - t[mirror])**2
+            expected = np.array([even, odd]) / (even + odd)
+            assert expected[0 if parity == 1 else 1] > 1 - 1e-8
+            line = next(s for s in report.getvalue().splitlines() if 'mx even/odd weight' in s)
+            weights = [float(value) for value in line.split()[-2:]]
+            assert np.allclose(weights, expected, rtol=0, atol=1e-6)
+
+
+def test_c4_kmap_needs_a_c4_invariant_mesh():
+    """In a body-centred cell only Nx = Ny = Nz maps the mesh onto itself under C4 (32x32x16 does
+    not); c4_kmap must refuse such a mesh rather than return a wrong map."""
+    avec, _ = P.get_ptv(np.array([3.825, 3.825, 13.78]), np.array([90., 90., 90.]), 2)
+    _, kmap, _ = F.gen_irr_k_TRS(6, 6, 6)
+    c4 = P.c4_kmap(kmap, 6, 6, 6, avec)
+    assert np.array_equal(c4[c4[c4[c4]]], np.arange(len(c4))) and np.any(c4[c4] != np.arange(len(c4)))
+    mx = P.c4_kmap(kmap, 6, 6, 6, avec, op='mx')                  # mirror: an involution, and C4 mx C4 = mx
+    assert np.array_equal(mx[mx], np.arange(len(mx))) and np.any(mx != np.arange(len(mx)))
+    assert np.array_equal(c4[mx[c4]], mx)
+    _, kmap, _ = F.gen_irr_k_TRS(8, 8, 4)
+    try:
+        P.c4_kmap(kmap, 8, 8, 4, avec)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('c4_kmap accepted a mesh that is not C4 invariant')
+
+
 def test_nonlinear_eliashberg_zero_seed_and_zero_interaction_stays_zero():
     """The nonlinear FLEX-Eliashberg kernel should preserve the trivial zero-gap solution at S=C=0."""
     st = _tiny_one_orbital_model(Nw=3)
@@ -1867,6 +1973,119 @@ def test_nonorthogonal_multiorbital_flex_soc_matches_nosoc():
             P.set_freq_grid(None)
 
 
+def test_saved_gap_checks_mesh_soc_and_legacy_shape(tmp_path):
+    from libs.plibs import _calc
+
+    mesh, temp = (4, 2, 1), 0.1
+    nk = len(F.gen_irr_k_TRS(*mesh)[0])
+    gap = np.ones((1, 1, 8, nk), dtype=np.complex128)
+    with contextlib.chdir(tmp_path):
+        _calc._save_gap(gap, temp, mesh, soc=False)
+        assert np.array_equal(np.load('gap.npy', mmap_mode='r'), gap)
+        assert np.array_equal(_calc._load_gap(temp, mesh, False, gap.shape), gap)
+        for other_mesh, soc in (((2, 4, 1), False), (mesh, True)):
+            error = T.assert_raises(ValueError, _calc._load_gap, temp, other_mesh, soc, gap.shape)
+            assert 'k-mesh' in str(error) and 'SOC' in str(error)
+        assert _calc._load_gap(2*temp, mesh, False, gap.shape) is None
+        np.save('gap.npy', gap)  # pre-metadata files, with and without the frequency sidecar
+        assert np.array_equal(_calc._load_gap(temp, mesh, False, gap.shape), gap)
+        assert _calc._load_gap(2*temp, mesh, False, gap.shape) is None
+        os.unlink('gap_iw.npy')
+        assert np.array_equal(_calc._load_gap(temp, mesh, False, gap.shape), gap)
+        for shape in ((2, 2, 8, nk), (1, 1, 8, nk+1), (1, 1, 8)):
+            np.save('gap.npy', np.zeros(shape))
+            error = T.assert_raises(ValueError, _calc._load_gap, temp, mesh, False, gap.shape)
+            assert 'gap shape' in str(error)
+
+
+def test_output_fk_soc_spin_order(tmp_path):
+    from libs.plibs import _calc
+
+    mesh, nw, temp = (2, 2, 1), 8, 0.1
+    rvec = np.array([[0, 0, 0], [1, 0, 0], [-1, 0, 0]], dtype=float)
+    ham = np.array([np.eye(4)*v for v in (0.1, -0.25, -0.25)], dtype=np.complex128)
+    slist = np.array([1, 1, -1, -1])
+    partner = np.array([2, 3, 0, 1])
+    with contextlib.chdir(tmp_path):
+        for sym, sign in ((0, -1), (-1, 1)):
+            gap = np.zeros((4, 4, nw, 4), dtype=np.complex128)
+            for i in (0, 1):
+                gap[i, partner[i]] = i+1
+                gap[partner[i], i] = sign*(i+1)
+            for order, explicit in (([0, 1, 2, 3], False), ([0, 2, 1, 3], False), ([0, 3, 1, 2], True)):
+                default = order == [0, 1, 2, 3]
+                labels = None if default else slist[order]
+                invs = np.argsort(order)[partner[order]] + 1 if explicit else None
+                _calc._save_gap(gap[order][:, order].copy(), temp, mesh, soc=True)
+                P.output_Fk(*mesh, nw, ham, [], rvec, np.ones(4), 0.0, temp, False,
+                            sw_soc=True, slist=labels, invs=invs, gap_sym=sym)
+                trace = np.loadtxt('Fk_tr.dat')[:, 2:]
+                if default:
+                    reference = trace
+                    assert np.max(np.abs(reference)) > 1.0
+                else:
+                    np.testing.assert_allclose(trace, reference)
+
+
+def test_linearized_flex_gap_reloads_its_sigma(tmp_path):
+    mesh, nw, temp = (2, 2, 1), 8, 0.1
+    for soc in (False, True):
+        st = _tiny_one_orbital_model(*mesh, nw, temp)
+        ham, rvec = st['ham_r'], st['rvec']
+        if soc:
+            ham, _, slist, invs = P.spin_double_model(ham, [])
+        common = (*mesh, nw, ham, [], rvec)
+        plist = np.ones(ham.shape[1])
+        olist, site = P.get_chi_orb_list(len(plist), [len(plist)])
+        folder = tmp_path / ('soc' if soc else 'normal')
+        folder.mkdir()
+        with contextlib.chdir(folder), T.silence():
+            np.savez('self_en', np.full((len(plist), len(plist), nw, len(st['klist'])), 10j), 50.)
+            if soc:
+                P.calc_lin_eliash_soc(*common, 0., temp, olist, slist, plist, invs, site, False, 0.1, 0.,
+                                      1., 0, True, False, True, False)
+            else:
+                P.calc_lin_eliashberg_eq(*common, olist, site, plist, 0., temp, 0, True, False, 0.1, 0.,
+                                         0.5, False, True, False)
+            iw, sigma = P.output_Fk(*common, plist, 0., temp, True, sw_soc=soc)
+            with np.load('self_en.npz') as saved:
+                np.testing.assert_array_equal(saved['mesh'], mesh)
+                np.testing.assert_array_equal(saved['iw'], iw)
+                np.testing.assert_array_equal(saved['arr_0'][0, 0, :, 0], sigma)
+                assert np.max(np.abs(sigma)) < 1.0
+            assert np.isfinite(np.loadtxt('Fk_tr.dat')).all()
+
+
+def test_sigma_archive_mesh_and_legacy_shape_checks(tmp_path):
+    from libs.plibs import _calc
+
+    mesh = (4, 2, 1)
+    nk = len(F.gen_irr_k_TRS(*mesh)[0])
+    temp, nw, mu = 0.05, 3, -0.4
+    sigma = np.ones((1, 1, nw, nk), dtype=np.complex128)
+    with contextlib.chdir(tmp_path):
+        _calc._save_sigma(sigma, mu, temp, mesh)
+        # Exchanging axes preserves both the full and irreducible point counts.
+        error = T.assert_raises(ValueError, _calc._load_sigma_from_file, temp, nw, (2, 4, 1), (nk, 1))
+        assert 'k-mesh' in str(error)
+        for metadata in ({}, {'iw': P.uniform_fermion_frequencies(temp, nw)}):
+            np.savez('self_en', sigma, mu, **metadata)
+            loaded, mu_read = _calc._load_sigma_from_file(temp, nw, mesh, (nk, 1))
+            assert np.array_equal(loaded, sigma) and mu_read == mu
+            for bands in ((nk - 1, 1), (nk + 1, 1), (nk, 2)):
+                error = T.assert_raises(ValueError, _calc._load_sigma_from_file, temp, nw, mesh, bands)
+                assert 'Sigma shape' in str(error)
+
+
+def test_green_rejects_incompatible_sigma_shapes():
+    st = _tiny_one_orbital_model()
+    nk = len(st['klist'])
+    for shape in ((1, 1, 4, nk-1), (2, 2, 4, nk), (1, 1, nk)):
+        sigma = np.zeros(shape, dtype=np.complex128)
+        T.assert_raises(ValueError, F.gen_green, sigma, st['hamk'], 0, st['temp'])
+        T.assert_raises(ValueError, F.gen_green_from_eig, sigma, st['eig'], st['uni'], 0, st['temp'])
+
+
 def test_nonorthogonal_reload_uses_overlap_for_both_spin_paths(tmp_path):
     from libs.plibs import _calc
     cwd = os.getcwd()
@@ -1878,7 +2097,7 @@ def test_nonorthogonal_reload_uses_overlap_for_both_spin_paths(tmp_path):
         sr[0, 0, 0] = 1.4
         state = _calc._prepare_kspace_state(n, n, 1, m['ham_r'], sr, m['rvec'], need_ham=True)
         sigma = np.full((1, 1, nw, len(m['klist'])), 0.2-0.1j, dtype=np.complex128)
-        _calc._save_sigma(sigma, mu, temp)
+        _calc._save_sigma(sigma, mu, temp, (n, n, 1))
         with T.silence():
             result = _calc._prepare_green_state_normal(state, m['olist'], (m['Smat'], m['Cmat']), mu, 0.5,
                                                        temp, nw, n, n, 1, True, sw_from_file=True)
@@ -1889,7 +2108,7 @@ def test_nonorthogonal_reload_uses_overlap_for_both_spin_paths(tmp_path):
         vmat = F.gen_Vmatrix(ol2, slist, site2, invs, 0.0, 0.0)
         sigma2 = np.zeros((2, 2, nw, len(m['klist'])), dtype=np.complex128)
         sigma2[0, 0] = sigma2[1, 1] = sigma[0, 0]
-        _calc._save_sigma(sigma2, mu, temp)
+        _calc._save_sigma(sigma2, mu, temp, (n, n, 1))
         with T.silence():
             result2 = _calc._prepare_green_state_soc(state2, ol2, slist, invs, vmat, mu, 1.0, temp, nw,
                                                      n, n, 1, True, sw_from_file=True)

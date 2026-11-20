@@ -105,6 +105,99 @@ def test_fermi_2d_colours_the_contour_at_its_physical_k():
     assert np.abs(got - want).max() < 1.0e-6 * want.max()
 
 
+_SQUARE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'inputs', 'square.hop')
+
+
+def _input_error(fn, *args) -> str:
+    try:
+        fn(*args)
+    except app.InputError as err:
+        return str(err)
+    raise AssertionError(f'{fn.__name__} accepted the input')
+
+
+def test_header_temperature_and_integer_modes():
+    """temp alone sets the temperature; a missing or non-positive one, and option /
+    color_option outside their enums, are InputErrors; plain integers become the enums
+    (the manual writes option = 0, which used to crash on option.description)."""
+    hdr = dict(fname=_SQUARE, ftype=1, option=0, color_option=2, temp=0.01)
+    with mock.patch.multiple(app, **hdr):
+        app.check_header()
+        assert app.option is app.CalcMode.BAND and app.color_option is app.ColorMode.VELOCITY
+    for bad, msg in ((dict(temp=None), 'No temperature'), (dict(temp=-1.0), 'non-positive'),
+                     (dict(option=99), 'CalcMode'), (dict(color_option=7), 'ColorMode')):
+        with mock.patch.multiple(app, **{**hdr, **bad}):
+            assert msg in _input_error(app.check_header)
+
+
+def test_mode_settings_reject_undrawable_colours_and_bad_tau_mode():
+    """A colour mode the plot cannot draw (GAP outside option 3; VELOCITY or GAP on the
+    DOS, which drew an empty figure) and tau_mode='epa' without its file stop with an
+    InputError instead of a traceback."""
+    C, M = app.ColorMode, app.CalcMode
+    for opt, col in ((M.FERMI_2D, C.GAP), (M.BAND, C.GAP), (M.DOS, C.VELOCITY), (M.DOS, C.GAP)):
+        with mock.patch.multiple(app, option=opt, color_option=col):
+            assert 'color_option' in _input_error(app.check_mode_settings, 1)
+    for opt, col in ((M.BAND, C.VELOCITY), (M.DOS, C.MONO), (M.FERMI_2D, C.VELOCITY), (M.FERMI_3D, C.GAP)):
+        with mock.patch.multiple(app, option=opt, color_option=col):
+            app.check_mode_settings(1)
+    with mock.patch.multiple(app, option=M.CONDUCTIVITY_BT, tau_mode='epa', epa_file=None):
+        assert 'epa_file' in _input_error(app.check_mode_settings, 1)
+    with mock.patch.multiple(app, option=M.CONDUCTIVITY_BT, tau_mode='const2'):
+        assert 'tau_mode' in _input_error(app.check_mode_settings, 1)
+
+
+def test_main_exits_nonzero_on_input_error():
+    """A job script has to see the failure in the exit status."""
+    with mock.patch.object(app, 'setup', side_effect=app.InputError('bad header')):
+        try:
+            app.main()
+        except SystemExit as err:
+            assert err.code == 1
+        else:
+            raise AssertionError('main() returned normally')
+
+
+def test_band_plot_colours_by_velocity():
+    """color_option=VELOCITY colours the bands by the same |v(k)| as the Fermi-surface
+    plots (the band plot used to fall back to the orbital weights)."""
+    rvec, ham_r, norb, _ = app.plibs.import_hoppings(_SQUARE, 1)
+    avec = np.diag([3.0, 3.0, 5.0])
+    s = app.Setup(rvec=rvec, ham_r=ham_r, S_r=[], Norb=norb, plist=np.ones(norb), avec=avec,
+                  Arot=np.eye(3), bvec=2*np.pi*np.linalg.inv(avec).T, mu=0.0)
+    path = [[0., 0., 0.], [0.5, 0., 0.], [0.5, 0.5, 0.], [0., 0., 0.]]
+    with mock.patch.multiple(app, k_sets=path, kmesh=30, xlabel=['G', 'X', 'M', 'G'],
+                             color_option=app.ColorMode.VELOCITY, create=True), \
+         mock.patch.object(app.plots, 'plot_band') as plot:
+        app.run_band(s)
+    args, vel = plot.call_args.args, plot.call_args.kwargs['vel']
+    assert args[6] is False                       # no orbital colouring on top
+    klist, _, _ = app.plibs.mk_klist(path, 30, s.bvec)
+    want = app.plibs.get_colors([klist], [0], app.ihbar*avec.T, rvec, ham_r, [], app.olist, 2)[0]
+    assert vel.shape == (norb, len(klist))
+    assert np.abs(vel[0] - want).max() < 1.0e-8 * want.max()
+    with mock.patch.object(app.plots.plt, 'show'):
+        app.plots.plot_band(*args, vel=vel)
+        drawn = app.plots.plt.gca().collections[0].get_array()
+        app.plots.plt.close('all')
+    assert np.allclose(drawn, vel[:, :-1].ravel())
+
+
+def test_chis_qmap_plots_the_same_part_of_chi0_and_chis():
+    """chi0map and chismap show the same part (|Re| on the default sw_omega=False), so
+    their ratio is the RPA enhancement; chi0map used to be |Im| whatever sw_omega was."""
+    chi = np.array([[1.0+2.0j]])
+    for sw, part in ((False, np.real), (True, np.imag)):
+        with mock.patch.multiple(app, sw_omega=sw), \
+             mock.patch.object(app, 'normal_state_bands', return_value=(None, None, None)), \
+             mock.patch.object(app.plibs, 'chis_qmap', return_value=(3*chi, chi, None, None)), \
+             mock.patch.object(app.plots, 'plot_qmap') as plot:
+            app.run_chis_qmap(_setup())
+        (c0, f0), (cs, fs) = [(c.args[2], c.args[3]) for c in plot.call_args_list]
+        assert (f0, fs) == ('chi0map.png', 'chismap.png')
+        assert c0 == abs(part(chi)) and cs == abs(part(3*chi))
+
+
 if __name__ == '__main__':
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import _tools

@@ -210,19 +210,8 @@ def _normal_state(hoppings: orm.ArrayData, mesh: orm.List, U: orm.Float, J: orm.
 
 
 def _spin_lists(Norb: int, opts: dict) -> tuple[np.ndarray, np.ndarray]:
-    """slist, invs of a spinful basis: the options' if given, else main.py's default ordering
-    (all up, then all down; the up block takes the extra orbital when Norb is odd)."""
-    slist = opts['slist']
-    if slist is None:
-        slist = np.ones(Norb, dtype=np.int64)
-        slist[(Norb+1)//2:] = -1
-    invs = opts['invs']
-    if invs is None:
-        invs = np.concatenate([np.arange((Norb+1)//2, Norb), np.arange((Norb+1)//2)])+1
-    slist, invs = np.asarray(slist, dtype=np.int64), np.asarray(invs, dtype=np.int64)
-    if slist.shape != (Norb,) or invs.shape != (Norb,):
-        raise ValueError(f'slist / invs need one entry per orbital (Norb = {Norb})')
-    return slist, invs
+    """Use the same SOC spin ordering and partners as main.py."""
+    return plibs.spin_lists(Norb, opts['slist'], opts['invs'])
 
 
 @contextlib.contextmanager

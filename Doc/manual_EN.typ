@@ -78,14 +78,14 @@ Then try `option = 2` (Fermi surface), `option = 7` (spin susceptibility), `opti
 #table(
   columns: (auto, 1fr),
   [*Term*], [*Meaning*],
-  [Tight-binding model], [A one-electron Hamiltonian given by hoppings $H(bold(R))$, built e.g. with Wannier90 from a first-principles calculation],
-  [RPA], [Random phase approximation: the spin and charge susceptibilities from the bare susceptibility $chi_0$ summed up with the interactions $U$, $J$],
-  [FLEX], [Fluctuation exchange approximation: the self-energy $Sigma$ from the RPA fluctuations, solved self-consistently],
-  [Eliashberg equation], [The gap equation of fluctuation-mediated superconductivity. $T_c$ is where the largest eigenvalue $lambda$ of the linearized equation reaches 1],
-  [Stoner factor], [The largest eigenvalue of $chi_0 U$. Reaching 1 signals a magnetic instability (divergence of the RPA)],
-  [Matsubara frequency, `Nw`], [The imaginary frequencies $omega_n = (2n+1) pi T$ of the thermal Green's function, and their number],
-  [IR basis], [A representation of the Matsubara axis by a few (typically 20--30) sampling points; the default of FLEX and Eliashberg (`freq_grid='ir'`)],
-  [MLO], [ecalj's non-orthogonal localized basis built from muffin-tin orbitals, with an overlap matrix $S$],
+  [Tight-binding model], [A one-electron Hamiltonian expressed in terms of electron hoppings $H(bold(R))$, typically built from first-principles calculations using Wannier90.],
+  [RPA], [Random phase approximation: computes spin and charge susceptibilities by combining the bare (non-interacting) susceptibility $chi_0$ with the interactions $U$ and $J$.],
+  [FLEX], [Fluctuation exchange approximation: computes the self-energy $Sigma$ induced by RPA fluctuations by iterating until the result converges (self-consistently).],
+  [Eliashberg equation], [The gap equation for fluctuation-mediated superconductivity. The temperature where the largest eigenvalue $lambda$ of the linearized equation reaches 1 corresponds to $T_c$.],
+  [Stoner factor], [The largest eigenvalue of $chi_0 U$. Reaching 1 signals a magnetic instability (divergence of the RPA).],
+  [Matsubara frequency, `Nw`], [The imaginary frequencies $omega_n = (2n+1) pi T$ used in thermal Green's functions, and the number of frequency points.],
+  [IR basis], [An efficient representation of the Matsubara axis using only a small number (typically 20--30) of sampling points. This is the default for FLEX and Eliashberg (`freq_grid='ir'`).],
+  [MLO], [ecalj's non-orthogonal localized basis built from muffin-tin orbitals, accompanied by an overlap matrix $S$.],
 )
 
 
@@ -220,7 +220,7 @@ Setting `sw_soc = True` enables spin-orbit coupling (SOC). The Hamiltonian must 
 
 - Supported: FLEX (option=14) and the linearized Eliashberg equation (option=15), also with the IR basis and the MLO basis.
 - Not supported: the nonlinear Eliashberg equation (option=23) and the SC-state $chi$ (option=12, 13).
-- The spin ordering is by default all orbitals spin up, then all spin down. For another ordering define `slist` (spin $plus.minus 1$ of each orbital) and `invs` (1-based opposite-spin partner).
+- By default all up orbitals precede all down orbitals. Use `slist` to specify each orbital’s spin ($plus.minus 1$) for another ordering. When `invs` is omitted, the nth up orbital pairs with the nth down orbital. Set `invs` to the 1-based partner indices when the pair order differs.
 
 = Bravais Lattice Setting (`brav`)
 
@@ -275,37 +275,43 @@ The calculation is chosen by the integer variable `option`; a `CalcMode` name al
 
 == option=0: Band Plot (`BAND`)
 
-Calculates and plots the band dispersion $E_n(bold(k))$ along a symmetry line. The symmetry path is specified via `k_sets` and `xlabel`, or auto-generated from the `brav` setting if not defined.
+Calculates and plots the electronic band dispersion $E_n(bold(k))$ along a symmetry line in the Brillouin zone.
+
+You can specify the path manually with `k_sets` and `xlabel`; if omitted, it is generated automatically from `brav`.
 
 == option=1: Density of States (`DOS`)
 
+Computes the density of states (how many electronic states exist at each energy) and plots both the total DOS and the orbital-projected partial DOS.
+
 $ "DOS"(omega) = - 1/pi sum_(bold(k), n) "Im" G^0_n (bold(k), omega + i delta) $
 
-Plots both the total DOS and orbital-projected partial DOS.
+Adjust the energy window with `Emin` and `Emax`, and the curve smoothness (broadening) with `delta`. The partial DOS is drawn per `olist` group: stacked filled areas with `color_option=0`, lines with `color_option=1` (2 and 3 are rejected).
 
 == option=2: 2D Fermi Surface (`FERMI_2D`)
 
-Draws the Fermi surface in the $k_x$-$k_y$ plane at a specified $k_z$ slice (default: $k_z = 0$, adjustable via `kz`). The chemical potential is determined self-consistently from the electron count `fill`, and the contour $E_n(bold(k)) = mu$ is extracted via skimage's `find_contours`. A rotation matrix `RotMat` can optionally be used to rotate the Fermi surface.
+Draws the Fermi surface in the $k_x$-$k_y$ plane at a specified $k_z$ slice (default: $k_z = 0$, adjustable via `kz`).
+
+The chemical potential $mu$ is determined from the electron count `fill` (or `mu0`), and the equal-energy contours $E_n(bold(k)) = mu$ are extracted using `skimage`'s `find_contours`. Set `RotMat` to rotate the Fermi surface if needed.
 
 == option=3: 3D Fermi Surface (`FERMI_3D`)
 
-Renders the three-dimensional Fermi surface as a polygon mesh using the Marching Cubes algorithm. The display scale along each axis can be adjusted with `kscale`.
+Renders the three-dimensional Fermi surface as a polygon mesh using the Marching Cubes algorithm. Use `kscale` to adjust the display scale along each axis.
 
-By default (`kscale=1`) the Fermi surface is folded into the first Brillouin zone.
+By default (`kscale=1`), the Fermi surface is folded cleanly into the first Brillouin zone (BZ).
 
 #detail[
 The isosurface is extracted on the parallelepiped $k_("frac") in [-1\/2, 1\/2]^3$, i.e. on the *primitive cell* of the reciprocal lattice. For a primitive lattice that cell is the first Brillouin zone (the Wigner-Seitz cell drawn as the BZ frame), but for a centred (body/face/base) or skewed lattice it is not, and the Fermi surface would stick out of the zone. At `kscale=1` (the default) the part of the sheet outside the zone is therefore translated by a reciprocal lattice vector and cut at the zone faces, folding it back into the first BZ (the translates of the parallelepiped tile $bold(k)$-space, so no area is duplicated or lost). With `kscale` set to anything else you are deliberately looking at another $bold(k)$-window, and the sheet is left where the sampling put it.
 ]
 
-With `color_option=ColorMode.GAP` (3), the surface is colored by $"Re"[phi(bold(k))]$, the *same* pairing form factor that drives the Eilenberger calculations (`gap_sym`/`delta0`, or `eil_gap_orbital`/`eil_gap_file` if set) — a quick way to check the actual gap (sign, nodes, anisotropy) on the real 3D Wannier Fermi surface (all sheets/$k_z$, not just the fixed-$k_z$ cut used by the vortex/surface solvers).
+With `color_option=ColorMode.GAP` (3), the surface is colored by $"Re"[phi(bold(k))]$, the pairing form factor used in Eilenberger calculations (`gap_sym`/`delta0`, or `eil_gap_orbital`/`eil_gap_file` if set). This lets you quickly inspect the gap sign changes, nodes, and anisotropy over the full 3D Wannier Fermi surface rather than a single $k_z$ cut.
 
 == option=4: Spectral Function (`SPECTRUM`)
 
-Computes the electron spectral function from the imaginary part of the trace of the single-particle Green's function,
+Computes the electronic spectral function $A(bold(k), omega)$ along the symmetry line and plots it as a color map ($S = 1$ in an orthogonal basis):
 
 $ A(bold(k), omega) = -1/pi "Im" "Tr" [S(bold(k)) G(bold(k), omega + i delta)] $
 
-and plots it along the symmetry line ($S = 1$ in an orthogonal basis). With `sw_self=True`, the self-energy in `self_en_wannier.npz` written by FLEX is Fourier-interpolated onto the $bold(k)$ path and continued to the real axis with Padé to include interaction effects. A $Sigma$ solved on the IR basis is continued from its sampled values (`sigma_ir`; see "Frequency grid" under option=14).
+Besides plotting the broadened non-interacting bands, setting `sw_self=True` reads the FLEX self-energy saved in `self_en_wannier.npz` (from `option=14`), interpolates it onto the $bold(k)$ path, and continues it to the real axis with Padé approximants to show correlation-induced band shifts and broadening. A $Sigma$ solved on the IR basis is continued from its sampled values (`sigma_ir`; see "Frequency grid" under `option=14`).
 
 == option=5: Boltzmann Transport (`CONDUCTIVITY_BT`)
 
@@ -399,7 +405,7 @@ Calculates and plots the frequency dependence $chi_s (bold(q), omega)$ at the wa
 
 == option=9: $bold(q)$-Space Spin Susceptibility Map (`CHIS_QMAP`)
 
-Plots the spatial distribution of $chi_s (bold(q), omega_0)$ in the $k_x$-$k_y$ plane at the energy $omega_0$ specified by `Ecut`. Useful for visualizing nesting vectors. Output: `chi0map.png` and `chismap.png`.
+Plots the spatial distribution of $chi_s (bold(q), omega_0)$ in the $k_x$-$k_y$ plane at the energy $omega_0$ specified by `Ecut`. Useful for visualizing nesting vectors. Output: `chi0map.png` and `chismap.png`, both showing the absolute real part (`sw_omega=False`, default) or imaginary part (`sw_omega=True`).
 
 == option=10: Pairing Susceptibility Spectrum (`PHI_SPECTRUM`)
 
@@ -438,32 +444,34 @@ This mode additionally produces:
 
 == option=14: FLEX Self-Energy (`FLEX`)
 
-Solves FLEX self-consistently for the self-energy $Sigma(bold(k), i omega_n)$. The result can be used by the linearized and nonlinear Eliashberg equations (option=15, 23), the spectral function (option=4) and transport (`tau_mode='flex'`).
+Computes the interaction-induced electronic self-energy $Sigma(bold(k), i omega_n)$ in the FLEX approximation, iterating until the solution converges self-consistently.
 
-*Main parameters*
+Once saved to disk, the resulting $Sigma$ can be fed into the linearized and nonlinear Eliashberg equations (`option=15, 23`), the spectral function (`option=4`), and transport (`tau_mode='flex'`).
 
-- `U`, `J` (or `Umat`, `Jmat` with `orb_dep=True`): the interaction
-- `freq_grid`: the frequency grid; the IR basis (`'ir'`) by default, whose number of points is set by the basis; `'matsubara'` uses `Nw` uniform Matsubara frequencies (see "Frequency grid" below)
-- `sw_out_self=True`: save $Sigma$
-  - `self_en.npz`: $Sigma$ with its frequencies `iw` and the temperature; read by `sw_from_file` of option=15, 23
-  - `self_en_wannier.npz`: Wannier real-space form; read by option=4 and `tau_mode='flex'`
-  - `sigma.bin`: a seed for the next run (uniform grid only)
-- `sw_in_self=True`: start from `sigma.bin` (see "Continuation runs")
-- `m_diis_num`: DIIS history length (default 5)
-- `sw_rescale_flex=True`: survive a Stoner factor reaching 1 in the early iterations
-- `sw_chi0_tail` (default True): reduces the truncation error of $chi_0$ on the uniform grid
+*Main parameters to set first*
+
+- `U`, `J` (or `Umat`, `Jmat` when `orb_dep=True`): strength of the on-site interactions
+- `freq_grid`: how frequencies are represented. The default is the efficient IR basis (`'ir'`), where the number of points is chosen automatically; set `'matsubara'` to use `Nw` uniform Matsubara frequencies (see "Frequency grid" below).
+- `sw_out_self=True`: saves $Sigma$ to files for later use:
+  - `self_en.npz`: $Sigma$ with frequencies `iw` and temperature (read by `sw_from_file` in `option=15, 23`)
+  - `self_en_wannier.npz`: Wannier real-space format (read by `option=4` and `tau_mode='flex'`)
+  - `sigma.bin`: binary seed file for continuation runs (uniform grid only)
+- `sw_in_self=True`: loads a previous `sigma.bin` as the starting guess (see "Continuation runs" below)
+- `m_diis_num`: history length for DIIS convergence acceleration (default 5)
+- `sw_rescale_flex=True`: prevents divergence if the Stoner factor reaches 1 during early iterations
+- `sw_chi0_tail` (default `True`): reduces truncation error of $chi_0$ on the uniform grid
 
 #caution[
-  If `[FLEX] WARNING: Stoner factor >= 1 at the final iteration` is printed, the normal state is magnetically unstable at that temperature and interaction and the resulting $Sigma$ is not a physical solution. Raise the temperature or lower `U`.
+  If `[FLEX] WARNING: Stoner factor >= 1 at the final iteration` is printed, the normal state is magnetically unstable at that temperature and interaction, and the resulting $Sigma$ is not a physical solution. Raise `tempK` or lower `U` and rerun.
 ]
 
-*Choosing `Nw` on the uniform grid.* The uniform Matsubara window is $omega_c = (2 N_w - 1) pi T$ and shrinks with the temperature. Choose `Nw` so that $omega_c$ comfortably exceeds the bandwidth and `U` even at the lowest temperature. Since lower temperatures need larger `Nw`, the default IR basis is normally the better choice.
+*Choosing `Nw` on the uniform grid:* On a uniform Matsubara grid, the energy window is $omega_c = (2 N_w - 1) pi T$, which shrinks as temperature drops. Choose `Nw` large enough that $omega_c$ comfortably exceeds both the bandwidth and `U` at your lowest temperature. Because low temperatures require large `Nw` and heavy memory usage, the default IR basis (`freq_grid='ir'`) is usually recommended.
 
-*Non-orthogonal MLO basis (`ftype=3,4`).* $G^(-1) = (i omega + mu) S - H - Sigma$ is used and the particle number is $"tr"(S G)$. The normalization of `U`, `J` is described under "Input Files"; the Eliashberg equations and the spectral function use the same convention. Self-energy files do not store the overlap, so read them with the same model they were computed with. Transport with `tau_mode='flex'` remains orthogonal-basis only.
+*Non-orthogonal MLO basis (`ftype=3, 4`):* Uses $G^(-1) = (i omega + mu) S - H - Sigma$ and counts particles via $"tr"(S G)$ (see "Input Files" for `U`, `J` normalization). The Eliashberg equations and spectral function follow the same convention. Self-energy files do not store $S$, so always reload them with the same model. Note that `tau_mode='flex'` transport is orthogonal-basis only.
 
-Chemical-potential searches include the thermal tails outside the band edges. At exactly
-empty or full filling no finite chemical potential exists at positive temperature; the
-returned finite endpoint represents the numerically saturated Fermi function.
+#detail[
+  Chemical-potential searches include the thermal tails outside the band edges. At exactly empty or full filling no finite chemical potential exists at positive temperature; the returned finite endpoint represents the numerically saturated Fermi function.
+]
 
 === Continuation runs (U and temperature annealing)
 
@@ -521,7 +529,7 @@ Solves the linearized Eliashberg equation as an eigenvalue problem using the eff
 - `sw_from_file=True` (with `sw_self=True`): loads the self-energy from `self_en.npz` written by option=14 without re-running FLEX (rejected when the frequency grid or the temperature differ)
 - `gap_sym`: sets the initial symmetry of the gap function (see below)
 - *With SOC* (`sw_soc=True`) the sign of `gap_sym` sets the inversion parity of the gap (positive: even, negative: odd) (see the details below)
-- Gap functions are written to `gap.npy` and to one file per orbital pair — `gap_11.dat`, `gap_12.dat`, … (`gap_{i j}.dat`, 1-based orbital indices) (with `sw_out_self=True` also `gap_iw.npy` and the Wannier real-space `gap_wannier.npz`)
+- The solver writes one file per orbital pair (`gap_11.dat`, `gap_12.dat`, …). With `sw_out_self=True` it also saves `gap.npy`, `gap_iw.npy` and `gap_wannier.npz`. If this run solves FLEX it also saves the corresponding self-energy in `self_en.npz`.
 
 #detail[
   With SOC `gap_sym` does not fix the spin structure: spin singlet and triplet mix inside a parity sector once SOC is present. Such a sector also holds the opposite-spin, odd-frequency partner of the state you asked for, so the solver returns the branch whose spin character matches `gap_sym` instead of the largest eigenvalue of the sector; this keeps $lambda$ continuous as the SOC strength goes to zero. Without SOC singlet and triplet are exact sectors and are projected out directly.
@@ -541,6 +549,8 @@ Reads the gap function from `gap.npy` (produced by option=15) and computes:
 
 - The anomalous Green's function $F(bold(k), i omega_n)$
 - Analytic continuation to the real-frequency axis via Padé approximation (with `freq_grid='ir'` from the sampling points; `ir_eps=1e-14` or so is recommended, see "Frequency grid" under option=14)
+
+Option 16 checks the saved k-mesh, SOC setting, array shape and Matsubara frequencies. For legacy `gap.npy` files it checks the shape and frequencies and reports that the original mesh dimensions and SOC setting are unknown.
 
 == option=17: Band Filling (`BAND_FILLING`)
 
@@ -677,7 +687,7 @@ The sweep covers `nmr_nt` temperatures over `nmr_trange` (in units of $T_c$) and
 
 = Color Plot Settings (`color_option`)
 
-For option=0, 2, and 3, each point on the band or Fermi surface can be colored according to a physical quantity.
+For option=0, 2, and 3, each point on the band or Fermi surface can be colored according to a physical quantity. A value the mode cannot draw (e.g. `color_option=3` with `option=2`) stops the run with an error.
 
 #table(
   columns: (auto, 1fr),
@@ -741,7 +751,8 @@ This section explains all parameters in the upper part of `main.py`, including t
 
 - `Emin, Emax` (float, unit: eV): Lower and upper bounds of the energy range for DOS and spectral function calculations.
 
-- `delta` (float, unit: eV): Broadening parameter $delta$ for spectral calculations. This is the small imaginary part added to the Green's function, which broadens the Dirac delta function into a Lorentzian of finite width. Too large a value smears out features; too small a value introduces numerical noise (a typical range is 0.01–0.05 eV).
+- `delta` (float, unit: eV): Broadening width used to smooth spectra and DOS plots (a good starting range is `0.01`–`0.05` eV). Larger values wash out sharp peaks, while overly small values leave spiky numerical noise.
+  #detail[Mathematically, this adds a small imaginary part $i delta$ to the Green's function, turning Dirac delta peaks into Lorentzians of finite width $delta$.]
 
 - `Ecut` (float, unit: eV): Fixed energy $omega_0$ for $bold(q)$-space susceptibility maps (option=9,11). Set near zero to probe the Fermi surface region.
 
@@ -847,7 +858,7 @@ Two caveats remain. The shell of a chiral pair is shared between its two partner
 
 - `sw_unit` (bool): If `True` (default), physical constants in SI units are used and output is in physical units. If `False`, a dimensionless system with $hbar = k_upright(B) = e = 1$ is used.
 
-- `sw_omega` (bool): Switch for option=11 — compute the pairing susceptibility on the real frequency axis (`True`) or Matsubara frequency axis (`False`).
+- `sw_omega` (bool): Switch for option=11 — compute the pairing susceptibility on the real frequency axis (`True`) or Matsubara frequency axis (`False`). The $bold(q)$ maps of option=9 and 11 show the absolute imaginary part with `True` and the real part with `False`.
 
 - `sw_self` (bool): If `True`, the FLEX self-energy is incorporated into option=4 (spectrum), option=15 (linear Eliashberg), or option=23 (nonlinear Eliashberg) via the renormalized Green's function.
 
@@ -1155,33 +1166,35 @@ print(res['lambda_eliash'].value, res['flex_info'].get_dict())
 
 = Troubleshooting
 
-- *Chemical potential does not converge*: Increase `Nx, Ny, Nz`, or slightly raise `tempK`. A coarse $bold(k)$-mesh can cause instability in the self-consistent $mu$ search.
+If a calculation does not behave as expected, check the items below first:
 
-- *Too much noise in the spectrum*: Increase `delta` slightly, or increase `Nw` to improve the frequency resolution.
+- *Chemical potential does not converge*: Increase `Nx, Ny, Nz`, or slightly raise `tempK`. A coarse $bold(k)$-mesh can make the self-consistent $mu$ search unstable.
 
-- *Band structure looks wrong*: Check that `brav` is set correctly. In particular, when interfacing with QE, pay careful attention to the conventions for FCC (`brav=1`) and BCC (`brav=2`).
+- *Too much noise in the spectrum or DOS*: Increase `delta` slightly, or use a finer `Nx, Ny, Nz` / `Nw` mesh.
 
-- *Linear Eliashberg does not converge*: Try reducing `U`, increasing `tempK`, or using a finer mesh (`Nx, Ny, Nz`). If the eigenvalue $lambda$ exceeds 1, the system is inside the superconducting phase at that temperature.
+- *Band structure looks wrong*: Check that `brav` matches your model. When interfacing with Quantum ESPRESSO, pay close attention to the conventions for FCC (`brav=1`) and BCC (`brav=2`).
 
-- *Nonlinear Eliashberg diverges*: Increase `m_diis_num` to 5–10, raise `tempK`, or increase `Nw`. Running with `sw_check_only=True` first to inspect the Stoner factor and $lambda_"eliash"$ is also useful (see option=23).
+- *Linear Eliashberg does not converge*: Try reducing `U`, increasing `tempK`, or using a finer `Nx, Ny, Nz` mesh. Note that temperatures where the eigenvalue $lambda$ exceeds 1 correspond to the superconducting phase.
 
-- *FLEX self-energy diverges*: Set `sw_rescale_flex=True` or reduce `U`.
+- *Nonlinear Eliashberg diverges*: Increase `m_diis_num` to 5–10, raise `tempK`, or increase `Nw`. Running with `sw_check_only=True` first to inspect the Stoner factor and $lambda_"eliash"$ is also helpful (see `option=23`).
 
-- *`[FLEX] WARNING: Stoner factor >= 1 at the final iteration`*: see the caution box under option=14. Near the instability the first overshoots of the iteration can throw it onto an unphysical fixed point, and it may "converge" to different values for a different mixing rate or frequency grid. Lower `U` or raise the temperature.
+- *FLEX self-energy diverges*: Set `sw_rescale_flex=True` or lower `U`.
 
-- *A gfortran build is very slow*: two OpenMP runtimes compete (see "Building the Fortran kernel"). `_loader.py` sets `OMP_WAIT_POLICY=PASSIVE` automatically, but a value set in the environment takes precedence.
+- *`[FLEX] WARNING: Stoner factor >= 1 at the final iteration`*: This indicates you are near or past a magnetic instability (see the caution box under `option=14`). Raise `tempK` or lower `U`. Near the instability, early iteration overshoots can push the solver onto an unphysical fixed point.
 
-- *`Illegal instruction` (SIGILL) on the compute nodes*: the library was built for the login node's CPU. Rebuild with `make auto` (see "On a cluster").
+- *A gfortran build is very slow*: Two OpenMP runtimes are competing for CPU cores (see "Building the Fortran kernel"). `_loader.py` sets `OMP_WAIT_POLICY=PASSIVE` automatically, unless overridden by an environment variable you set.
 
-- *Huge Stoner factor or $lambda$ for an MLO model / gap or $Sigma$ disturbed at the frequency edge*: MLO bands reach high energies (about $+30$ eV for Cu), and when the uniform window $(2 N_w - 1) pi T$ is too small the truncation error of $chi_0$ grows large. Keep `sw_chi0_tail=True` and raise `Nw`, or use `freq_grid='ir'`. For a dp model with U on the d orbitals only, zero the s, p rows and columns of `Umat`/`Jmat` (`orb_dep`) and restrict `chiolist` to the d--d pairs, which is also faster.
+- *`Illegal instruction` (SIGILL) on compute nodes*: The library was built for the login node's CPU. Rebuild with `make auto` (see "On a cluster").
 
-- *Transport coefficients have wrong units*: Make sure `sw_unit=True`. Setting it to `False` switches to a dimensionless unit system.
+- *Huge Stoner factor or $lambda$ for an MLO model / gap or $Sigma$ disturbed at the frequency edge*: MLO bands extend to high energies (about $+30$ eV for Cu), so on a uniform grid (`freq_grid='matsubara'`) a small window $(2 N_w - 1) pi T$ causes large truncation errors in $chi_0$. Keep `sw_chi0_tail=True` and raise `Nw`, or use the default `freq_grid='ir'`. For a dp model with `U` on $d$ orbitals only, zero out the $s, p$ rows and columns of `Umat`/`Jmat` (`orb_dep`) and restrict `chiolist` to $d$–$d$ pairs for both accuracy and speed.
 
-- *The Hall coefficient changes sign with the $bold(k)$-mesh*: This is the normal failure mode of $sigma^((1))$, not a bug. Run a sweep with `hall_mesh_list` and read the two diagnostics: if $N_"eff"$ is below $10^3$ the Fermi window is carried by too few states, and if the cancellation ratio is below $10^(-2)$ the system is near compensation and needs a much finer mesh than $sigma_(x x)$ does. Raising `tempK` also widens the Fermi window.
+- *Transport coefficients have wrong units*: Make sure `sw_unit=True` (setting it to `False` switches to dimensionless units).
 
-- *The Hall carrier density disagrees with experiment*: Check it against the Luttinger volumes reported in the same output. If $n_e \/ n_h approx 1$ the metal is compensated and $n_H$ is not a carrier density at all — compare mobilities or fit a two-fluid model instead. Also verify that `sw_soc` is set correctly, since it selects the spin degeneracy factor, and that $omega_c tau$ times your experimental field is still $lt.tilde 0.1$.
+- *The Hall coefficient changes sign with the $bold(k)$-mesh*: This is a typical sensitivity of $sigma^((1))$ on coarse meshes, not a bug. Run a sweep with `hall_mesh_list` and check the two diagnostics: if $N_"eff" < 10^3$, too few states lie in the Fermi window; if the cancellation ratio is $< 10^(-2)$, the system is near compensation and needs a much finer mesh than $sigma_(x x)$. Raising `tempK` also widens the Fermi window.
 
-- *$R_H$ shows no temperature dependence*: With `tau_mode='const'` this is expected (see `tau_const`). Use `tau_mode='epa'` or another model with a $bold(k)$-dependent $tau$.
+- *The Hall carrier density disagrees with experiment*: Compare it against the Luttinger volumes printed in the same output. If $n_e \/ n_h approx 1$, the metal is compensated and $n_H$ does not represent a simple carrier density (compare mobilities or fit a two-fluid model instead). Also verify `sw_soc` and check that $omega_c tau lt.tilde 0.1$ holds at the experimental field.
+
+- *$R_H$ shows no temperature dependence*: This is expected with `tau_mode='const'` (see `tau_const`). Use `tau_mode='epa'` or another $bold(k)$-dependent $tau$ model to include temperature-dependent scattering.
 
 = Appendix: Test Suite
 

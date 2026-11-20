@@ -188,6 +188,29 @@ def test_riccati_chords_matches_reference():
     assert np.abs(fF[:, 0] - fR).max() < 1e-12
 
 
+def test_riccati_chords_finite_where_omega_and_gap_vanish():
+    """om = 0 across a gap node makes R = 0 in the tanh step, where tanh(R t)/R is 0/0: both
+    chord kernels must take its limit t (they returned NaN on the whole chord), join the
+    small-om results continuously, and match the reference on the small-R series branch."""
+    dd = np.array([1, 1, 0, 0, 0, 1, 1], dtype=np.complex128) * 1e-3
+    Ns = len(dd)
+    hvf, ds = 1.0, 0.5
+    res = {}
+    for om0 in (0.0, 1e-9, 1e-4):
+        om = np.full(Ns, om0, dtype=np.complex128)
+        g, f = F.riccati_chords(om[:, None, None], dd[:, None, None], hvf, ds)
+        gb, fb = F.riccati_chords_bc(np.array([om0], dtype=np.complex128), dd[:, None], hvf, ds)
+        assert np.isfinite(g).all() and np.isfinite(f).all()
+        assert np.abs(gb - g).max() < 1e-14 and np.abs(fb - f).max() < 1e-14
+        res[om0] = g[:, 0, 0], f[:, 0, 0]
+    # g ~ om/|D| = 1e-6 away from the node
+    assert np.abs(res[1e-9][0] - res[0.0][0]).max() < 1e-5
+    assert np.abs(res[1e-9][1] - res[0.0][1]).max() < 1e-5
+    gR, fR = _ref_chord(np.full((Ns, 1), 1e-4, dtype=np.complex128), dd[:, None], hvf, ds)
+    assert np.abs(res[1e-4][0] - gR[:, 0]).max() < 1e-12
+    assert np.abs(res[1e-4][1] - fR[:, 0]).max() < 1e-12
+
+
 def test_matrix_riccati_matches_python():
     """Fortran 2x2 matrix Mobius kernel == the pure-Python reference (to ~1e-11),
     including a finite Zeeman field."""

@@ -34,7 +34,52 @@ module lin_eliash_op
   real(c_double),pointer,contiguous:: op_prt(:)=>null(),op_Smat(:,:)=>null(),op_Cmat(:,:)=>null()
   complex(c_double),pointer,contiguous:: op_Gk(:,:,:,:)=>null(),op_chi(:,:,:,:)=>null(),&
        op_fk(:,:,:,:)=>null()
+  !> optional branch test (c4par /= 0): op_c4map(i) = full-BZ index of C4 k_i (1-based)
+  integer(c_int64_t),pointer,contiguous:: op_c4map(:)=>null()
+  integer(c_int64_t):: op_c4par=0
 contains
+  subroutine c4_measure(even,odd,x)
+    !> C4 character of the orbital trace t(k) = Tr Delta(k, i w_0): even = sum_k |t(k)+t(C4 k)|^2,
+    !> odd = sum_k |t(k)-t(C4 k)|^2.  The trace is invariant under the orbital (and site) part of
+    !> the rotation, whatever the Wannier basis, so an A1g (A2g) gap gives odd = 0 and a B1g/B2g
+    !> gap even = 0. Under inversion the orbital permutation leaves the trace unchanged;
+    !> the singlet trace is even and the triplet trace is odd.
+    complex(c_double),intent(in):: x(*)
+    real(c_double),intent(out):: even,odd
+    integer(c_int64_t) i,ip,jp,a,stride
+    complex(c_double) ti,tj
+    even=0.0d0; odd=0.0d0
+    stride=op_Nk*op_Nw*(op_Norb+1)            ! (p,1,a,a) -> (p,1,a+1,a+1) in the flat vector
+    !$omp parallel do private(i,ip,jp,a,ti,tj) reduction(+:even,odd)
+    do i=1,op_Nkall
+       ip=op_invk(1,i); jp=op_invk(1,op_c4map(i))
+       ti=(0.0d0,0.0d0); tj=(0.0d0,0.0d0)
+       do a=0,op_Norb-1
+          ti=ti+x(ip+a*stride)
+          tj=tj+x(jp+a*stride)
+       end do
+       if (.not.op_sw_pair) then
+          if (op_invk(2,i)==1) ti=-ti
+          if (op_invk(2,op_c4map(i))==1) tj=-tj
+       end if
+       even=even+abs(ti+tj)**2
+       odd=odd+abs(ti-tj)**2
+    end do
+    !$omp end parallel do
+  end subroutine c4_measure
+
+  subroutine c4_classify(ok,x)
+    !> branch test for arnoldi_two_pass: accept x if its C4 character is the requested one
+    !> (op_c4par > 0: even, A1g s-like; < 0: odd, B1g/B2g d-like).  Needed where a weak
+    !> symmetry breaking of the model makes A1g and B1g one representation, so the largest
+    !> eigenvalue of the kernel need not be the channel that was asked for.
+    complex(c_double),intent(in):: x(*)
+    logical,intent(out):: ok
+    real(c_double) even,odd
+    call c4_measure(even,odd,x)
+    ok=(op_c4par>0 .and. even>odd) .or. (op_c4par<0 .and. odd>even)
+  end subroutine c4_classify
+
   subroutine apply_op(w_out,v_in)
     !> one application of the Eliashberg kernel, w_out = (T/Nkall)*K*v_in; uses op_fk as scratch.
     !> Flat dummies: the shared driver stores Krylov vectors as plain vectors, and the rank-4
@@ -54,7 +99,7 @@ contains
 end module lin_eliash_op
 
 subroutine lin_eliash(delta,chi,Gk,uni,init_delta,Smat,Cmat,vph,olist,prt,iprm,kmap,invk,temp,eps,&
-     Nkall,Nk,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,gap_sym,arnoldi_m,lambda_out) bind(C)
+     Nkall,Nk,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,gap_sym,arnoldi_m,c4map,c4par,lambda_out) bind(C,name='lin_eliash_v2')
   !> calculate linearized eliashberg equations with TRS without soc
   !!@param     delta,out: gap function
   !!@param   lambda_out,out: physical (largest) Eliashberg eigenvalue
@@ -94,6 +139,11 @@ subroutine lin_eliash(delta,chi,Gk,uni,init_delta,Smat,Cmat,vph,olist,prt,iprm,k
   implicit none
   integer(c_int64_t),intent(in):: Nkall,Nk,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,gap_sym
   integer(c_int64_t),intent(in):: arnoldi_m  !! Krylov subspace dimension (0=power method, >0=Arnoldi)
+  !! optional branch test of the Arnoldi solver: c4par = 0 none (largest eigenvalue, the default);
+  !! +1 / -1 the largest eigenvalue whose Tr Delta(k,iw_0) is even / odd under C4 (c4_classify).
+  !! c4map(i) = full-BZ index (1-based) of C4 k_i, used only when c4par /= 0.
+  integer(c_int64_t),intent(in):: c4par
+  integer(c_int64_t),intent(in),target,dimension(Nkall):: c4map
   integer(c_int64_t),intent(in),target,dimension(Nchi,2):: olist
   integer(c_int64_t),intent(in),target,dimension(3,Nkall):: kmap,invk
   !! Inversion in the orbital basis is the signed permutation P_{m,iprm(m)}=prt(m):
@@ -115,7 +165,7 @@ subroutine lin_eliash(delta,chi,Gk,uni,init_delta,Smat,Cmat,vph,olist,prt,iprm,k
   integer(c_int64_t) ivj,ivm,ivl
   integer(c_int32_t),parameter:: eig_max=2
   logical(1) sw_pair
-  real(c_double) norm,inorm,weight,lambda_rq,lambda_prev,lambda_phys,lambda1,vec_err,proj
+  real(c_double) norm,inorm,weight,lambda_rq,lambda_prev,lambda_phys,lambda1,vec_err,proj,c4e,c4o
   complex(c_double),allocatable,dimension(:,:,:,:):: newdelta,delta1
   complex(c_double),allocatable,target,dimension(:,:,:,:):: fk
   !> vector geometry for the shared Krylov routines: Delta is kept on the Nk irreducible
@@ -157,7 +207,23 @@ subroutine lin_eliash(delta,chi,Gk,uni,init_delta,Smat,Cmat,vph,olist,prt,iprm,k
      op_nvec=ks%nvec; op_sw_pair=sw_pair; op_weight=weight
      op_olist=>olist; op_kmap=>kmap; op_invk=>invk; op_iprm=>iprm; op_prt=>prt
      op_Smat=>Smat; op_Cmat=>Cmat; op_Gk=>Gk; op_chi=>chi; op_fk=>fk
-     call arnoldi_two_pass(lambda_out,delta,newdelta,ks,arnoldi_m,eps,apply_op)
+     if(c4par/=0)then
+        op_c4map=>c4map; op_c4par=c4par
+        if(c4par>0)then
+           print'(A)','  branch test: largest eigenvalue with Tr Delta(k,iw_0) EVEN under C4 (A1g)'
+        else
+           print'(A)','  branch test: largest eigenvalue with Tr Delta(k,iw_0) ODD under C4 (B1g/B2g)'
+        end if
+        call arnoldi_two_pass(lambda_out,delta,newdelta,ks,arnoldi_m,eps,apply_op,c4_classify)
+        if(.not.ferr_on())then
+           call c4_measure(c4e,c4o,delta)
+           print'(A,2F10.6)','  C4 even/odd weight of Tr Delta(k,iw_0):',c4e/max(c4e+c4o,1.0d-300),&
+                c4o/max(c4e+c4o,1.0d-300)
+        end if
+        nullify(op_c4map); op_c4par=0
+     else
+        call arnoldi_two_pass(lambda_out,delta,newdelta,ks,arnoldi_m,eps,apply_op)
+     end if
      nullify(op_olist,op_kmap,op_invk,op_iprm,op_prt,op_Smat,op_Cmat,op_Gk,op_chi,op_fk)
   else !--- Power method (shift + deflation)
      eigenval_loop:do i_eig=1,eig_max !solve eig_val using power method, 1st eig is usually large negative value

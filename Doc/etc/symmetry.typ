@@ -38,12 +38,12 @@ $ hat(G)_0^(dagger)(k,i epsilon_m)&=[(i epsilon_m hat(I) - hat(H)(k))^(-1)]^(dag
 $ [G_0^(l l')(k,i epsilon_m)]^(*)= G_0^(l' l)(k,-i epsilon_m) $
 通常自己エネルギーも同様の対称性を持つので, 相互作用による自己エネルギーを考慮した$G(k,i epsilon_n)$も同様の対称性を持つ
 === 既約感受率
-松原グリーン関数の性質を用いると, 既約感受率はその定義
-$ chi_(0)^(l_1,l_2,l_3,l_4)(q,i omega_n)=sum_(k,i epsilon_m) G^(l_1,l_3)(k+q,i(epsilon_m+omega_n))G^(l_4,l_2)(k,i epsilon_m) $
-から, 次の対称性を持つことが分かる。
-$ [chi_(0)^(l_1,l_2,l_3,l_4)(q,i omega_n)]^* &=[sum_(k,i epsilon_m) G^(l_1,l_3)(k+q,i(epsilon_m+omega_n))G^(l_4,l_2)(k,i epsilon_m)]^*\
-&=sum_(k,i epsilon_m) [G^(l_1,l_3)(k+q,i(epsilon_m+omega_n))]^* [G^(l_4,l_2)(k,i epsilon_m)]^*\
-&=sum_(k,-i epsilon_m) G^(l_3,l_1)(k+q,-i(epsilon_m+omega_n))G^(l_2,l_4)(k,-i epsilon_m)\
+pyrpaでは既約感受率を, 全BZの$k$点数$N_k$と温度$T$($k_B=1$)を使って
+$ chi_(0)^(l_1,l_2,l_3,l_4)(q,i omega_n)=-T/N_k sum_(k,i epsilon_m) G^(l_1,l_3)(k+q,i(epsilon_m+omega_n))G^(l_4,l_2)(k,i epsilon_m) $
+と定義している。頭のマイナスはフェルミオンループから来るもので, 例えば相互作用の無い1軌道系の静的一様極限だと各$k$の寄与が$-f'(xi_k)$($f$はフェルミ分布関数)になり, ちゃんと正の感受率になる。この定義に松原グリーン関数のエルミート性を使うと,
+$ [chi_(0)^(l_1,l_2,l_3,l_4)(q,i omega_n)]^* &=[-T/N_k sum_(k,i epsilon_m) G^(l_1,l_3)(k+q,i(epsilon_m+omega_n))G^(l_4,l_2)(k,i epsilon_m)]^*\
+&=-T/N_k sum_(k,i epsilon_m) [G^(l_1,l_3)(k+q,i(epsilon_m+omega_n))]^* [G^(l_4,l_2)(k,i epsilon_m)]^*\
+&=-T/N_k sum_(k,-i epsilon_m) G^(l_3,l_1)(k+q,-i(epsilon_m+omega_n))G^(l_2,l_4)(k,-i epsilon_m)\
 &=chi_0^(l_3,l_4,l_1,l_2)(q,-i omega_n) $
 $l_1,l_2$及び$l_3,l_4$の軌道の足をペアに取り, 4階のテンソルから2階のテンソルへと射影してやると, 最終的に
 $ [hat(chi)_0(q,i omega)]^dagger=hat(chi)_0(q,-i omega) $
@@ -59,9 +59,9 @@ $ [hat(chi)_s (q,i omega_n)]^dagger&=hat(chi)_s (q,-i omega_n)\
 を満たす。
 
 また, 既約関数は$k'=k+q,epsilon'_m=epsilon_m+omega_n$と置き,式変形を行うと 
-$ chi_(0)^(l_1,l_2,l_3,l_4)(q,i omega_n)&=sum_(k,i epsilon_m) G^(l_1,l_3)(k+q,i(epsilon_m+omega_n))G^(l_4,l_2)(k,i epsilon_m)\ 
-&=sum_(k,i epsilon_m) G^(l_1,l_3)(k',i epsilon'_m)G^(l_4,l_2)(k'-q,i(epsilon'_m-omega_n))\
-&=sum_(k',i epsilon'_m)G^(l_4,l_2)(k'-q,i(epsilon'_m-omega_n))G^(l_1,l_3)(k',i epsilon'_m)\
+$ chi_(0)^(l_1,l_2,l_3,l_4)(q,i omega_n)&=-T/N_k sum_(k,i epsilon_m) G^(l_1,l_3)(k+q,i(epsilon_m+omega_n))G^(l_4,l_2)(k,i epsilon_m)\
+&=-T/N_k sum_(k',i epsilon'_m) G^(l_1,l_3)(k',i epsilon'_m)G^(l_4,l_2)(k'-q,i(epsilon'_m-omega_n))\
+&=-T/N_k sum_(k',i epsilon'_m)G^(l_4,l_2)(k'-q,i(epsilon'_m-omega_n))G^(l_1,l_3)(k',i epsilon'_m)\
 &=chi_(0)^(l_4,l_3,l_2,l_1)(-q,-i omega_n) $
 も成り立つ。
 以上より既約感受率が満たす対称性は
@@ -109,31 +109,29 @@ $ hat(H)_(sigma,sigma')(k)=sigma sigma'hat(H)^*_(macron(sigma),macron(sigma)')(-
 これとエルミート性から
 $ hat(H)_(sigma,sigma')(k)=sigma sigma'hat(H)^T_(macron(sigma)',macron(sigma))(-k) $
 も成り立つ。$sigma,sigma'$はスピンの符号に対応する。
-またこの時固有値を与えるユニタリー行列も
-$ hat(U)(k)=-i sigma_y K hat(U)(-k) $
-となるので, その成分は$l,sigma,n$を軌道,スピン,バンドの足とすると,
-$ U^(l,sigma)_(n)(k)=-sigma [U^(l,macron(sigma))_(n)(-k)]^* $
-これはスピン対称性が丸いとき(スピンの依存性が無視できる時)にハミルトニアンは
+固有ベクトルを並べたユニタリー行列で議論しようとすると, 縮退がある時に固有ベクトルの選び方や位相の任意性が面倒になる。そこで固有値$xi$の固有空間への射影演算子$P_(xi)(k)$を使うことにする。時間反転は$k$の固有空間を$-k$の同じ固有値の固有空間に写すので
+$ P_(xi)(-k)=Theta P_(xi)(k) Theta^(-1) $
+となる。スピン$1/2$では$Theta^2=-1$なので, $k$と$-k$が同じ点になる時間反転不変運動量では, 状態とその時間反転が直交して必ず2重に縮退する(クラマース縮退)。射影演算子で書いておけば, こういう縮退があっても基底や位相の取り方を気にしなくて済む。
+スピンの依存性が無視できる時は, 実軌道基底なら
 $ hat(H)(k)=hat(H)^dagger (k)=hat(H)^* (-k)=hat(H)^T (-k) $
-となることを示している。
+となる。
 
 時間反転対称性があるとき, ホッピングは次の関係を満たす。
 $ hat(t)_(sigma,sigma')(r)=sigma sigma'hat(t)^*_(macron(sigma),macron(sigma)')(r) $
 そのため, スピンが丸い系では$hat(t)(r)=hat(t)^* (r)$を満たすので, ホッピングは実数になる。
 === 松原グリーン関数
-先のハミルトニアンの関係を用いると, 松原グリーン関数は次の対称性を持つ。
-$ G^(l,l')_(sigma,sigma')(k,i epsilon_m)&=sum_n (U^(l,sigma)_(n)(k)[U^(l',sigma')_(n)(k)]^*)/(i epsilon_m -xi_n (k))\
-&=sum_n (-sigma [U^(l,macron(sigma))_(n)(-k)]^* (-sigma')U^(l',macron(sigma)')_(n)(-k))/(i epsilon_m -xi_n (-k))\
-&=sigma sigma'[sum_n ( U^(l,macron(sigma))_(n)(-k)[U^(l',macron(sigma)')_(n)(-k)]^*)/(-i epsilon_m -xi_n (-k))]^*\
-&=sigma sigma'[G^(l,l')_(macron(sigma),macron(sigma)')(-k,-i epsilon_m)]^*\
-&=sigma sigma'G^(l',l)_(macron(sigma)',macron(sigma))(-k,i epsilon_m) $ 
+相互作用の無いグリーン関数は, 先の射影演算子を使うと
+$ G_0(k,i epsilon_m)=sum_(xi) P_(xi)(k)/(i epsilon_m-xi) $
+と書ける(和は異なる固有値について取る)。これに時間反転を作用させると, $P_(xi)(k)$は$P_(xi)(-k)$に移り, 時間反転は反ユニタリなので分母の$i epsilon_m$は$-i epsilon_m$になる。自己エネルギーも時間反転対称性を持っていれば, Dyson方程式を通して相互作用のある$G$も同じように変換される。成分で書くと
+$ G^(l,l')_(sigma,sigma')(k,i epsilon_m)&=sigma sigma'[G^(l,l')_(macron(sigma),macron(sigma)')(-k,-i epsilon_m)]^*\
+&=sigma sigma'G^(l',l)_(macron(sigma)',macron(sigma))(-k,i epsilon_m) $
 よってスピンが丸いときには
 $ hat(G)(k,i epsilon_m)=hat(G)^dagger (k,-i epsilon_m)=hat(G)^* (-k,-i epsilon_m)=hat(G)^T (-k,i epsilon_m) $
 という対称性を松原グリーン関数は持つ。
 === 既約感受率
 既約感受率に関しても同じ議論を行うと, 
-$ (chi_(0))^(l_1,l_2,l_3,l_4)_(sigma_1,sigma_2,sigma_3,sigma_4)(q,i omega_n)&=sum_(k,i epsilon_m) G^(l_1,l_3)_(sigma_1,sigma_3)(k+q,i(epsilon_m+omega_n))G^(l_4,l_2)_(sigma_4,sigma_2)(k,i epsilon_m)\
-&=sigma_1 sigma_2 sigma_3 sigma_4sum_(k,i epsilon_m) [G^(l_1,l_3)_(macron(sigma)_1,macron(sigma)_3)(-k-q,-i(epsilon_m+omega_n))]^* [G^(l_4,l_2)_(macron(sigma)_4,macron(sigma)_2)(-k,-i epsilon_m)]^* \
+$ (chi_(0))^(l_1,l_2,l_3,l_4)_(sigma_1,sigma_2,sigma_3,sigma_4)(q,i omega_n)&=-T/N_k sum_(k,i epsilon_m) G^(l_1,l_3)_(sigma_1,sigma_3)(k+q,i(epsilon_m+omega_n))G^(l_4,l_2)_(sigma_4,sigma_2)(k,i epsilon_m)\
+&=-T/N_k sigma_1 sigma_2 sigma_3 sigma_4 sum_(k,i epsilon_m) [G^(l_1,l_3)_(macron(sigma)_1,macron(sigma)_3)(-k-q,-i(epsilon_m+omega_n))]^* [G^(l_4,l_2)_(macron(sigma)_4,macron(sigma)_2)(-k,-i epsilon_m)]^* \
 &=sigma_1 sigma_2 sigma_3 sigma_4 [(chi_(0))^(l_1,l_2,l_3,l_4)_(macron(sigma)_1,macron(sigma)_2,macron(sigma)_3,macron(sigma)_4)(-q,-i omega_n)]^* \
 &=sigma_1 sigma_2 sigma_3 sigma_4 (chi_(0))^(l_3,l_4,l_1,l_2)_(macron(sigma)_3,macron(sigma)_4,macron(sigma)_1,macron(sigma)_2)(-q,i omega_n) \
 &=sigma_1 sigma_2 sigma_3 sigma_4 [(chi_(0))^(l_4,l_3,l_2,l_1)_(macron(sigma)_4,macron(sigma)_3,macron(sigma)_2,macron(sigma)_1)(q,i omega_n)]^* \
@@ -160,7 +158,7 @@ sigma_0+bold(d)^(l m)(k)dot bold(sigma))i sigma_y (-i hat(sigma)_y) hat(K)\
 $ hat(Theta)^(-1)Delta^(l m)(k)hat(Theta)=mat(d^(* l m)_x (k)-i d^(* l m)_y (k),
 d^(* l m)_0 (k)-d^(* l m)_z (k);-d^(* l m)_0 (k)-d^(*l m)_z (k),
 -d^(*l m)_x (k)-i d^(* l m)_y (k)) $
-と表せる。時間反転対称性があるとき$hat(Theta)^(-1)Delta^(l m)(k)hat(Theta)=Delta^(l m)(-k)$を満たすので,
+と表せる。ギャップ関数には全体に位相$e^(i phi)$を掛ける自由度があるので, 正確には「時間反転で不変になるように位相を選べば」という但し書きが付くが, そう選んでおけば時間反転対称な超伝導状態では$hat(Theta)^(-1)Delta^(l m)(k)hat(Theta)=Delta^(l m)(-k)$を満たすので,
 $bold(d)$ベクトルは
 $ d_0(k)=d^*_0(-k),\
 bold(d)(k)=-bold(d)^* (-k) $
@@ -170,9 +168,8 @@ bold(d)(k)&=-bold(d)^T (-k)=-bold(d)^* (-k) $
 となるので, 
 $ d_0(k)&=d_0^dagger (k),\
 bold(d)(k)&=bold(d)^dagger (k) $
-を満たすことがわかる。よってギャップ関数は軌道対角部分で実数となる。
-ギャップが時間反転を持たないとき, $bold(d)$ベクトルは対角成分に複素成分を持ってもよい。
-この状態がいわゆるカイラル超伝導体に対応する。
+を満たす。つまりこの位相の取り方なら, 軌道対角の$d_0^(l l), d_x^(l l), d_y^(l l), d_z^(l l)$は実数になる。ただしスピンの行列に戻すと, 例えば$Delta_(arrow.t,arrow.t)^(l l)=-d_x^(l l)+i d_y^(l l)$のように$d_y$は虚部として出てくるので, ギャップの行列要素そのものが実数になるわけではない点に注意。
+時間反転を破る状態としては, $p_x+i p_y$のように運動量空間で位相が巻くカイラル超伝導の他に, 多バンドの$s+i s$のようにバンド間の相対位相で時間反転を破るものもある。
 
 松原周波数依存性を考慮した場合, 時間反転演算子によって$(k,i epsilon_m)arrow (-k,-i epsilon_m)$と変換されるため, ギャップ関数は
 $ Delta^(l m)_(sigma, sigma ')(k,i epsilon_m)=sigma sigma' Delta^(* l m)_(macron(sigma), macron(sigma)')(-k,-i epsilon_m) $<TSRgap>
@@ -181,17 +178,17 @@ $ Delta^(l m)_(sigma, sigma ')(k,i epsilon_m)=-sigma sigma' Delta^(* m l)_(macro
 を満たす。この条件を用いるとsingletのギャップ関数は
 $ Delta^(l m)_(s)(k,i epsilon_m)&=Delta^(* m l)_(s)(k,i epsilon_m) $
 を満たし, 各$(k,i epsilon_m)$成分毎では軌道に対してエルミート対称性を持つ。
-そのため時間反転を破らない限り対角成分は実数, つまり各バンド上のギャップは実数となる。
+なので, 先の位相の取り方ならsingletの軌道対角成分は実数になる。ただしバンド表示に移してギャップの位相を比べる時は, $k$の状態と$-k$にいる時間反転の相方の状態の位相の取り方も揃えておかないと, 見かけの位相が出てくるので注意。
 tripletにおいては$d$ベクトルが同様の性質を持つようになる。また異常グリーン関数も同じ性質を持つ。
 
 ここで気をつけるべき事として, 実は時間反転対称性はそれだけではギャップ関数のパリティを決定しない。
 あくまで満たすべき対称性は @psym,@TSRgap だけである。そのため, 周波数に対しての偶奇性が, 決まらないと, パリティの偶奇性も決まらない。
 一般的には静的な安定性に作用するため, フェルミ準位で大きなギャップが開く偶周波数超伝導体が発現する。
 
-線形Eliashberg方程式では, 異常グリーン関数は
-$ F_(alpha,beta,s,s')(k,i epsilon)=sum_(a,b,sigma,sigma')G_(alpha,a,s,sigma)(k,i epsilon)Delta_(a,b,sigma,sigma')(k,i epsilon)G_(beta,b,s',sigma')(-k,-i epsilon) $
+pyrpaの線形Eliashberg方程式では異常グリーン関数を$F(k,i epsilon)=-G(k,i epsilon) Delta(k,i epsilon) G^T(-k,-i epsilon)$としているので, 成分で書くと
+$ F_(alpha,beta,s,s')(k,i epsilon)=-sum_(a,b,sigma,sigma')G_(alpha,a,s,sigma)(k,i epsilon)Delta_(a,b,sigma,sigma')(k,i epsilon)G_(beta,b,s',sigma')(-k,-i epsilon) $
 と書き表せる。この時, 時間反転に対するグリーン関数の対称性を用いる事で,
-$ F_(alpha,beta,s,s')(k,i epsilon)=sum_(a,b,sigma,sigma')sigma' s'G_(alpha,a,s,sigma)(k,i epsilon)Delta_(a,b,sigma,sigma')(k,i epsilon)G^*_(beta,b,macron(s'),macron(sigma'))(k,i epsilon) $
+$ F_(alpha,beta,s,s')(k,i epsilon)=-sum_(a,b,sigma,sigma')sigma' s'G_(alpha,a,s,sigma)(k,i epsilon)Delta_(a,b,sigma,sigma')(k,i epsilon)G^*_(beta,b,macron(s'),macron(sigma'))(k,i epsilon) $
 と書き直すことが出来る。特にスピンの丸い系では
 $ F_(alpha,beta)(k,i epsilon)=-sum_(a,b)G_(alpha,a)(k,i epsilon)Delta_(a,b)(k,i epsilon)G^*_(beta,b)(k,i epsilon) $
 となる。
@@ -212,35 +209,32 @@ hat(bold(g))(k)&=-hat(bold(g))^* (-k)=-hat(bold(g))^T (-k) $
 を満たす。
 以前のスピンが丸い系での議論は$H_0 (k)$のみを考慮する場合に対応する。
 
-スピンを考慮した系で感受率を求める場合, 既約感受率から, 相互作用バーテックス$V$を用いて, 相互作用を考慮した応答関数, 
+スピンを考慮した系で感受率を求める場合, スピンを含む基底での相互作用バーテックスを$hat(V)$として, まず相互作用を考慮した応答関数
 $ hat(chi)&=(hat(I)-hat(chi)_0hat(V))^(-1)hat(chi)_0=hat(chi)_0(hat(I)-hat(V)hat(chi)_0)^(-1) $
-を求めた後に, スピン/軌道感受率を以下の式から求める。
+を求める。なおFortran側では引数`Vmat`$=-hat(V)$を渡して$(hat(I)+hat(chi)_0 "Vmat")hat(chi)=hat(chi)_0$を解いているので, 符号の向きに注意。
+後はここからスピン/電荷感受率を取り出す。前節の$G^(l_1,l_3)G^(l_4,l_2)$という添字の付け方だと, $chi_(1,2,3,4)$は$c_2^dagger c_1$と$c_3^dagger c_4$の相関になっている。軌道の添字を省略して書くと, 各チャンネルは
 $ hat(chi)^(z z)_s&=1/4sum_sigma (hat(chi)_(sigma,sigma,sigma,sigma)-hat(chi)_(sigma,sigma,macron(sigma),macron(sigma)))\
-hat(chi)^(plus.minus)_s&=hat(chi)_(arrow.t,arrow.b,arrow.b,arrow.t)\
-hat(chi)^(minus.plus)_s&=hat(chi)_(arrow.b,arrow.t,arrow.t,arrow.b)\
+hat(chi)^(+ -)_s&=hat(chi)_(arrow.b,arrow.t,arrow.b,arrow.t)\
+hat(chi)^(- +)_s&=hat(chi)_(arrow.t,arrow.b,arrow.t,arrow.b)\
 hat(chi)_c&=1/2sum_sigma (hat(chi)_(sigma,sigma,sigma,sigma)+hat(chi)_(sigma,sigma,macron(sigma),macron(sigma))) $
+となる。pyrpaの`chispm`は$expval(S^- S^+)$の方のチャンネルで, スピン回転対称な常磁性状態なら$chi_s^(- +)=2 chi_s^(z z)$になる。
 
 == 空間の対称性
 空間の対称性は, 原子の内部座標や軌道にも影響を与えるので, 色々面倒くさい。
-一般的に同一サイト内の$d$-$d$間や$p$-$p$間の寄与のみを考慮する場合は空間反転対称性から来る符号の変化が打ち消されるので気にしなくて良いが, 
-$d$-$p$間を考慮したり, 多サイトやnonsymmorphic(原子が反転中心に居ない)な系(+SOC)の模型だと複雑になるので注意。
-空間反転の演算子に対して, $bold(r)arrow -bold(r), bold(p)arrow -bold(p) (bold(k)arrow -bold(k)), sigma arrow sigma$と変換される。
-空間反転演算子を作用させると, 基底のパリティによって符号の変化が起こる。そのため先に述べたように偶奇の積になる$d-p$遷移の成分等は符号が変化する。
-またユニットセル内の複数原子サイトを考慮した模型の場合, 同一サイト間のホッピングは, 基本並進ベクトルの空間対称性と整合するため, 問題無いが, 
-別サイト間のホッピングは基本並進ベクトルだけで見ると, 空間反転が破れた状態に見える形になるので, 遠方のホッピングに関して整合性を取る必要がある。
+空間反転では$bold(r)arrow -bold(r), bold(p)arrow -bold(p) (bold(k)arrow -bold(k)), bold(sigma)arrow bold(sigma)$と変換される(スピンは軸性ベクトルなので変わらない)。
+反転中心にあるサイトの軌道を考えると, 軌道自体が反転でパリティ分の符号を拾うので, 行列要素には両軌道のパリティの積が掛かる。$d$-$d$間や$p$-$p$間ならこの積は$+1$なので気にしなくて良いが, $d$-$p$間だと$-1$になるので符号が変わる。
+多サイトの模型だともっと面倒で, symmorphicな空間群でも反転で$+bold(r)$と$-bold(r)$にある別々のサイトが入れ替わったりする。この場合のホッピングの反転は, 両端のサイトと軌道をそれぞれ反転先に写し, 必要なら格子並進でユニットセル内に戻して求める。
+さらにnonsymmorphicな空間群では, らせん軸や映進面のように点群操作に分数並進がくっついた対称操作も出てくる。
 同様のことは回転対称性や鏡面対称性を作用させた場合にも言え, 基底関数の$x<->y$の入れ替え等に対応した行列成分の入れ替えなどを考慮しないといけないので注意。
 
-実際超伝導ギャップに関しては, パリティ混成が無い場合, 交換則の関係上軌道対角部分では, 
-singletでは偶周波数偶パリティ or 奇周波数奇パリティ, tripletでは偶周波数奇パリティ or 奇周波数偶パリティが成り立つ。
-非対角成分に関しては, 基底に取った軌道のパリティの積に依って符号が変化する。
-例えば, $d$軌道内若しくは$p$軌道内のみを考える場合, 各軌道のパリティは同じなので, 
-符号反転は起こらないため, ギャップの交換則から来る対称性を用いて, 
-$ Delta(k,i epsilon_n)=-eta_k Delta^T (k,-i epsilon_n) $
-が成り立つ。$eta_k$はギャップが持つパリティに対応する符号。
-さらにスピンsinglet, triplet別々に見ると,
-$ Delta_s (k,i epsilon_n)&=Delta_s^T (k,-i epsilon_n)\
-Delta_t (k,i epsilon_n)&=Delta_t^T (k,-i epsilon_n) $
-が成り立つ。ただしWannier関数ベースの模型の場合, 複数の軌道が混成しているため, パリティが綺麗に決まらない場合があるので注意。
+超伝導ギャップのパリティについても見ておく。簡単のため, 反転が全ての軌道に同じ符号で対角に作用する場合($d$軌道だけ, $p$軌道だけの模型など)を考える。ギャップのパリティを$eta_k=plus.minus 1$とすると$Delta(-k,i epsilon_n)=eta_k Delta(k,i epsilon_n)$なので, フェルミオンの交換則と合わせて
+$ Delta(k,i epsilon_n)=-eta_k Delta^T(k,-i epsilon_n) $
+が成り立つ。ここでの転置はスピンと軌道の両方に掛かっている。スピン部分はsingletなら反対称, tripletなら対称なので, スピン部分を片付けて軌道だけの転置を改めて$T$と書くと
+$ Delta_s(k,i epsilon_n)&=eta_k Delta_s^T(k,-i epsilon_n)\
+Delta_t(k,i epsilon_n)&=-eta_k Delta_t^T(k,-i epsilon_n) $
+となる(tripletの方は$bold(d)$の各成分で成り立つ)。軌道対角成分を見ると, singletは偶周波数偶パリティ or 奇周波数奇パリティ, tripletは偶周波数奇パリティ or 奇周波数偶パリティになる。
+パリティの違う軌道間の成分では, さらに両軌道のパリティの積が掛かる。また反転でサイトや軌道が入れ替わるような基底では, ギャップの両方の添字に反転の表現行列を作用させないといけない。
+ただしWannier関数ベースの模型の場合, 複数の軌道が混成しているため, パリティが綺麗に決まらない場合があるので注意。
 
 == 周期性が無い場合の対称性
 不純物を含む系や合金などは周期性が無いためハミルトニアンは$k$に対して非対角な項を持つ。そのため, ハミルトニアンは,
@@ -257,6 +251,4 @@ $ H'=sum_(1,2,3,4)V^(1234)c^dagger_1 c^dagger_4 c_3 c_2 $
 $ V^(1234)=V^(4321)=(V^*)^(2143)=(V^*)^(3412) $
 は周期性の有無は関係なく成り立つ。
 
-普通の計算では, 格子サイトの周期性(並進対称性)と境界条件の周期性が一致するので, 軌道の自由度の分だけ(対称性に依っては縮退するが),独立した固有値が求まる。
-不純物を考慮した計算の不純物抜きの様な, 格子の周期性と境界の周期性が異なる模型の計算では, 
-(数値計算なので誤差は含むが)格子の周期性と境界の周期性の比に対応して固有値が縮退する。
+不純物を考慮した計算の不純物抜きの場合のように, 完全結晶を原始胞$M$個分のスーパーセルで計算すると, 縮約された波数$K$ごとに元の波数$M$個分のバンドが折り畳まれて出てくる。それぞれのエネルギーは元の波数での分散そのままなので, 単純に$M$重に縮退するわけではない。例えば格子定数1の1次元最近接鎖$E(k)=-2t cos k$を2倍周期で計算すると, $K=0$には$k=0,pi$が折り畳まれ, エネルギーはそれぞれ$-2t,+2t$となる。なので縮退しているかどうかは, 折り畳まれた準位のエネルギーを実際に比べて判断する必要がある。

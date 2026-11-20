@@ -143,11 +143,21 @@ def _load_library() -> ctypes.CDLL:
     leaves a single libfmod.so, which is used as the fallback.
     """
     stems = sorted(p.stem for p in _LIB_DIR.glob("libfmod*.so"))
+    rejected = []
     for name in _select_library(stems, _cpu_flags()):
-        _gfortran_runtime_env(_LIB_DIR / f"{name}.so")
-        return _CheckedCDLL(str(_LIB_DIR / f"{name}.so"))
-    # Nothing usable found by name; let load_library raise a clear error.
-    return np.ctypeslib.load_library("libfmod", str(_LIB_DIR))
+        path = _LIB_DIR / f"{name}.so"
+        _gfortran_runtime_env(path)
+        try:
+            lib = _CheckedCDLL(str(path))
+        except OSError as exc:
+            rejected.append(str(exc))
+            continue
+        # The branch-selecting solver changed the C argument list, including the output position.
+        if hasattr(lib, 'lin_eliash_v2'):
+            return lib
+        rejected.append(f"{path.name} lacks lin_eliash_v2 (incompatible ABI)")
+    reason = "; ".join(rejected) or f"no library for this CPU in {_LIB_DIR}"
+    raise OSError(f"Cannot load libfmod: {reason}. Rebuild with make -C libs.")
 
 
 _lib = _load_library()

@@ -3,6 +3,9 @@
 """
 Higher-level calculation routines: FLEX, Eliashberg, susceptibility spectra, carrier analysis.
 """
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
 import numpy as np
 import scipy.linalg as sclin
 import libs.flibs as flibs
@@ -59,27 +62,38 @@ def _prepare_soc_interaction(olist: np.ndarray, slist: np.ndarray, site: np.ndar
     return flibs.gen_Vmatrix(olist, slist, site, invs, U, J)
 
 
-def _load_sigma_from_file(temp: float, Nw: int) -> tuple | None:
-    """Load (sigmak, mu_self) from self_en.npz, or None if the file is missing or was written on another
-    frequency grid (the stored frequencies 'iw' are compared with the active grid's; files without them
-    predate the IR grid and are uniform Matsubara ones)."""
+def _load_sigma_from_file(temp: float, Nw: int, mesh: tuple[int, int, int],
+                          band_shape: tuple[int, int]) -> tuple | None:
+    """Read Sigma for this mesh and band shape (Nk, Norb). Legacy files omit the mesh dimensions."""
     try:
-        npz = np.load('self_en.npz')
+        archive = np.load('self_en.npz')
     except FileNotFoundError:
         print("Error: 'self_en.npz' not found", flush=True)
         return None
-    sigmak = npz['arr_0']
-    if 'iw' in npz.files:
-        iw = npz['iw']
-    else:   # older file: uniform Matsubara at its own temperature (recorded or not)
-        temp_file = float(npz['temp']) if 'temp' in npz.files else temp
-        iw = _freq_grid.uniform_fermion_frequencies(temp_file, sigmak.shape[2])
-    if not _on_active_grid(iw, temp, Nw):
-        print(f"Error: 'self_en.npz' holds Sigma on another frequency grid ({len(iw)} points, "
-              f"w_0..w_last = {iw[0]:.4e}..{iw[-1]:.4e} eV) than this run (Nw = {Nw}, freq_grid / temp)", flush=True)
-        return None
+    Nk, Norb = band_shape
+    with archive as npz:
+        if 'mesh' in npz and not np.array_equal(npz['mesh'], mesh):
+            raise ValueError(f"self_en.npz has k-mesh {npz['mesh']}, expected {mesh}")
+        sigmak = npz['arr_0']
+        if sigmak.ndim != 4:
+            raise ValueError(f"self_en.npz has invalid Sigma shape {sigmak.shape}, expected (Norb, Norb, Nw, Nk)")
+        if 'iw' in npz:
+            iw = npz['iw']
+        else:
+            temp_file = float(npz['temp']) if 'temp' in npz else temp
+            iw = _freq_grid.uniform_fermion_frequencies(temp_file, sigmak.shape[2])
+        if iw.shape != (Nw,) or not _on_active_grid(iw, temp, Nw):
+            print(f"Error: 'self_en.npz' holds Sigma on another frequency grid than this run (Nw = {Nw})",
+                  flush=True)
+            return None
+        expected = (Norb, Norb, Nw, Nk)
+        if sigmak.shape != expected:
+            raise ValueError(f"self_en.npz has Sigma shape {sigmak.shape}, expected {expected}")
+        if 'mesh' not in npz:
+            print("Legacy self_en.npz: Sigma shape matches, original k-mesh dimensions are unknown.", flush=True)
+        mu_self = npz['arr_1']
     print("Import sigma from self_en.npz", flush=True)
-    return sigmak, npz['arr_1']
+    return sigmak, mu_self
 
 
 def _on_active_grid(iw: np.ndarray, temp: float, Nw: int) -> bool:
@@ -87,15 +101,53 @@ def _on_active_grid(iw: np.ndarray, temp: float, Nw: int) -> bool:
     return len(iw) == Nw and np.allclose(iw, _freq_grid.fermion_frequencies(temp, Nw), rtol=1e-10)
 
 
-def _save_sigma(sigmak: np.ndarray, mu_self: float, temp: float, fname: str = 'self_en') -> None:
-    """fname.npz: Sigma on the stored frequencies of the run, which are recorded with it."""
-    np.savez(fname, sigmak, mu_self, iw=_freq_grid.fermion_frequencies(temp, sigmak.shape[2]), temp=temp)
+def _save_sigma(sigmak: np.ndarray, mu_self: float, temp: float, mesh: tuple[int, int, int],
+                fname: str = 'self_en') -> None:
+    """Save Sigma with its k-mesh dimensions and frequencies."""
+    np.savez(fname, sigmak, mu_self, mesh=mesh, iw=_freq_grid.fermion_frequencies(temp, sigmak.shape[2]), temp=temp)
 
 
-def _save_gap(gap: np.ndarray, temp: float) -> None:
-    """gap.npy and, beside it, its stored frequencies gap_iw.npy (read back by output_Fk)."""
-    np.save('gap', gap)
-    np.save('gap_iw', _freq_grid.fermion_frequencies(temp, gap.shape[2]))
+def _save_gap(gap: np.ndarray, temp: float, mesh: tuple[int, int, int], soc: bool) -> None:
+    """Keep the gap as the first .npy record for np.load and mmap readers.
+    The second record travels with the gap, even if it is copied without gap_iw.npy.
+    """
+    iw = _freq_grid.fermion_frequencies(temp, gap.shape[2])
+    metadata = np.array((mesh, soc, iw), dtype=[('mesh', 'i8', (3,)), ('soc', '?'), ('iw', 'f8', iw.shape)])
+    with TemporaryDirectory(dir='.') as scratch:
+        path = Path(scratch) / 'gap.npy'
+        with path.open('wb') as f:
+            np.save(f, gap)
+            np.save(f, metadata)
+        path.replace('gap.npy')
+    np.save('gap_iw', iw)  # retained for standalone frequency readers
+
+
+def _load_gap(temp: float, mesh: tuple[int, int, int], soc: bool, expected: tuple[int, ...]) -> np.ndarray | None:
+    try:
+        f = open('gap.npy', 'rb')
+    except FileNotFoundError:
+        print("Error: 'gap.npy' not found", flush=True)
+        return None
+    with f:
+        gap = np.load(f)
+        if gap.shape != expected:
+            raise ValueError(f"gap.npy has gap shape {gap.shape}, expected {expected}")
+        if f.peek(1):
+            metadata = np.load(f)
+            if not np.array_equal(metadata['mesh'], mesh) or bool(metadata['soc']) != soc:
+                raise ValueError(f"gap.npy has k-mesh {metadata['mesh']} and SOC={bool(metadata['soc'])}, "
+                                 f"expected {mesh} and SOC={soc}")
+            iw = metadata['iw']
+        else:
+            print("Legacy gap.npy: shape matches, original k-mesh dimensions and SOC setting are unknown.", flush=True)
+            try:
+                iw = np.load('gap_iw.npy')
+            except FileNotFoundError:
+                iw = _freq_grid.uniform_fermion_frequencies(temp, expected[2])
+    if iw.shape != (expected[2],) or not _on_active_grid(iw, temp, expected[2]):
+        print("Error: 'gap.npy' was solved on another frequency grid than this run", flush=True)
+        return None
+    return gap
 
 
 def _sigma_bin_flags(sw_out_self: bool, sw_in_self: bool, temp: float, Nw: int, Nk: int | None = None,
@@ -333,7 +385,7 @@ def _prepare_green_state_normal(state: dict, olist: np.ndarray, interaction: tup
     Smat, Cmat = interaction
     if sw_self:
         if sw_from_file:
-            loaded = _load_sigma_from_file(temp, Nw)
+            loaded = _load_sigma_from_file(temp, Nw, (Nx, Ny, Nz), state['eig'].shape)
             if loaded is None:
                 return None
             sigmak, mu_self = loaded
@@ -362,7 +414,7 @@ def _prepare_green_state_soc(state: dict, olist: np.ndarray, slist: np.ndarray, 
     Vmat = interaction
     if sw_self:
         if sw_from_file:
-            loaded = _load_sigma_from_file(temp, Nw)
+            loaded = _load_sigma_from_file(temp, Nw, (Nx, Ny, Nz), state['eig'].shape)
             if loaded is None:
                 return None
             sigmak, mu_self = loaded
@@ -932,7 +984,7 @@ def calc_flex(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray, S_r: np.nda
                                    pp=pp, m_diis=m_diis, sw_rescale=sw_rescale, sw_tail=sw_tail,
                                    sigma_scale=sigma_scale, overlap=state['overlap_k'])
     if sw_out_self:
-        _save_sigma(sigmak, mu_self, temp)
+        _save_sigma(sigmak, mu_self, temp, (Nx, Ny, Nz))
         _wannier_io.output_self_wannier(sigmak, mu_self, state['kmap'], state['invk'], Nx, Ny, Nz, Nw, temp)
 
 
@@ -982,7 +1034,7 @@ def calc_flex_soc(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray, S_r: np
                                        sw_in, eps=eps, pp=pp, m_diis=m_diis, sw_rescale=sw_rescale,
                                        sigma_scale=sigma_scale, overlap=state['overlap_k'])
     if sw_out_self:
-        _save_sigma(sigmak, mu_self, temp)
+        _save_sigma(sigmak, mu_self, temp, (Nx, Ny, Nz))
         _wannier_io.output_self_wannier(sigmak, mu_self, state['kmap'], state['invk'], Nx, Ny, Nz, Nw, temp,
                                         invs=invs, slist=slist)
 
@@ -995,7 +1047,9 @@ def calc_lin_eliashberg_eq(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray
                            sw_rescale: bool = True, sw_tail: bool = False, sigma_scale: float = 1.0,
                            sw_gap_extrapolate: bool = False, iperm: np.ndarray | None = None,
                            gap_extrap_points: int = 4, gap_extrap_order: int = 1,
-                           epa_pair_file: str | None = None, epa_pair_scale: float = 1.0) -> None:
+                           epa_pair_file: str | None = None, epa_pair_scale: float = 1.0,
+                           c4_parity: int = 0, avec: np.ndarray | None = None,
+                           branch_op: str = 'c4') -> None:
     """
     @brief Solve the linearized Eliashberg equation (no SOC) and report lambda.
 
@@ -1037,6 +1091,13 @@ def calc_lin_eliashberg_eq(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray
     @param epa_pair_file: epa.x (job='egrid') output; adds the phonon-mediated attraction built from it
                           (plibs.epa_pairing_vertex) to the spin/charge-fluctuation pairing.  None: off
     @param epa_pair_scale: factor on that phonon coupling
+    @param c4_parity: 0 = largest eigenvalue (default); +1 / -1 = largest eigenvalue whose Tr Delta(k,iw_0)
+                     is even / odd under C4 about z (flibs.linearized_eliashberg).  Needs avec and a
+                     C4-invariant k-mesh (Nx = Ny = Nz in a body-centred cell)
+    @param      avec: primitive translation vectors as rows (only with c4_parity)
+    @param branch_op: symmetry operation of that branch test: 'c4' (default) or 'mx' (mirror k_x -> -k_x;
+                     odd = B2g/A2g, even = A1g/B1g, see plibs.c4_kmap).  The Fortran log still says
+                     "C4"; with 'mx' the C4 character of the result is printed afterwards
     @return None
     """
     state = _prepare_kspace_state(Nx, Ny, Nz, ham_r, S_r, rvec, need_ham=sw_self)
@@ -1068,12 +1129,32 @@ def calc_lin_eliashberg_eq(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray
         import libs.plibs._phonon_pairing as _phonon_pairing   # deferred: _phonon_pairing imports _bands
         vph, _ = _phonon_pairing.epa_pairing_vertex(epa_pair_file, ham_r, S_r, rvec, Nx, Ny, Nz, chiolist, site,
                                                     green_state['mu_self'], temp, Nw, gap_sym, epa_pair_scale)
+    c4_map = None
+    if c4_parity:   # pick the C4-even (A1g) / odd (B1g,B2g) branch, see flibs.linearized_eliashberg
+        if avec is None:
+            raise ValueError('c4_parity needs avec (the lattice vectors) to rotate the k-mesh')
+        c4_map = _lattice.c4_kmap(state['kmap'], Nx, Ny, Nz, avec, op=branch_op)
+        if branch_op != 'c4':
+            print(f'  branch test uses the {branch_op} map: "C4" in the solver log below means {branch_op}',
+                  flush=True)
     gap, lambda_eliash = flibs.linearized_eliashberg(chi, Gk, state['uni'], init_delta, Smat, Cmat, chiolist, plist,
                                                      state['kmap'], state['invk'], Nx, Ny, Nz, temp, gap_sym,
-                                                     iperm=iperm, vph=vph, overlap=state['overlap_k'])
+                                                     iperm=iperm, vph=vph, overlap=state['overlap_k'],
+                                                     c4_map=c4_map, c4_parity=c4_parity)
+    if c4_parity and branch_op != 'c4':   # C4 character too: tells B2g (C4 odd) from A2g (C4 even)
+        t = np.einsum('aak->k', gap[:, :, 0, :])[state['invk'][:, 0] - 1]   # Tr Delta(k, iw_0), full mesh
+        if gap_sym < 0:
+            t[state['invk'][:, 1] == 1] *= -1  # triplet trace at the inverted representative
+        for o in ('c4', branch_op):
+            m = _lattice.c4_kmap(state['kmap'], Nx, Ny, Nz, avec, op=o)
+            ev, od = np.sum(np.abs(t + t[m])**2), np.sum(np.abs(t - t[m])**2)
+            print(f'  {o} even/odd weight of Tr Delta(k,iw_0): {ev/max(ev+od, 1e-300):.6f} '
+                  f'{od/max(ev+od, 1e-300):.6f}', flush=True)
     print(f'Stoner factor = {stoner:.6f}, lambda_eliash = {lambda_eliash:.6f}', flush=True)
     if sw_out_self:
-        _save_gap(gap, temp)
+        if sw_self and not sw_from_file:
+            _save_sigma(green_state['sigmak'], green_state['mu_self'], temp, (Nx, Ny, Nz))
+        _save_gap(gap, temp, (Nx, Ny, Nz), soc=False)
         _wannier_io.output_gap_wannier(gap, state['kmap'], state['invk'], Nx, Ny, Nz, Nw, temp,
                                        plist=plist, gap_sym=gap_sym, iperm=iperm)
     output_gap_function(state['invk'], state['kmap'], gap, state['uni'], plist, gap_sym, Nx, iperm=iperm,
@@ -1169,7 +1250,9 @@ def calc_lin_eliash_soc(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray, S
                                                          overlap=state['overlap_k'])
     print(f'lambda_eliash = {lambda_eliash:.6f}', flush=True)
     if sw_out_self:
-        _save_gap(gap, temp)
+        if sw_self and not sw_from_file:
+            _save_sigma(green_state['sigmak'], green_state['mu_self'], temp, (Nx, Ny, Nz))
+        _save_gap(gap, temp, (Nx, Ny, Nz), soc=True)
         _wannier_io.output_gap_wannier(gap, state['kmap'], state['invk'], Nx, Ny, Nz, Nw, temp)
     output_gap_function(state['invk'], state['kmap'], gap, state['uni'], plist, gap_sym, Nx, True, invs, slist,
                         sw_extrapolate=sw_gap_extrapolate, temp=temp,
@@ -1286,11 +1369,11 @@ def calc_eliashberg_eq(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray, S_
         print(f'Error: {e}', flush=True)
         return
     if sw_out_self:
-        _save_gap(delta, temp)
+        _save_gap(delta, temp, (Nx, Ny, Nz), soc=False)
         _wannier_io.output_gap_wannier(delta, state['kmap'], state['invk'], Nx, Ny, Nz, Nw, temp,
                                        plist=plist, gap_sym=gap_sym, iperm=iperm)
         if sw_self:   # without sw_self the loop keeps Sigma = 0 and there is nothing to save
-            _save_sigma(sigmak, mu_self, temp, fname='self_en_sc')
+            _save_sigma(sigmak, mu_self, temp, (Nx, Ny, Nz), fname='self_en_sc')
             _wannier_io.output_self_wannier(sigmak, mu_self, state['kmap'], state['invk'], Nx, Ny, Nz, Nw, temp,
                                             fname='self_en_sc_wannier')
     output_gap_function(state['invk'], state['kmap'], delta, state['uni'], plist, gap_sym, Nx, iperm=iperm,
@@ -1405,7 +1488,7 @@ def output_Fk(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray, S_r: np.nda
     eig, uni = _bands.get_eigs(klist, ham_r, S_r, rvec)
     ham_k, overlap = flibs.gen_ham_overlap(klist, ham_r, rvec, S_r)
     if sw_self:
-        loaded = _load_sigma_from_file(temp, Nw)
+        loaded = _load_sigma_from_file(temp, Nw, (Nx, Ny, Nz), eig.shape)
         if loaded is None:
             return None
         sigmak, mu_self = loaded
@@ -1413,29 +1496,19 @@ def output_Fk(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray, S_r: np.nda
         Gk = flibs.gen_green(sigmak, ham_k, mu_self, temp, overlap=overlap)
     else:
         Gk = flibs.gen_Green0(eig, uni, mu, temp, Nw)
-    try:
-        gap = np.load('gap.npy')
-    except FileNotFoundError:
-        print("Error: 'gap.npy' not found", flush=True)
+    norb = eig.shape[1]
+    nk_gap = len(kmap) if sw_soc else len(klist)
+    gap = _load_gap(temp, (Nx, Ny, Nz), sw_soc, (norb, norb, Nw, nk_gap))
+    if gap is None:
         return None
     iwlist = _freq_grid.fermion_frequencies(temp, Nw)
-    try:
-        gap_iw = np.load('gap_iw.npy')
-    except FileNotFoundError:   # older runs: uniform Matsubara
-        gap_iw = _freq_grid.uniform_fermion_frequencies(temp, gap.shape[2])
-    if gap.shape[2] != len(gap_iw) or not _on_active_grid(gap_iw, temp, Nw):
-        print(f"Error: 'gap.npy' was solved on another frequency grid ({gap.shape[2]} points) than this run "
-              f"(Nw = {Nw}, freq_grid / temp)", flush=True)
-        return None
     if sw_soc:
+        slist, invs = _response.spin_lists(norb, slist, invs)
         Fk = flibs.gen_Fk_soc(Gk, gap, invk, invs, slist, gap_sym)
-        Norb = int(len(slist)/2)
-        if gap_sym >= 0:
-            Fks = Fk[:Norb, Norb:, 0, :]-Fk[Norb:, :Norb, 0, :]
-            Fktr = np.array([f.diagonal().sum() for f in Fks.T])
-        else:
-            Fkt = Fk[:Norb, Norb:, 0, :]+Fk[Norb:, :Norb, 0, :]
-            Fktr = np.array([f.diagonal().sum() for f in Fkt.T])
+        up = np.flatnonzero(slist == 1)
+        down = invs[up] - 1
+        sign = -1 if gap_sym >= 0 else 1
+        Fktr = (Fk[up, down, 0, :] + sign * Fk[down, up, 0, :]).sum(axis=0)
     else:
         Fk0 = flibs.gen_Fk(Gk, gap, invk)
         # remap_gap takes [Norb,Norb,Nw,Nk]: keep a length-1 Matsubara axis for the lowest w_n
@@ -1606,7 +1679,8 @@ def calc_cpa(ham_r: np.ndarray, rvec: np.ndarray, mu: float, temp: float, Nx: in
         f.write_record(sigma_out.flatten().astype(np.complex128))
         f.write_record(np.array([temp, float(Nw), float(Norb), float(Nk_irr)]))
     # the frequencies are the uniform Matsubara ones whatever grid is installed (as _save_sigma records them)
-    np.savez('self_en', sigma_out, np.float64(mu), iw=_freq_grid.uniform_fermion_frequencies(temp, Nw), temp=temp)
+    np.savez('self_en', sigma_out, np.float64(mu), mesh=(Nx, Ny, Nz),
+             iw=_freq_grid.uniform_fermion_frequencies(temp, Nw), temp=temp)
     print(f"CPA Matsubara self-energy written to sigma.bin and self_en.npz"
           f" (Nk_irr={Nk_irr}, Nw={Nw})", flush=True)
     return spa_length, xticks, wlist, Akw

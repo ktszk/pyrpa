@@ -129,17 +129,18 @@ def flatten_orbs(seq: list) -> list:
 
 
 def plot_band(eig: np.ndarray, spl: np.ndarray, xlabel: list, xticks: list, uni: np.ndarray, ol: np.ndarray,
-              color: bool) -> None:
+              color: bool, vel: np.ndarray | None = None) -> None:
     """
     @brief Band structure along a symmetry line, optionally coloured by orbital weight
-           (olist groups -> R, G, B).  All bands are drawn as one LineCollection: each segment
-           k_i -> k_i+1 takes the colour of its starting point.
+           (olist groups -> R, G, B) or by the group velocity |v|.  All bands are drawn as one
+           LineCollection: each segment k_i -> k_i+1 takes the colour of its starting point.
     @param    eig: band energies [Nband, Nk] (relative to mu)
     @param    spl: path coordinate [Nk]
     @param xlabel, xticks: labels and positions of the symmetry points
     @param    uni: eigenvectors [Nband, Norb, Nk]
     @param     ol: three orbital indices or index lists (R, G, B)
     @param  color: colour by orbital weight (False: black)
+    @param    vel: |v| [Nband, Nk] drawn on the jet colour map instead (overrides color)
     """
     from matplotlib.collections import LineCollection
 
@@ -147,12 +148,14 @@ def plot_band(eig: np.ndarray, spl: np.ndarray, xlabel: list, xticks: list, uni:
         col = (np.abs(cl[ol])**2 if isinstance(ol, int)
                else (np.abs(cl[ol])**2).sum(axis=0)).round(4)
         return col
+    if vel is not None:
+        color = False
     # Check if olist has required 3 elements
-    if len(ol) < 3:
+    elif color and len(ol) < 3:
         print(f"Warning: plot_band olist requires 3 elements (current: {len(ol)}). Color display disabled", flush=True)
         color = False
-    segs, cols = [], []
-    for e, cl in zip(eig, uni):  # band loop
+    segs, cols, vals = [], [], []
+    for ib, (e, cl) in enumerate(zip(eig, uni)):  # band loop
         pts = np.column_stack([spl, e])
         seg = np.stack([pts[:-1], pts[1:]], axis=1)          # [Nk-1, 2, 2]
         if color:
@@ -166,13 +169,20 @@ def plot_band(eig: np.ndarray, spl: np.ndarray, xlabel: list, xticks: list, uni:
             # Map three orbital groups to RGB channels for color coding
             rgb = np.array([get_col(cls, ol[0]), get_col(cls, ol[1]), get_col(cls, ol[2])]).T
             cols.append(rgb[:-1])
+        if vel is not None:
+            vals.append(vel[ib, :-1])
         segs.append(seg)
     plt.figure()
     if segs:
         # round caps join the segments seamlessly, as the old one-plot-per-segment drawing did
         lc = LineCollection(np.concatenate(segs), linewidths=plt.rcParams['lines.linewidth'],
                             colors=np.concatenate(cols) if color else 'black', capstyle='round')
+        if vel is not None:
+            lc.set_array(np.concatenate(vals))
+            lc.set_cmap('jet')
         plt.gca().add_collection(lc)
+        if vel is not None:
+            plt.colorbar(lc, ax=plt.gca())
     for x in xticks[1:-1]:
         plt.axvline(x, ls='-', lw=0.25, color='black')
     lo, hi = float(eig.min()), float(eig.max())
@@ -337,6 +347,9 @@ def plot_dos(wlist: np.ndarray, Dos: np.ndarray, olist: list, color_option: int)
     @param        olist: up to three orbital indices or index lists (see main.py olist)
     @param color_option: 0 (stacked areas) or 1 (orbital lines)
     """
+    if color_option not in (0, 1):
+        raise ValueError(f"plot_dos: color_option={int(color_option)} is not supported "
+                         "(0: stacked areas, 1: orbital lines)")
     if color_option == 1:
         for ol, cl in zip(olist, ['red', 'green', 'blue']):
             if ol == []:
