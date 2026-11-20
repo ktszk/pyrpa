@@ -13,7 +13,7 @@ import collections.abc
 # re-exporting numpy, scipy, ctypes and the sibling packages imported above.
 __all__ = [
     'get_conductivity', 'chis_spectrum', 'chis_q_point', 'chis_q_point_sc', 'chis_spectrum_sc', 'chis_qmap',
-    'phi_spectrum', 'phi_q_point', 'phi_qmap', 'get_chi_orb_list', 'expand_UJ_sites', 'site_block_mask',
+    'phi_spectrum', 'phi_q_point', 'phi_qmap', 'spin_lists', 'get_chi_orb_list', 'expand_UJ_sites', 'site_block_mask',
     'set_harmonic_lattice', 'lattice_harmonic', 'gap_symms', 'get_initial_gap', 'sc_gap_on_mesh', 'bdg_bands_path'
 ]
 
@@ -410,6 +410,29 @@ def phi_qmap(Nx: int, Ny: int, Ecut: float, mu: float, temp: float, klist: np.nd
     # indexing='ij' so qx,qy have shape [Nx,Ny] matching the phi map (phi[ix,iy])
     qx, qy = np.meshgrid(x0, y0, indexing='ij')
     return phi, qx, qy
+
+
+def spin_lists(norb: int, slist: np.ndarray | None = None,
+               invs: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """Resolve SOC spin labels and their 1-based partners. By default all up orbitals precede all down.
+    Without an explicit partner map, the nth up orbital pairs with the nth down orbital.
+    """
+    if slist is None:
+        slist = np.where(np.arange(norb) < (norb + 1) // 2, 1, -1)
+    slist = np.ascontiguousarray(slist, dtype=np.int64)
+    up, down = np.flatnonzero(slist == 1), np.flatnonzero(slist == -1)
+    if slist.shape != (norb,) or len(up) != len(down) or len(up) + len(down) != norb:
+        raise ValueError('slist must contain one +1 and one -1 per spin pair')
+    if invs is None:
+        invs = np.empty(norb, dtype=np.int64)
+        invs[up], invs[down] = down + 1, up + 1
+    else:
+        invs = np.ascontiguousarray(invs, dtype=np.int64)
+        if invs.shape != (norb,) or np.any(invs < 1) or np.any(invs > norb):
+            raise ValueError('invs must contain a 1-based partner index for each orbital')
+        if not np.array_equal(invs[invs - 1], np.arange(1, norb + 1)) or np.any(slist[invs - 1] != -slist):
+            raise ValueError('invs must pair opposite spins reciprocally')
+    return slist, invs
 
 
 def get_chi_orb_list(Norb: int, site_prof: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

@@ -13,7 +13,7 @@ import scipy.linalg as sclin
 __all__ = [
     'RY_TO_EV', 'import_hoppings', 'import_MLO_hoppings', 'read_HamRsMLO', 'normalize_mlo_orbitals', 'get_bvec', 'gen_rlist',
     'gen_klist_with_kmap', 'gen_klist', 'mk_klist', 'mk_qlist', 'get_ptv', 'get_symm_line',
-    'bz_faces', 'bz_face_planes', 'fold_to_bz'
+    'bz_faces', 'bz_face_planes', 'fold_to_bz', 'c4_kmap'
 ]
 
 RY_TO_EV = scconst.physical_constants['Rydberg constant times hc in eV'][0]   # Rydberg -> eV (MLO / ecalj importers)
@@ -307,6 +307,44 @@ def gen_klist_with_kmap(Nx: int, Ny: int, Nz: int) -> tuple[np.ndarray, np.ndarr
     kmap = np.array([x.ravel(), y.ravel(), z.ravel()]).T.copy()
     klist = np.array([x.ravel()/Nx, y.ravel()/Ny, z.ravel()/Nz]).T.copy()
     return klist, kmap
+
+
+_KMAP_OPS = {'c4': np.array([[0., -1., 0.], [1., 0., 0.], [0., 0., 1.]]),   # +90 deg about z
+             'mx': np.diag([-1., 1., 1.])}                                    # mirror x -> -x
+
+
+def c4_kmap(kmap: np.ndarray, Nx: int, Ny: int, Nz: int, avec: np.ndarray, op: str = 'c4') -> np.ndarray:
+    """
+    @brief Full-BZ index of C4 k (rotation by +90 deg about the Cartesian z axis) for every point of
+    the uniform k-mesh, for the C4 branch test of flibs.linearized_eliashberg (c4_parity).
+    With op='mx' the map is the mirror k_x -> -k_x (plane normal to Cartesian x) instead: its odd
+    branch is B2g/A2g (d_xy-like) and its even branch A1g/B1g, so together with the C4 test it
+    separates the two d channels (B1g: C4 odd, mx even; B2g: C4 odd, mx odd).
+    @param  kmap: integer mesh coordinates of the full-BZ points [Nkall, 3] (flibs.gen_irr_k_TRS)
+    @param Nx,Ny,Nz: mesh size along the reciprocal primitive vectors
+    @param  avec: primitive translation vectors as rows [3, 3] (Cartesian, z = the 4-fold axis)
+    @param    op: 'c4' (default) or 'mx'
+    @return c4: c4[i] = index (0-based, same ordering as kmap) of the point op(k_i) [Nkall] int64
+    @note The mesh itself must be C4 invariant.  A simple-tetragonal cell needs Nx = Ny, but in a
+          body-centred cell the reciprocal primitive vectors are tilted, and only Nx = Ny = Nz
+          (any N) maps the mesh onto itself -- e.g. 32x32x16 does not, and a gap solved on it
+          has its C4 broken by the discretization.  Raises ValueError for a non-invariant mesh.
+    """
+    N = np.array([Nx, Ny, Nz], dtype=np.float64)
+    bvec = get_bvec(np.asarray(avec, dtype=np.float64))
+    if op not in _KMAP_OPS:
+        raise ValueError(f"op must be one of {sorted(_KMAP_OPS)}, got {op!r}")
+    rot = _KMAP_OPS[op]
+    kc = (np.asarray(kmap, dtype=np.float64) / N) @ bvec            # Cartesian k
+    n = ((kc @ rot.T) @ np.linalg.inv(bvec)) * N                     # rotated, in mesh units
+    ni = np.rint(n)
+    if np.abs(n - ni).max() > 1e-6:
+        raise ValueError(f'the {Nx}x{Ny}x{Nz} k-mesh is not invariant under {op} '
+                         f'(max offset {np.abs(n - ni).max():.3g} mesh steps); in a body-centred cell '
+                         'use Nx = Ny = Nz')
+    ni = np.mod(ni.astype(np.int64), np.array([Nx, Ny, Nz], dtype=np.int64))
+    lookup = {tuple(v): i for i, v in enumerate(np.asarray(kmap, dtype=np.int64))}
+    return np.array([lookup[tuple(v)] for v in ni], dtype=np.int64)
 
 
 def gen_klist(Nx: int, Ny: int, Nz: int | None = None, sw_pp: bool = True, kz: float = 0.0) -> tuple[int, np.ndarray]:

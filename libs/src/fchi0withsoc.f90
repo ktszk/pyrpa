@@ -295,7 +295,7 @@ subroutine get_chi_map_soc(chi_map,irr_chi,olist,invs,Nchi,Norb)
 end subroutine get_chi_map_soc
 
 subroutine get_chis_chic_soc(chic,chiszz,chispm,chisxx,chisyy,chi,Vmat,orb_list,olist,slist,invs,Nk,Nw,Nchi,Norb) bind(C)
-  !> Static RPA chi = (1 - chi0 V)^-1 chi0 of the SOC basis resolved into channels, orbital pair
+  !> Static RPA chi = (I + chi0 Vmat)^-1 chi0 of the SOC basis resolved into channels, orbital pair
   !> by orbital pair (orb_list).  For chi index l = (o1,o2) with spins (s1,s2), and m = (o3,o4)
   !> with (s3,s4), the element (l,m) correlates c^dag_{o2} c_{o1} with c^dag_{o3} c_{o4}, so with
   !> S^mu = (1/2) c^dag sigma^mu c the channels are (1/4) sum sigma^mu_{s2 s1} sigma^nu_{s3 s4} chi_lm:
@@ -326,10 +326,10 @@ subroutine get_chis_chic_soc(chic,chiszz,chispm,chisxx,chisyy,chi,Vmat,orb_list,
      call zgemm('N','N',Nchi,Nchi,Nchi,(1.0d0,0.0d0),chi(i,1,:,:),Nchi,cmatv,Nchi,(0.0d0,0.0d0),cmat1,Nchi) !chi0V
      cmat2(:,:)=chi(i,1,:,:) !RHS for zgesv = chi0
      do l=1,Nchi
-        cmat1(l,l)=cmat1(l,l)+1.0d0 !I-chi0V
+        cmat1(l,l)=cmat1(l,l)+1.0d0 ! I + chi0 Vmat
      end do
-     call zgesv(Nchi,Nchi,cmat1,Nchi,ipiv,cmat2,Nchi,info) !(I-chi0V)X=chi0 -> cmat2=(I-chi0V)^-1chi0
-     if(info/=0)then; print*,'zgesv failed: info=',info; call ferr_set('get_chis_chic_soc: zgesv failed (singular 1 - chi0 V)'); return; end if
+     call zgesv(Nchi,Nchi,cmat1,Nchi,ipiv,cmat2,Nchi,info) ! (I + chi0 Vmat) X = chi0
+     if(info/=0)then; print*,'zgesv failed: info=',info; call ferr_set('get_chis_chic_soc: zgesv failed (singular I + chi0 Vmat)'); return; end if
      do l=1,Nchi
         do m=1,Nchi
            if(slist(olist(l,1))==slist(olist(m,1)) .and. slist(olist(l,2))==slist(olist(m,2)))then

@@ -13,7 +13,7 @@ __all__ = [
 
 # --- ctypes signatures: set once at import.
 # All Fortran entry points are subroutines, so restype is always None.
-_loader._lib.lin_eliash.argtypes = [
+_loader._lib.lin_eliash_v2.argtypes = [
     _loader.c_array(np.complex128),  # delta (out)
     _loader.c_array(np.complex128),  # chi (inout)
     _loader.c_array(np.complex128),  # Gk
@@ -34,9 +34,11 @@ _loader._lib.lin_eliash.argtypes = [
     ctypes.POINTER(ctypes.c_int64), ctypes.POINTER(ctypes.c_int64),           # Ny, Nz
     ctypes.POINTER(ctypes.c_int64), ctypes.POINTER(ctypes.c_int64),           # itemax, gap_sym
     ctypes.POINTER(ctypes.c_int64),                             # arnoldi_m
+    _loader.c_array(np.int64),                                  # c4map (full-BZ index of C4 k, 1-based)
+    ctypes.POINTER(ctypes.c_int64),                             # c4par (0: no branch test, +-1: C4 even/odd)
     ctypes.POINTER(ctypes.c_double)                             # lambda_out (physical Eliashberg eigenvalue)
 ]
-_loader._lib.lin_eliash.restype = None
+_loader._lib.lin_eliash_v2.restype = None
 _loader._lib.lin_eliash_soc.argtypes = [
     _loader.c_array(np.complex128),  # delta (out)
     _loader.c_array(np.complex128),  # chi (inout)
@@ -212,7 +214,8 @@ def linearized_eliashberg(chi: np.ndarray, Gk: np.ndarray, uni: np.ndarray, init
                           temp: float, gap_sym: int, eps: float = 1.0e-5, itemax: int = 300,
                           arnoldi_m: int = 10, iperm: np.ndarray | None = None,
                           vph: np.ndarray | None = None,
-                          overlap: np.ndarray | None = None) -> tuple[np.ndarray, float]:
+                          overlap: np.ndarray | None = None, c4_map: np.ndarray | None = None,
+                          c4_parity: int = 0) -> tuple[np.ndarray, float]:
     """
     @brief Solve the linearized Eliashberg gap equation (without SOC) to obtain the superconducting gap function.
     @param        chi: Irreducible susceptibility [Nchi, Nchi, Nw, Nk] complex128
@@ -238,11 +241,28 @@ def linearized_eliashberg(chi: np.ndarray, Gk: np.ndarray, uni: np.ndarray, init
                        [Nchi, Nchi, Nw] float64 (j = 0: v = 0), in the channel gap_sym selects;
                        None = none.  plibs.epa_pairing_vertex builds the phonon one.
     @param    overlap: S(k) [Nk, Norb, Norb], or None for an orthogonal basis
+    @param     c4_map: full-BZ index (0-based) of C4 k for every full-BZ point [Nkall] int64
+                       (plibs.c4_kmap); needed only with c4_parity != 0
+    @param  c4_parity: 0 (default) = largest eigenvalue.  +1 / -1 = largest eigenvalue whose
+                       orbital trace Tr Delta(k, iw_0) is even / odd under C4 (A1g-like / B1g,B2g-like).
+                       For models whose fitted hoppings break C4 slightly, where A1g and B1g are one
+                       representation and the leading eigenvector need not be the channel wanted.
+                       Arnoldi solver only (arnoldi_m > 0).  The seed (init_delta) must overlap the
+                       requested branch: in an exactly C4-symmetric model a pure d seed never
+                       leaves B1g, and the solver then warns and returns the largest eigenvalue.
     @return    delta: Linearized gap function [Norb, Norb, Nw, Nkall] complex128
     @return   lambda_eliash: Physical (largest) Eliashberg eigenvalue (>1 means T<Tc)
     """
     Norb, Nchi = len(Gk), len(Smat)
     Nkall, Nk, Nw = len(kmap), len(Gk[0, 0, 0]), len(Gk[0, 0])
+    if c4_parity:
+        if arnoldi_m <= 0:
+            raise ValueError('c4_parity needs the Arnoldi solver (arnoldi_m > 0)')
+        if c4_map is None or len(c4_map) != Nkall:
+            raise ValueError('c4_parity needs c4_map with one entry per full-BZ k-point (plibs.c4_kmap)')
+        c4map = np.ascontiguousarray(c4_map, dtype=np.int64) + 1   # Fortran is 1-based
+    else:
+        c4map = np.zeros(Nkall, dtype=np.int64)
     delta = np.zeros((Norb, Norb, Nw, Nk), dtype=np.complex128)
     lambda_out = ctypes.c_double(0.0)
     iprm = np.arange(Norb, dtype=np.int64) if iperm is None else np.asarray(iperm, dtype=np.int64)
@@ -254,12 +274,13 @@ def linearized_eliashberg(chi: np.ndarray, Gk: np.ndarray, uni: np.ndarray, init
     if overlap is not None:
         ovlk, _ = _overlap_arg(np.empty((Nk, Norb, Norb), dtype=np.complex128), overlap)
         uni = np.ascontiguousarray(uni @ ovlk)
-    _loader._lib.lin_eliash(delta, chi, Gk, uni, init_delta, Smat, Cmat, vph, olist, plist, iprm, kmap, invk,
+    _loader._lib.lin_eliash_v2(delta, chi, Gk, uni, init_delta, Smat, Cmat, vph, olist, plist, iprm, kmap, invk,
                             _loader.dbl(temp), _loader.dbl(eps), _loader.i64(Nkall),
                             _loader.i64(Nk), _loader.i64(Nw), _loader.i64(Nchi),
                             _loader.i64(Norb), _loader.i64(Nx), _loader.i64(Ny),
                             _loader.i64(Nz), _loader.i64(itemax), _loader.i64(gap_sym),
-                            _loader.i64(arnoldi_m), ctypes.byref(lambda_out))
+                            _loader.i64(arnoldi_m), c4map, _loader.i64(int(np.sign(c4_parity))),
+                            ctypes.byref(lambda_out))
     return delta, lambda_out.value
 
 

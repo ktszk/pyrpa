@@ -145,6 +145,23 @@ def test_exact_chi0_two_pole_against_sharp_cutoff_extrapolation():
 #  standalone runner (no pytest required)
 # --------------------------------------------------------------------------- #
 
+def test_runtime_dispatch_requires_the_versioned_solver(tmp_path):
+    from unittest.mock import patch
+    from libs.flibs import _loader
+
+    stale = tmp_path / 'libfmod_znver3.so'
+    generic = tmp_path / 'libfmod.so'
+    stale.touch()
+    generic.touch()
+    libraries = {str(stale): object(), str(generic): _loader._lib}
+    with patch.object(_loader, '_LIB_DIR', tmp_path), patch.object(_loader, '_cpu_flags', return_value={'avx2'}), \
+         patch.object(_loader, '_CheckedCDLL', side_effect=libraries.__getitem__):
+        assert _loader._load_library() is _loader._lib
+        generic.unlink()
+        error = T.assert_raises(OSError, _loader._load_library)
+        assert stale.name in str(error) and 'incompatible ABI' in str(error)
+
+
 def test_runtime_arch_dispatch_never_offers_an_illegal_library():
     """`make auto` builds one libfmod_<-march>.so per CPU type in the cluster and
     _loader.py picks at import.  The one failure that must not happen is offering an

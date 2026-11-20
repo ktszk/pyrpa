@@ -183,6 +183,7 @@ def test_nonorthogonal_cpa_host_spectrum_and_saved_self_energy(tmp_path):
         _, _, w, A = P.calc_cpa(h, r, mu, 0.1, 4, 1, 1, 5, -0.5, 0.5, eta,
                                  path, 4, np.eye(3), x_cpa=0.0, VB_shift=1.0, S_r=s, sw_out_self=True)
         npz = np.load('self_en.npz')
+        assert np.array_equal(npz['mesh'], (4, 1, 1))
         assert np.allclose(npz['arr_0'], 0)
         assert np.isclose(float(npz['temp']), 0.1) and len(npz['iw']) == 5
         # with the footer the sw_in_self checks can verify the mesh: (temp, Nw, Norb, Nk_irr)

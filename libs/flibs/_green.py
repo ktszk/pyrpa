@@ -129,6 +129,13 @@ def _overlap_arg(hamk: np.ndarray, overlap: np.ndarray | None) -> tuple[np.ndarr
     return overlap, True
 
 
+def _sigma_nw(selfen: np.ndarray, Nk: int, Norb: int) -> int:
+    """Validate the dimensions used by the native Dyson kernels before passing the buffer."""
+    if selfen.ndim != 4 or selfen.shape[:2] != (Norb, Norb) or selfen.shape[3] != Nk:
+        raise ValueError(f"Sigma shape {selfen.shape}, expected ({Norb}, {Norb}, Nw, {Nk})")
+    return selfen.shape[2]
+
+
 def gen_green(selfen: np.ndarray, hamk: np.ndarray,
               mu: float, temp: float, overlap: np.ndarray | None = None) -> np.ndarray:
     """
@@ -140,9 +147,10 @@ def gen_green(selfen: np.ndarray, hamk: np.ndarray,
     @param  overlap: Overlap matrix S(k) [Nk, Norb, Norb], or None for an orthogonal basis
     @return     Gk: Interacting Green's function [Norb, Norb, Nw, Nk] complex128
     """
-    Nk = len(hamk)
-    Norb = hamk.shape[1]
-    Nw = selfen.shape[2]
+    if hamk.ndim != 3 or hamk.shape[1] != hamk.shape[2]:
+        raise ValueError(f"Hamiltonian shape {hamk.shape}, expected (Nk, Norb, Norb)")
+    Nk, Norb, _ = hamk.shape
+    Nw = _sigma_nw(selfen, Nk, Norb)
     Gk = np.zeros((Norb, Norb, Nw, Nk), dtype=np.complex128)
     if overlap is None:
         _loader._lib.gen_green_inv_(Gk, selfen, hamk, _loader.dbl(mu), _loader.dbl(temp),
@@ -170,7 +178,7 @@ def gen_green_from_eig(selfen: np.ndarray, eig: np.ndarray,
     """
     Nk = len(eig)
     Norb = eig.shape[1]
-    Nw = selfen.shape[2]
+    Nw = _sigma_nw(selfen, Nk, Norb)
     if overlap is not None:
         ovlk, _ = _overlap_arg(np.empty((Nk, Norb, Norb), dtype=np.complex128), overlap)
         su = np.matmul(ovlk, uni.conj().transpose(0, 2, 1))

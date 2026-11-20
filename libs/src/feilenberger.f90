@@ -10,6 +10,26 @@
 ! a numpy array [Ns,Nchord,Nw] is declared here as dimension(Nw,Nchord,Ns).
 ! -----------------------------------------------------------------------------
 
+module riccati_step
+  use,intrinsic:: iso_c_binding, only: c_double
+  implicit none
+contains
+  pure function tanh_over_r(R,t) result(Tt)
+    !> tanh(R t)/R of the scalar tanh step.  R = sqrt(om^2+|D|^2) vanishes at om = 0 on a gap
+    !> node (or at the gap edge on the real axis without broadening), where the limit is t;
+    !> the series keeps the step finite there instead of 0/0 = NaN.
+    complex(c_double),intent(in):: R
+    real(c_double),intent(in):: t
+    complex(c_double) Tt,x
+    x=R*t
+    if(abs(x)<1d-4)then
+       Tt=t*(1d0-x*x/3d0)
+    else
+       Tt=tanh(x)/R
+    end if
+  end function tanh_over_r
+end module riccati_step
+
 subroutine riccati_chords(g,f,om,dd,hvf,ds,Ns,Nchord,Nw) bind(C)
 !> riccati_chords
 !> Scalar quasiclassical g, f along many straight chords, via the unconditionally
@@ -28,6 +48,7 @@ subroutine riccati_chords(g,f,om,dd,hvf,ds,Ns,Nchord,Nw) bind(C)
 !!@param Nchord,in: number of chords
 !!@param   Nw, in: number of frequencies
   use,intrinsic:: iso_c_binding, only: c_int64_t,c_double
+  use riccati_step
   implicit none
   integer(c_int64_t),intent(in):: Ns,Nchord,Nw
   real(c_double),intent(in):: hvf
@@ -58,7 +79,7 @@ subroutine riccati_chords(g,f,om,dd,hvf,ds,Ns,Nchord,Nw) bind(C)
            Dmid=0.5d0*(dd(w,c,i)+dd(w,c,i+1))
            ommid=0.5d0*(om(w,c,i)+om(w,c,i+1))
            R=sqrt(ommid*ommid+Dmid*conjg(Dmid))
-           Tt=tanh(R*t)/R
+           Tt=tanh_over_r(R,t)
            gm=gamf(w,i)
            gamf(w,i+1)=(gm+Tt*(Dmid-ommid*gm))/(1d0+Tt*(ommid+conjg(Dmid)*gm))
         end do
@@ -79,7 +100,7 @@ subroutine riccati_chords(g,f,om,dd,hvf,ds,Ns,Nchord,Nw) bind(C)
            Dmid=0.5d0*(conjg(dd(w,c,i))+conjg(dd(w,c,i-1)))
            ommid=0.5d0*(om(w,c,i)+om(w,c,i-1))
            R=sqrt(ommid*ommid+Dmid*conjg(Dmid))
-           Tt=tanh(R*t)/R
+           Tt=tanh_over_r(R,t)
            gt=gamt(w,i)
            gamt(w,i-1)=(gt+Tt*(Dmid-ommid*gt))/(1d0+Tt*(ommid+conjg(Dmid)*gt))
         end do
@@ -391,6 +412,7 @@ subroutine riccati_chords_bc(g,f,om,dom,dd,hvf,ds,irow,Ns,Nchord,Nw) bind(C)
 !!@param Nchord,in: number of chords
 !!@param   Nw, in: number of frequencies
   use,intrinsic:: iso_c_binding, only: c_int64_t,c_double
+  use riccati_step
   implicit none
   integer(c_int64_t),intent(in):: Ns,Nchord,Nw,irow
   real(c_double),intent(in):: hvf
@@ -424,7 +446,7 @@ subroutine riccati_chords_bc(g,f,om,dom,dd,hvf,ds,irow,Ns,Nchord,Nw) bind(C)
         do w=1,Nw
            ommid=om(w)+0.5d0*(dom(c,i)+dom(c,i+1))
            R=sqrt(ommid*ommid+Dmid*conjg(Dmid))
-           Tt=tanh(R*t)/R
+           Tt=tanh_over_r(R,t)
            gm=gamf(w,i)
            gamf(w,i+1)=(gm+Tt*(Dmid-ommid*gm))/(1d0+Tt*(ommid+conjg(Dmid)*gm))
         end do
@@ -445,7 +467,7 @@ subroutine riccati_chords_bc(g,f,om,dom,dd,hvf,ds,irow,Ns,Nchord,Nw) bind(C)
         do w=1,Nw
            ommid=om(w)+0.5d0*(dom(c,i)+dom(c,i-1))
            R=sqrt(ommid*ommid+Dmid*conjg(Dmid))
-           Tt=tanh(R*t)/R
+           Tt=tanh_over_r(R,t)
            gt=gamt(w,i)
            gamt(w,i-1)=(gt+Tt*(Dmid-ommid*gt))/(1d0+Tt*(ommid+conjg(Dmid)*gt))
         end do

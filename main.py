@@ -90,6 +90,12 @@ MODES_FLEX_ELIASH   = frozenset({M.FLEX, M.LIN_ELIASHBERG, M.GAP_FUNCTION})
 MODES_CHIS_QPOINT   = frozenset({M.CHIS_QPOINT, M.CHIS_QPOINT_SC})
 # modes that color-code bands/FS by orbital or velocity
 MODES_COLOR         = frozenset({M.BAND, M.FERMI_2D, M.FERMI_3D})
+# color_option values each plotting mode can draw (DOS: MONO stacks the olist groups as areas,
+# ORBITAL draws them as lines)
+COLOR_SUPPORT       = {M.BAND: (ColorMode.MONO, ColorMode.ORBITAL, ColorMode.VELOCITY),
+                       M.DOS: (ColorMode.MONO, ColorMode.ORBITAL),
+                       M.FERMI_2D: (ColorMode.MONO, ColorMode.ORBITAL, ColorMode.VELOCITY),
+                       M.FERMI_3D: tuple(ColorMode)}
 # susceptibility / Eliashberg modes that build the orbital-pair basis (chiolist)
 MODES_NEED_CHI      = frozenset({M.CHIS_SPECTRUM, M.CHIS_QPOINT, M.CHIS_QMAP, M.PHI_SPECTRUM, M.PHI_QMAP,
                                  M.CHIS_SPECTRUM_SC, M.CHIS_QPOINT_SC, M.NMR_SC, M.FLEX, M.LIN_ELIASHBERG, M.NONLIN_ELIASHBERG})
@@ -164,6 +170,12 @@ U, J = 0.6, 0.075
 # U,J=1.8,0.225
 # 0:s,1:dx2-y2,2:spm,3:dxy,-1:px,-2:py,-3:p+ip  (also drives ALL eilenberger modes; model FS/cylinder maps the int -> continuum harmonic, 2 spm -> s)
 gap_sym = 2
+# gap_c4_parity=1  # option 15 (no SOC, Arnoldi): 0/unset = largest eigenvalue; +1 / -1 = largest eigenvalue
+# whose Tr Delta(k,iw_0) is even (A1g, s+-) / odd (B1g, B2g, d) under C4 about z.  For fitted models that
+# break C4 slightly (A1g and B1g then mix), where the leading eigenvector need not be the channel wanted.
+# The k-mesh must be C4 invariant: Nx = Ny (simple tetragonal), Nx = Ny = Nz (body-centred).
+# gap_branch_op='mx'  # with gap_c4_parity: test the mirror k_x -> -k_x instead of C4.  -1 = largest B2g/A2g
+# (d_xy-like) eigenvalue, +1 = A1g/B1g; seed with gap_sym=3 (dxy) for -1.  C4 parity of the result is printed.
 # gap_rcut=3.825  # |R| [A] naming the shell of the s+- harmonic (gap_sym=2 only; None=seed-pattern
 # cutoff of _CART_SEED).  Every shell carries A1g, so for s+- the shell is a physical
 # choice and the seed-pattern stand-in is basis dependent (a centred cell inflates it
@@ -260,7 +272,7 @@ hall_mesh_list = None  # k-mesh convergence sweep for the Hall coefficient (opti
 # or [(20,20,10),(30,30,15)]. sigma^(1) converges much more slowly than sigma
 # and can come out with the wrong SIGN on a coarse mesh, so check before use.
 # None: single mesh (Nx,Ny,Nz), no convergence information.
-sw_omega = False  # True: real freq, False: Matsubara freq.
+sw_omega = False  # option 11: True: real freq, False: Matsubara freq.; the q-maps (option 9, 11) plot |Im| (True) or |Re| (False)
 sw_rescale_flex = True  # True: rescale self energy to make max|Sigma|~U, False: no rescaling
 freq_grid = 'ir'  # Matsubara-axis grid of FLEX/Eliashberg (option 14,15,16,23): 'ir' = sparse sampling of the IR
 # basis (needs sparse-ir; Nw is not used, the basis fixes ~15-30 points, and there is no truncation error);
@@ -338,6 +350,7 @@ eil_lattice = 'square'  # periodic vortex lattice geometry: 'square' or 'triangu
 # -------------------------------- import packages ------------------------------------
 import dataclasses
 import os
+import sys
 import numpy as np
 import libs.flibs as flibs, libs.plibs as plibs
 import libs.plots as plots   # figures (matplotlib); plibs holds the calculations only
@@ -374,13 +387,14 @@ if option in MODES_SYMLINE:
 # physical constants in SI/eV units, or all 1 in the dimensionless test mode (sw_unit=False)
 units = plibs.unit_constants(sw_unit)
 kb, ihbar = units.kb, units.ihbar   # used directly below (the drivers take `units`)
-if 'tempK' not in globals():
-    print('tempK not found')
-    exit()
+# temp [eV] given directly wins over tempK [K]; with neither, check_header stops the run
 if 'temp' in globals():
-    print('temp & tempK find, use temp')
-else:
+    if 'tempK' in globals():
+        print('temp & tempK find, use temp')
+elif 'tempK' in globals():
     temp = tempK*kb
+else:
+    temp = None
 m_diis_num = globals().get('m_diis_num', 5)
 if option in MODES_NEED_ROTMAT:
     if 'RotMat' in globals():
@@ -421,17 +435,8 @@ class Setup:
 
 
 def get_spin_lists(Norb: int) -> tuple[np.ndarray, np.ndarray]:
-    """Spin label slist [Norb] (+1 up, -1 down) and 1-based opposite-spin partner invs [Norb]
-    of a spinful (SOC) basis: the header's slist/invs if given, otherwise the default
-    ordering (all up, then all down; the up block takes the extra orbital when Norb is odd)."""
-    slist = globals().get('slist')
-    if slist is None:
-        slist = np.ones(Norb, dtype=np.int64)
-        slist[(Norb+1)//2:] = -1
-    invs = globals().get('invs')
-    if invs is None:
-        invs = np.concatenate([np.arange((Norb+1)//2, Norb), np.arange((Norb+1)//2)])+1
-    return np.asarray(slist, dtype=np.int64), np.asarray(invs, dtype=np.int64)
+    """Resolve the configured SOC basis (default: all up, then all down)."""
+    return plibs.spin_lists(Norb, globals().get('slist'), globals().get('invs'))
 
 
 def set_eil_gauge(Norb: int) -> dict:
@@ -506,6 +511,12 @@ def setup_ir_grid(temp: float, mu: float, ham_r: np.ndarray, S_r: np.ndarray, rv
 
 def check_header() -> None:
     """Checks that need only the header (before the model is read)."""
+    global option, color_option
+    # the header may give them as plain integers (option = 0, as in the manual)
+    try:
+        option, color_option = CalcMode(option), ColorMode(color_option)
+    except ValueError as err:
+        raise InputError(err) from None
     # any integer outside {0,1,2,3,4} uses the Hopping.dat branch
     if not isinstance(ftype, int):
         raise InputError(f"ftype={ftype!r} must be an integer")
@@ -527,8 +538,10 @@ def check_header() -> None:
     if Nx <= 0 or Ny <= 0 or Nz <= 0 or Nw <= 0:
         raise InputError(f"Invalid mesh size (Nx={Nx}, Ny={Ny}, Nz={Nz}, Nw={Nw})")
     # Many kernels use 1/temp or finite-T Fermi functions; T=0 is not supported.
-    if tempK <= 0:
-        raise InputError(f"Temperature (tempK) is non-positive ({tempK} K)")
+    if temp is None:
+        raise InputError("No temperature: set tempK [K] or temp [eV]")
+    if temp <= 0:
+        raise InputError(f"Temperature is non-positive (temp = {temp:g} eV)")
     if U < 0 or J < 0:
         raise InputError(f"U, J are negative (U={U}, J={J})")
     if delta <= 0:
@@ -683,6 +696,15 @@ def check_mode_settings(Norb: int) -> None:
         raise InputError(f"freq_grid={freq_grid!r} must be 'matsubara' or 'ir'")
     if option == CalcMode.NONLIN_ELIASHBERG and sw_soc:
         raise InputError("the nonlinear Eliashberg solver has no SOC version; set sw_soc=False")
+    if option in COLOR_SUPPORT and color_option not in COLOR_SUPPORT[option]:
+        raise InputError(f"color_option={int(color_option)} is not available for option {int(option)}; use one of "
+                         + ', '.join(f'{int(c)} ({c.name})' for c in COLOR_SUPPORT[option]))
+    if option == CalcMode.CONDUCTIVITY_BT:
+        if tau_mode not in ('const', 'e2', 'dos', 'epa', 'flex'):
+            raise InputError(f"unknown tau_mode={tau_mode!r} (use 'const', 'e2', 'dos', 'epa' or 'flex')")
+        if tau_mode == 'epa' and not (epa_file and os.path.isfile(epa_file)):
+            raise InputError(f"tau_mode='epa' needs epa_file, the epa.x (job='egrid') output "
+                             f"(epa_file={epa_file!r} not found)")
     # the SC-state chi modes build their gap from delta0: a number (one shape) or one amplitude per band
     if option in MODES_CHIS_SC and not (np.isscalar(delta0) or len(delta0) == Norb):
         raise InputError(f"delta0 must be a number or a list of Norb={Norb} band amplitudes "
@@ -775,8 +797,13 @@ def set_chemical_potential(s: Setup) -> None:
 def run_band(s: Setup) -> None:
     klist, spa_length, xticks = plibs.mk_klist(k_sets, kmesh, s.bvec)
     eig, uni = plibs.get_eigs(klist, s.ham_r, s.S_r, s.rvec)
+    vel = None
+    if color_option == ColorMode.VELOCITY:
+        vk = flibs.get_veloc(klist, s.ham_r, s.rvec, ihbar*s.avec.T, uni, s.S_r, eig)
+        vel = np.sqrt((vk**2).sum(axis=2)).T                     # |v| (band, k)
     # plot_band loops over bands and reads orbital weights per k: uni(k,band,orb) -> (band,orb,k)
-    plots.plot_band(eig.T-s.mu, spa_length, xlabel, xticks, uni.transpose(1, 2, 0), olist, color_option != 0)
+    plots.plot_band(eig.T-s.mu, spa_length, xlabel, xticks, uni.transpose(1, 2, 0), olist,
+                    color_option == ColorMode.ORBITAL, vel=vel)
 
 
 def run_dos(s: Setup) -> None:
@@ -866,8 +893,10 @@ def run_chis_qmap(s: Setup) -> None:
     klist, eig, uni = normal_state_bands(s)
     sus, chi0, qx, qy = plibs.chis_qmap(Nx, Ny, Ecut, s.mu, temp, s.Smat, klist, s.chiolist, eig, uni,
                                         idelta=1.e-3)
-    plots.plot_qmap(qx, qy, abs(chi0.imag), 'chi0map.png')
-    plots.plot_qmap(qx, qy, abs(sus.imag) if sw_omega else abs(sus.real), 'chismap.png')
+    # both maps show the same part, so chis/chi0 reads directly as the RPA enhancement
+    part = np.imag if sw_omega else np.real
+    plots.plot_qmap(qx, qy, abs(part(chi0)), 'chi0map.png')
+    plots.plot_qmap(qx, qy, abs(part(sus)), 'chismap.png')
 
 
 def run_phi_qmap(s: Setup) -> None:
@@ -999,7 +1028,9 @@ def run_lin_eliashberg(s: Setup) -> None:
         plibs.calc_lin_eliashberg_eq(Nx, Ny, Nz, s.Nw_mats, s.ham_r, s.S_r, s.rvec, s.chiolist, s.site, s.plist,
                                      s.mu, temp, gap_sym, sw_self, orb_dep, U, J, fill, sw_from_file, sw_out_self,
                                      sw_in_self, *s.UJ_mats, sw_tail=sw_chi0_tail, sigma_scale=sigma_in_scale,
-                                     iperm=s.iperm, epa_pair_file=epa_pair_file, epa_pair_scale=epa_pair_scale)
+                                     iperm=s.iperm, epa_pair_file=epa_pair_file, epa_pair_scale=epa_pair_scale,
+                                     c4_parity=globals().get('gap_c4_parity', 0), avec=s.avec,
+                                     branch_op=globals().get('gap_branch_op', 'c4'))
 
 
 def run_gap_function(s: Setup) -> None:
@@ -1219,9 +1250,11 @@ def setup() -> Setup:
 
 def main() -> None:
     try:
-        RUNNERS[option](setup())
+        s = setup()                 # validates option before RUNNERS is indexed with it
+        RUNNERS[option](s)
     except InputError as err:
         print(f"Error: {err}", flush=True)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
