@@ -104,7 +104,8 @@ subroutine gen_green_inv(Gk,self,hamk,mu,temp,Nk,Nw,Norb)
   !$omp end parallel
 end subroutine gen_green_inv
 
-subroutine gen_green_inv_overlap(Gk,self,hamk,ovlk,mu,temp,Nk,Nw,Norb) bind(C,name='gen_green_inv_overlap_')
+! Keep the same external Fortran ABI as gen_green_inv for both Fortran and ctypes callers.
+subroutine gen_green_inv_overlap(Gk,self,hamk,ovlk,mu,temp,Nk,Nw,Norb)
   use freq_grid, only:fg_omega,FG_FERMION
   use,intrinsic:: iso_c_binding, only:c_int64_t,c_double
   implicit none
@@ -344,6 +345,7 @@ subroutine mkself(sigmak,mu,Smat,Cmat,kmap,invk,olist,hamk,eig,uni,mu_init,rfill
      scf_loop,pp,eps,Nkall,Nk,Nw,Norb,Nchi,Nx,Ny,Nz,sub_sigma,sw_out,sw_in,m_diis,sw_rescale,&
      sw_tail,sigma_scale,ovlk,nonorth) bind(C)
   use,intrinsic:: iso_c_binding, only:c_int64_t,c_double,c_int32_t,c_bool
+  use,intrinsic:: iso_fortran_env, only:output_unit
   use flex_scf, only:solve_mu,diis_state,diis_init,diis_free,mix_sigma
   use mkself_rn
   use freq_grid, only:fg_uniform
@@ -539,6 +541,7 @@ subroutine mkself(sigmak,mu,Smat,Cmat,kmap,invk,olist,hamk,eig,uni,mu_init,rfill
      call renew_mu()
   end if
   nullify(rn_eig,rn_kmult,rn_eig_gkinv)
+  flush(output_unit)  ! Python reads the solver log as soon as this call returns.
   deallocate(eig_gkinv)
 contains
   subroutine make_green_inverse()

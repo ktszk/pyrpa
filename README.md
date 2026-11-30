@@ -21,10 +21,12 @@ fluctuations and superconductivity. The heavy kernels are OpenMP-parallel Fortra
   the IR basis for the Matsubara axis, an AiiDA interface with provenance
 
 ## Requirements
-- Fortran compiler: ifx/ifort, flang/amdflang or gfortran (tested: ifx, AMD Flang, gfortran 13.3)
+- Fortran compiler: Intel oneAPI `ifx`, GNU `gfortran` or AMD AOCC `flang`.
+  Intel Classic `ifort` and LLVM/ROCm Flang are also supported.
 - BLAS/LAPACK: MKL, AOCL (BLIS and FLAME) or OpenBLAS
-- FFT: MKL's FFTW3 interface (ifx/ifort), AOCL-FFTZ (flang; `FFTZ_ROOT`, default
-  `~/opt/aocl-fftz`), or the bundled pocketfft otherwise. FFTW / AMD-FFTW (GPL) is not used.
+- FFT: MKL provides its FFTW3 interface when `SL=MKL`. With other BLAS libraries,
+  flang can use a standalone AOCL-FFTZ installation (`FFTZ_ROOT`, default
+  `~/opt/aocl-fftz`). The fallback is the bundled pocketfft, which requires a C++17 compiler.
 - Make (or CMake)
 - Python 3.11 or later (tested: 3.11, 3.13, 3.14) with
   - numpy, scipy, matplotlib, scikit-image
@@ -54,15 +56,26 @@ tempK = 200           # temperature [K]
 
 | Variable | Meaning | Detected as |
 |----------|---------|-------------|
-| `FC` | compiler | the first of `ifx`, `ifort`, `flang`, `amdflang`, `gfortran` on `PATH` |
-| `SL` | BLAS/LAPACK | `MKL` if `MKLROOT` is set, `AOCL` if `AOCL_ROOT` is set, else `OpenBLAS` |
+| `FC` | compiler | the first of `ifx`, `ifort`, `flang`, `amdflang`, `flang-new`, `gfortran` on `PATH` |
+| `SL` | BLAS/LAPACK | flang prefers `AOCL` when `AOCL_ROOT` is set. Otherwise `MKLROOT` selects `MKL`, then `AOCL_ROOT` selects `AOCL`, with `OpenBLAS` as the fallback |
 | `ARCH` | CPU target | `znver3` on AMD, `x86-64-v3` on Intel (portable AVX2); `znver4` / `x86-64-v4` for AVX-512 only |
 
-```bash
-make FC=gfortran SL=OpenBLAS   # choose compiler and library
-make ARCH=znver4               # choose the CPU target
-make clean                     # remove build artifacts
-```
+Load the compiler environment first. From the repository root, choose one row.
+
+| Toolchain | Make | CMake configuration |
+|-----------|------|---------------------|
+| Intel oneAPI + MKL | `make -C libs -j FC=ifx SL=MKL` | `FC=ifx cmake -S libs -B build/oneapi -DSL=MKL` |
+| GNU + OpenBLAS | `make -C libs -j FC=gfortran SL=OpenBLAS` | `FC=gfortran cmake -S libs -B build/gnu -DSL=OpenBLAS` |
+| AMD AOCC + AOCL | `make -C libs -j FC=flang SL=AOCL` | `FC=flang cmake -S libs -B build/aocc -DSL=AOCL` |
+
+Build the chosen CMake directory with, for example, `cmake --build build/aocc -j`.
+CMake also accepts `-DCMAKE_Fortran_COMPILER=...` and `-DFC_COMPILER=...`. Use a
+separate build directory per compiler. If both ROCm and AOCC are installed, set
+`FC` to the full path of AOCC's `bin/flang`. Set `AOCL_ROOT` to the prefix containing
+`lib_LP64` or `lib` (for example, the AOCL `aocc/ST` directory). Both build systems
+also accept an explicit `MKLROOT`, `AOCL_ROOT` or `FFTZ_ROOT` (with `-D` for CMake).
+For an AOCC build, use a NumPy/SciPy environment compatible with LLVM OpenMP,
+such as the OpenBLAS wheels. Threaded Intel MKL wheels can load a second OpenMP runtime.
 
 On a cluster whose compute nodes differ from the login node (a library built for the wrong
 CPU dies with `Illegal instruction`):
@@ -72,6 +85,10 @@ make dispatch    # an AVX2 and an AVX-512 library without probing the nodes
 ```
 At import, `libs/flibs/_loader.py` loads the best library the node can run.
 `cmake -S libs -B build && cmake --build build` gives the same result as `make auto`.
+To build only `libs/libfmod.so`, pass a single target such as `ARCH=znver3` to Make
+or `-DARCH=znver3` to CMake. The loader prefers existing CPU-specific libraries,
+so rebuild those too when switching toolchains, or run `make -C libs clean` before
+switching to a single library.
 
 ## Repository layout
 ```
