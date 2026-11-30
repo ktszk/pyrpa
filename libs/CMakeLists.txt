@@ -1,148 +1,161 @@
-# ============================================================================
-#  pyrpa Fortran kernel -- CMake build
-#
-#  Mirrors libs/makefile, including its auto-detection:
-#
-#    cmake -S libs -B build && cmake --build build -j
-#        toolchain from what is installed / loaded, CPU targets from the
-#        cluster's node inventory (libs/detect_arch.sh) -> one
-#        libfmod_<target>.so per distinct node CPU, exactly like `make auto`.
-#    cmake -S libs -B build -DARCH=znver4          (Intel: -DARCH=x86-64-v4)
-#        a single libfmod.so for one target, like `make ARCH=znver4`.
-#    cmake -S libs -B build -DFC_COMPILER=gfortran -DSL=MKL -DARCH_LIST="znver3;znver4"
-#        everything pinned by hand.
-#
-#  Libraries are written into libs/ (not the build tree) because
-#  libs/flibs/_loader.py loads them from there, picking at import the highest
-#  ISA the running node can execute.
-#
-#  NOTE the makefile remains the reference build.  The exotic AMD paths it
-#  carries (CPATH sanitising when several compiler modules are loaded, dropping
-#  a lib32 entry from LIBRARY_PATH under AOCC) are environment fix-ups that make
-#  applies to its own child processes; with flang+AOCC modules prefer `make`.
-# ============================================================================
+# Build libfmod.so for ARCH, or one library per CPU in ARCH_LIST / detect_arch.sh.
 cmake_minimum_required(VERSION 3.18)
 
-# ---- user knobs (empty = auto) ---------------------------------------------
-set(FC_COMPILER "" CACHE STRING "Fortran compiler: ifx, ifort, flang, amdflang, gfortran (empty = first found)")
-set(SL          "" CACHE STRING "Scalar library: MKL, AOCL, OpenBLAS (empty = from MKLROOT/AOCL_ROOT)")
-set(ARCH        "" CACHE STRING "single -march target; builds libfmod.so (empty = use ARCH_LIST)")
-set(ARCH_LIST   "" CACHE STRING "-march targets to build (empty = detect_arch.sh)")
-option(AMDLIBM  "link AMD LibM on the flang path" ON)
-option(FFTZ     "use AOCL-FFTZ on the flang path when found (OFF = pocketfft)" ON)
+set(FC_COMPILER "" CACHE STRING "Fortran driver (alternative to CMAKE_Fortran_COMPILER)")
+set(SL "" CACHE STRING "BLAS/LAPACK provider (automatic when empty)")
+set_property(CACHE SL PROPERTY STRINGS "" MKL AOCL OpenBLAS)
+set(MKLROOT "$ENV{MKLROOT}" CACHE PATH "oneMKL install prefix")
+set(AOCL_ROOT "$ENV{AOCL_ROOT}" CACHE PATH "AOCL install prefix")
+set(ARCH "" CACHE STRING "Single -march target for libfmod.so")
+set(ARCH_LIST "" CACHE STRING "List of -march targets for runtime dispatch")
+option(AMDLIBM "Use AMD LibM with flang when available" ON)
+option(FFTZ "Use a standalone AOCL-FFTZ with flang when available" ON)
 if(DEFINED ENV{FFTZ_ROOT})
-  set(_FFTZ_ROOT_DEFAULT "$ENV{FFTZ_ROOT}")
+  set(_fftz_default "$ENV{FFTZ_ROOT}")
 else()
-  set(_FFTZ_ROOT_DEFAULT "$ENV{HOME}/opt/aocl-fftz")
+  set(_fftz_default "$ENV{HOME}/opt/aocl-fftz")
 endif()
-set(FFTZ_ROOT "${_FFTZ_ROOT_DEFAULT}" CACHE PATH "AOCL-FFTZ install prefix")
+set(FFTZ_ROOT "${_fftz_default}" CACHE PATH "Standalone AOCL-FFTZ install prefix")
 
-# ---- compiler auto-selection (MUST precede project(): enable_language pins it)
-if(NOT FC_COMPILER)
-  foreach(_c ifx ifort flang amdflang gfortran)
-    find_program(_FC_FOUND ${_c})
-    if(_FC_FOUND)
-      set(FC_COMPILER ${_c})
-      break()
-    endif()
-    unset(_FC_FOUND CACHE)
-  endforeach()
-  unset(_FC_FOUND CACHE)
+# Let project() load toolchain files and honour FC. Select the project's
+# preferred compiler only when the caller left that decision to us.
+if(NOT CMAKE_Fortran_COMPILER)
+  if(FC_COMPILER)
+    set(CMAKE_Fortran_COMPILER "${FC_COMPILER}")
+  elseif("$ENV{FC}" STREQUAL "" AND NOT CMAKE_TOOLCHAIN_FILE AND NOT DEFINED ENV{CMAKE_TOOLCHAIN_FILE})
+    find_program(CMAKE_Fortran_COMPILER NAMES ifx ifort flang amdflang flang-new gfortran REQUIRED)
+  endif()
 endif()
-if(NOT FC_COMPILER)
-  message(FATAL_ERROR "No Fortran compiler found (looked for ifx, ifort, flang, amdflang, gfortran)")
+project(pyrpa LANGUAGES Fortran)
+
+if(FC_COMPILER)
+  get_filename_component(_requested_fc "${FC_COMPILER}" PROGRAM)
+  get_filename_component(_requested_fc "${_requested_fc}" REALPATH)
+  get_filename_component(_selected_fc "${CMAKE_Fortran_COMPILER}" REALPATH)
+  if(NOT _requested_fc STREQUAL _selected_fc)
+    message(FATAL_ERROR "FC_COMPILER=${FC_COMPILER} conflicts with ${CMAKE_Fortran_COMPILER}. "
+                        "Use a separate build directory for each compiler.")
+  endif()
 endif()
 
-# Family, matched on the basename like the makefile: FC may be an absolute path
-# or a wrapper whose name merely ends in "flang".
-get_filename_component(_FCNAME "${FC_COMPILER}" NAME)
-if(_FCNAME MATCHES "flang")
-  set(FCFAM flang)
-  set(_CXX_DEFAULT clang++)
-elseif(_FCNAME STREQUAL "ifx")
+if(CMAKE_Fortran_COMPILER_ID STREQUAL "IntelLLVM")
   set(FCFAM ifx)
-  set(_CXX_DEFAULT icpx)
-elseif(_FCNAME STREQUAL "ifort")
+  set(_cxx_name icpx)
+elseif(CMAKE_Fortran_COMPILER_ID STREQUAL "Intel")
   set(FCFAM ifort)
-  set(_CXX_DEFAULT icpc)
-elseif(_FCNAME STREQUAL "gfortran")
+  set(_cxx_name icpc)
+elseif(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
   set(FCFAM gfortran)
-  set(_CXX_DEFAULT g++)
+  get_filename_component(_fc_name "${CMAKE_Fortran_COMPILER}" NAME)
+  string(REPLACE "gfortran" "g++" _cxx_name "${_fc_name}")
+  if(_cxx_name STREQUAL _fc_name)
+    set(_cxx_name g++)
+  endif()
+elseif(CMAKE_Fortran_COMPILER_ID MATCHES "^(Flang|LLVMFlang)$")
+  set(FCFAM flang)
+  set(_cxx_name clang++)
 else()
-  message(FATAL_ERROR "Unrecognised Fortran compiler '${FC_COMPILER}'. Use ifx, ifort, "
-                      "gfortran, or a driver whose name ends in \"flang\".")
+  message(FATAL_ERROR "Unsupported Fortran compiler: ${CMAKE_Fortran_COMPILER} (${CMAKE_Fortran_COMPILER_ID})")
 endif()
 
-# ---- scalar library: follow the modules actually loaded ---------------------
-# Decided before project() because it also decides the FFT backend, and hence
-# whether a C++ compiler is needed at all.
 if(NOT SL)
-  if(FCFAM STREQUAL "flang" AND DEFINED ENV{AOCL_ROOT})
+  if(FCFAM STREQUAL "flang" AND AOCL_ROOT)
     set(SL AOCL)
-  elseif(DEFINED ENV{MKLROOT})
+  elseif(MKLROOT)
     set(SL MKL)
-  elseif(DEFINED ENV{AOCL_ROOT})
+  elseif(AOCL_ROOT)
     set(SL AOCL)
   else()
     set(SL OpenBLAS)
   endif()
 endif()
 
-# MKL ships FFTW3-compatible Fortran entry points (dfftw_*), so that path needs
-# no C++ at all -- which matters: an oneAPI install can carry ifx without icpx.
-if(FCFAM STREQUAL "ifx" OR FCFAM STREQUAL "ifort"
-   OR (FCFAM STREQUAL "gfortran" AND SL STREQUAL "MKL"))
-  set(USE_MKL_FFT TRUE)
-else()
-  set(USE_MKL_FFT FALSE)
-endif()
-
-# AOCL-FFTZ (flang only; see the makefile): its FFTW3-compatible libfftw3.so
-# provides the dfftw_* entry points, so this path needs no C++ either.  Not used
-# with SL=MKL, which brings its own FFTW3 interface.
-set(USE_FFTZ FALSE)
-if(FCFAM STREQUAL "flang" AND FFTZ AND NOT SL STREQUAL "MKL")
-  if(EXISTS "${FFTZ_ROOT}/lib/libaocl_fftz.so")
-    set(USE_FFTZ TRUE)
-    set(FFTZ_LIBDIR "${FFTZ_ROOT}/lib")
+# Resolve LP64 numerical libraries before compiling the kernel. A supplied
+# prefix selects that installation even when several modules are loaded.
+function(pyrpa_library out name)
+  unset(_pyrpa_lib CACHE)
+  if(ARGN)
+    find_library(_pyrpa_lib NAMES "${name}" PATHS ${ARGN} NO_DEFAULT_PATH REQUIRED)
   else()
-    message(STATUS "AOCL-FFTZ not found under FFTZ_ROOT=${FFTZ_ROOT}; using pocketfft")
+    find_library(_pyrpa_lib NAMES "${name}" REQUIRED)
   endif()
+  set(${out} "${_pyrpa_lib}" PARENT_SCOPE)
+  unset(_pyrpa_lib CACHE)
+endfunction()
+
+if(AOCL_ROOT)
+  if(IS_DIRECTORY "${AOCL_ROOT}/lib_LP64")
+    set(AOCL_LIBDIR "${AOCL_ROOT}/lib_LP64")
+  else()
+    set(AOCL_LIBDIR "${AOCL_ROOT}/lib")
+  endif()
+endif()
+if(SL STREQUAL "MKL")
+  if(MKLROOT)
+    set(_mkl_dirs "${MKLROOT}/lib" "${MKLROOT}/lib/intel64")
+  endif()
+  if(FCFAM STREQUAL "gfortran")
+    set(_mkl_names mkl_gf_lp64 mkl_gnu_thread)
+  elseif(FCFAM STREQUAL "flang")
+    set(_mkl_names mkl_intel_lp64 mkl_sequential)
+  else()
+    set(_mkl_names mkl_intel_lp64 mkl_intel_thread)
+  endif()
+  list(APPEND BLAS_LIBS -Wl,--push-state,--no-as-needed,--start-group)
+  foreach(_name IN ITEMS ${_mkl_names} mkl_core)
+    pyrpa_library(_lib "${_name}" ${_mkl_dirs})
+    list(APPEND BLAS_LIBS "${_lib}")
+  endforeach()
+  list(APPEND BLAS_LIBS -Wl,--end-group,--pop-state pthread m dl)
+  get_filename_component(_mkl_libdir "${_lib}" DIRECTORY)
+  list(APPEND LINK_EXTRA "-Wl,-rpath,${_mkl_libdir}")
+elseif(SL STREQUAL "AOCL")
+  pyrpa_library(_flame flame ${AOCL_LIBDIR})
+  pyrpa_library(_blis blis ${AOCL_LIBDIR})
+  set(BLAS_LIBS "${_flame}" "${_blis}" m pthread)
+  # Resolve libflame's own dependencies (including libaoclutils) at import.
+  get_filename_component(_flame_dir "${_flame}" DIRECTORY)
+  list(APPEND LINK_EXTRA -Wl,--disable-new-dtags "-Wl,-rpath,${_flame_dir}")
+elseif(SL STREQUAL "OpenBLAS")
+  pyrpa_library(BLAS_LIBS openblas)
+else()
+  message(FATAL_ERROR "Unknown SL='${SL}'. Choose MKL, AOCL or OpenBLAS.")
 endif()
 
-if(NOT CMAKE_Fortran_COMPILER)
-  set(CMAKE_Fortran_COMPILER "${FC_COMPILER}")
-endif()
-if(USE_MKL_FFT OR USE_FFTZ)
-  project(pyrpa Fortran)
+if(SL STREQUAL "MKL")
+  set(FFT_BACKEND MKL)
+elseif(FCFAM STREQUAL "flang" AND FFTZ AND EXISTS "${FFTZ_ROOT}/lib/libaocl_fftz.so"
+       AND EXISTS "${FFTZ_ROOT}/lib/libfftw3.so")
+  set(FFT_BACKEND AOCL-FFTZ)
+  # The FFTZ wrapper shares its soname with AMD-FFTW. Keep FFTZ first even
+  # when the AOCL module adds the latter to LD_LIBRARY_PATH.
+  set(FFT_LIBS "${FFTZ_ROOT}/lib/libfftw3.so" "${FFTZ_ROOT}/lib/libaocl_fftz.so")
+  list(PREPEND LINK_EXTRA -Wl,--disable-new-dtags "-Wl,-rpath,${FFTZ_ROOT}/lib")
 else()
-  if(NOT CMAKE_CXX_COMPILER)
-    # the family's own C++ driver if it is installed, otherwise g++
-    find_program(_CXX_FOUND ${_CXX_DEFAULT})
-    if(_CXX_FOUND)
-      set(CMAKE_CXX_COMPILER "${_CXX_FOUND}")
-    else()
-      set(CMAKE_CXX_COMPILER "g++")
-      message(STATUS "${_CXX_DEFAULT} not found; using g++ for fft_wrapper.cpp")
-    endif()
-    unset(_CXX_FOUND CACHE)
+  set(FFT_BACKEND pocketfft)
+  if(NOT CMAKE_CXX_COMPILER AND "$ENV{CXX}" STREQUAL "")
+    get_filename_component(_fc_bin "${CMAKE_Fortran_COMPILER}" DIRECTORY)
+    get_filename_component(_driver "${CMAKE_Fortran_COMPILER}" REALPATH)
+    get_filename_component(_real_bin "${_driver}" DIRECTORY)
+    find_program(CMAKE_CXX_COMPILER NAMES "${_cxx_name}" g++ HINTS "${_fc_bin}" "${_real_bin}" REQUIRED)
   endif()
-  # clang++ (AOCC/ROCm) picks the newest GCC it finds for headers and
-  # libstdc++, which may be one installed without libstdc++ (e.g. GCC 14
-  # alongside a complete GCC 13); project()'s compiler check then dies with
-  # "unable to find library -lstdc++".  Point it at the GCC that g++ uses.
-  # Must be set before project(), hence CMAKE_CXX_FLAGS_INIT.
-  get_filename_component(_CXXNAME "${CMAKE_CXX_COMPILER}" NAME)
-  if(_CXXNAME MATCHES "clang")
+  # A Clang driver may pick an incomplete GCC installation for libstdc++.
+  # Use the working g++ toolchain when probing and compiling the C++ wrapper.
+  if(CMAKE_CXX_COMPILER)
+    get_filename_component(_cxx_name "${CMAKE_CXX_COMPILER}" NAME)
+  else()
+    get_filename_component(_cxx_name "$ENV{CXX}" NAME)
+  endif()
+  if(_cxx_name MATCHES "clang[+][+]|icpx")
     execute_process(COMMAND g++ -print-file-name=crtbegin.o
-                    OUTPUT_VARIABLE _crtbegin OUTPUT_STRIP_TRAILING_WHITESPACE
-                    RESULT_VARIABLE _gxx_rc ERROR_QUIET)
-    if(_gxx_rc EQUAL 0 AND IS_ABSOLUTE "${_crtbegin}")
-      get_filename_component(_gcc_dir "${_crtbegin}" DIRECTORY)
+                    OUTPUT_VARIABLE _crt OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(IS_ABSOLUTE "${_crt}")
+      get_filename_component(_gcc_dir "${_crt}" DIRECTORY)
       string(APPEND CMAKE_CXX_FLAGS_INIT " --gcc-install-dir=${_gcc_dir}")
     endif()
   endif()
-  project(pyrpa Fortran CXX)
+  enable_language(CXX)
+  set(FFT_SRC "${CMAKE_CURRENT_SOURCE_DIR}/src/fft_wrapper.cpp")
 endif()
 
 # ---- target CPU list -------------------------------------------------------
@@ -194,120 +207,90 @@ function(arch_flags arch out_march out_mtune)
   endif()
 endfunction()
 
-# ---- flags and libraries, per compiler family ------------------------------
-set(FFLAGS -O3 -fPIC)
-set(CXXFLAGS -O3 -funroll-loops -fPIC -std=c++17)
-
-if(FCFAM STREQUAL "ifort")
-  list(APPEND FFLAGS -qopenmp -heap-arrays)   # the ISA switch comes from arch_flags
-  # threaded MKL layer (same libiomp5 as -qopenmp): see the note in makefile
-  set(BLAS_LIBS -lmkl_intel_lp64 -lmkl_intel_thread -lmkl_core)
-elseif(FCFAM STREQUAL "ifx")
-  # ifx is LLVM-based: -march=<target> emits vector code with no Intel CPUID
-  # dispatch, so it runs at full width on AMD as well as Intel.  It rejects -mtune=znver*.
-  list(APPEND FFLAGS -funroll-loops -qopenmp -init:snan -finline-functions -heap-arrays)
-  # threaded MKL layer (same libiomp5 as -qopenmp): see the note in makefile
-  set(BLAS_LIBS -lmkl_intel_lp64 -lmkl_intel_thread -lmkl_core)
-elseif(FCFAM STREQUAL "gfortran")
-  list(APPEND FFLAGS -cpp -ffree-form -ffree-line-length-none -funroll-loops
-                     -fopenmp -finline-functions -fimplicit-none
-                     -finit-integer=NaN -finit-real=NaN)
-  if(SL STREQUAL "MKL")
-    # GNU threading layer: gfortran's libgomp, as in the makefile
-    set(BLAS_LIBS -lmkl_gf_lp64 -lmkl_gnu_thread -lmkl_core)
-  elseif(SL STREQUAL "AOCL")
-    set(BLAS_LIBS -lblis -lflame -lm -lpthread)
-  else()
-    set(BLAS_LIBS -lopenblas)
+# Keep configuration flags effective (in particular -O0/-g for Debug).
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build configuration" FORCE)
+endif()
+set(FFLAGS -fPIC)
+if(FCFAM MATCHES "^if(x|ort)$")
+  set(_omp_lib libiomp5.so)
+  set(OMPFLAG -qopenmp)
+  list(APPEND FFLAGS -heap-arrays)
+  if(FCFAM STREQUAL "ifx")
+    list(APPEND FFLAGS -funroll-loops -init:snan -finline-functions)
   endif()
-else()  # flang / amdflang
-  list(APPEND FFLAGS -funroll-loops -fopenmp)
-  if(SL STREQUAL "MKL")
-    set(BLAS_LIBS -lmkl_intel_lp64 -lmkl_sequential -lmkl_core)
-  elseif(SL STREQUAL "OpenBLAS")
-    set(BLAS_LIBS -lopenblas)
-  else()
-    # single-threaded libblis (not libblis-mt): BLAS is called from inside our own
-    # OpenMP regions, so a threaded BLAS would oversubscribe.
-    set(BLAS_LIBS -lblis -lflame -lm -lpthread)
+  # AOCC's environment also exposes an incompatible omp_lib.mod to ifx.
+  # Prefer the module belonging to the selected oneAPI compiler.
+  execute_process(COMMAND "${CMAKE_Fortran_COMPILER}" -print-file-name=../opt/compiler/include/intel64/omp_lib.mod
+                  OUTPUT_VARIABLE _omp_mod OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  if(IS_ABSOLUTE "${_omp_mod}" AND EXISTS "${_omp_mod}")
+    get_filename_component(_omp_dir "${_omp_mod}" DIRECTORY)
+    list(APPEND FFLAGS "-I${_omp_dir}")
   endif()
-endif()
-
-# AOCL-FFTZ library lookup: AOCL's lib dir holds AMD-FFTW's libfftw3.so (GPL)
-# under the very same soname, and `module load AMD/AOCL` puts it on
-# LD_LIBRARY_PATH, which beats a modern DT_RUNPATH.  So the FFTZ dir goes
-# *before* AOCL's in -L/-rpath, and --disable-new-dtags emits an old-style
-# DT_RPATH, which the loader searches before LD_LIBRARY_PATH.
-if(USE_FFTZ)
-  list(APPEND LINK_EXTRA "-L${FFTZ_LIBDIR}" "-Wl,--disable-new-dtags"
-                         "-Wl,-rpath,${FFTZ_LIBDIR}")
-endif()
-
-# AOCL location: `module load AMD/AOCL` exports AOCL_ROOT; -rpath keeps the .so
-# loadable from Python without the module loaded.
-if(DEFINED ENV{AOCL_ROOT})
-  set(AOCL_LIBDIR "$ENV{AOCL_ROOT}/lib")
-  list(APPEND LINK_EXTRA "-L${AOCL_LIBDIR}" "-Wl,-rpath,${AOCL_LIBDIR}")
-endif()
-
-# AMD LibM on the flang path (see the makefile for the two mechanisms and the
-# <=2 ULP cost); -DAMDLIBM=OFF opts out.
-if(FCFAM STREQUAL "flang" AND AMDLIBM AND DEFINED ENV{AOCL_ROOT}
-   AND EXISTS "${AOCL_LIBDIR}/libalm.a")
-  execute_process(COMMAND ${CMAKE_Fortran_COMPILER} -fveclib=AMDLIBM --version
-                  RESULT_VARIABLE _veclib_rc OUTPUT_QUIET ERROR_QUIET)
-  if(_veclib_rc EQUAL 0)
-    list(APPEND FFLAGS -fveclib=AMDLIBM)
-    list(PREPEND BLAS_LIBS -Wl,-Bsymbolic-functions -Wl,--exclude-libs,ALL
-                           "${AOCL_LIBDIR}/libalm.a" -laoclutils)
-  endif()
-endif()
-
-# ---- FFT backend -----------------------------------------------------------
-# MKL ships FFTW3-compatible Fortran entry points (dfftw_*), so the MKL path
-# needs no C++ wrapper; flang uses AOCL-FFTZ (BSD-3-Clause) when found, and
-# everything else the bundled pocketfft.  AOCL's own libfftw3 is AMD-FFTW,
-# i.e. upstream FFTW (GPL), and is deliberately not linked.
-if(USE_MKL_FFT)
-  set(FFT_SRC "")
-  set(FFT_LIBS "")
-elseif(USE_FFTZ)
-  set(FFT_SRC "")
-  # Full path, not -lfftw3: LIBRARY_PATH may put AMD-FFTW (GPL) ahead of FFTZ.
-  set(FFT_LIBS "${FFTZ_LIBDIR}/libfftw3.so" -laocl_fftz)
 else()
-  set(FFT_SRC "${CMAKE_CURRENT_SOURCE_DIR}/src/fft_wrapper.cpp")
-  if(FCFAM STREQUAL "flang")
-    # The C++ side already carries --gcc-install-dir (set before project());
-    # the link is driven by flang, so pass libstdc++ by full path since ld.lld
-    # skips GCC toolchain dirs.
-    execute_process(COMMAND g++ -print-file-name=libstdc++.so
-                    OUTPUT_VARIABLE FFT_LIBS OUTPUT_STRIP_TRAILING_WHITESPACE)
-  else()
-    set(FFT_LIBS -lstdc++)
+  set(_omp_lib libomp.so)
+  set(OMPFLAG -fopenmp)
+  list(APPEND FFLAGS -funroll-loops)
+  if(FCFAM STREQUAL "gfortran")
+    set(_omp_lib libgomp.so)
+    list(APPEND FFLAGS -cpp -ffree-form -ffree-line-length-none -finline-functions
+                       -fimplicit-none -finit-integer=0 -finit-real=NaN)
   endif()
 endif()
 
-add_subdirectory(src)          # sets FMOD_SOURCES
+# AOCC exposes aliases for the Intel and GNU OpenMP runtimes on LIBRARY_PATH.
+# Put the selected driver's own runtime first when creating the shared library.
+execute_process(COMMAND "${CMAKE_COMMAND}" -E env --unset=LIBRARY_PATH
+                "${CMAKE_Fortran_COMPILER}" "-print-file-name=${_omp_lib}"
+                OUTPUT_VARIABLE _omp_libpath OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(FCFAM STREQUAL "flang" AND NOT IS_ABSOLUTE "${_omp_libpath}")
+  get_filename_component(_driver "${CMAKE_Fortran_COMPILER}" REALPATH)
+  get_filename_component(_bin "${_driver}" DIRECTORY)
+  set(_omp_libpath "${_bin}/../lib/libomp.so")
+endif()
+if(IS_ABSOLUTE "${_omp_libpath}" AND EXISTS "${_omp_libpath}")
+  get_filename_component(_omp_libdir "${_omp_libpath}" DIRECTORY)
+  list(APPEND LINK_EXTRA "-L${_omp_libdir}" "-Wl,-rpath,${_omp_libdir}")
+endif()
 
-# ---- one shared library per target ISA -------------------------------------
-function(add_fmod_variant arch outname)
-  add_library(${outname} SHARED ${FMOD_SOURCES} ${FFT_SRC})
-  set_target_properties(${outname} PROPERTIES
-    OUTPUT_NAME "${outname}" PREFIX "lib" SUFFIX ".so"
-    Fortran_MODULE_DIRECTORY "${CMAKE_BINARY_DIR}/mod/${arch}"
-    # land next to the makefile's output: _loader.py loads from libs/
-    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-  arch_flags("${arch}" _fmarch _mtune)
-  target_compile_options(${outname} PRIVATE
-    $<$<COMPILE_LANGUAGE:Fortran>:${FFLAGS};${_fmarch}>
-    $<$<COMPILE_LANGUAGE:CXX>:${CXXFLAGS};-march=${arch};-mtune=${_mtune}>)
-  # ifx has no -mtune=znver*; every other family takes it
-  if(NOT FCFAM STREQUAL "ifx" AND NOT FCFAM STREQUAL "ifort")
-    target_compile_options(${outname} PRIVATE $<$<COMPILE_LANGUAGE:Fortran>:-mtune=${_mtune}>)
+if(FCFAM STREQUAL "flang" AND AMDLIBM AND AOCL_LIBDIR AND EXISTS "${AOCL_LIBDIR}/libalm.a")
+  include(CheckFortranCompilerFlag)
+  check_fortran_compiler_flag("-fveclib=AMDLIBM" HAS_AMDLIBM_FLAG)
+  if(HAS_AMDLIBM_FLAG)
+    pyrpa_library(_aoclutils aoclutils "${AOCL_LIBDIR}")
+    list(APPEND FFLAGS -fveclib=AMDLIBM)
+    set(MATH_LIBS -Wl,-Bsymbolic-functions -Wl,--exclude-libs,ALL "${AOCL_LIBDIR}/libalm.a" "${_aoclutils}")
   endif()
-  target_link_options(${outname} PRIVATE ${FFLAGS} ${LINK_EXTRA})
-  target_link_libraries(${outname} PRIVATE ${BLAS_LIBS} ${FFT_LIBS})
+endif()
+
+add_subdirectory(src)
+
+function(add_fmod_variant arch outname)
+  set(kernel "${outname}_kernel")
+  add_library(${kernel} SHARED ${FMOD_SOURCES} ${FFT_SRC})
+  set_target_properties(${kernel} PROPERTIES OUTPUT_NAME "${outname}" LINKER_LANGUAGE Fortran
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/lib"
+    Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mod/${arch}")
+  arch_flags("${arch}" _fmarch _mtune)
+  target_compile_options(${kernel} PRIVATE
+    "$<$<COMPILE_LANGUAGE:Fortran>:${FFLAGS};${OMPFLAG};${_fmarch}>")
+  if(NOT FCFAM MATCHES "^if(x|ort)$")
+    target_compile_options(${kernel} PRIVATE "$<$<COMPILE_LANGUAGE:Fortran>:-mtune=${_mtune}>")
+  endif()
+  if(FFT_SRC)
+    set_target_properties(${kernel} PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES)
+    target_compile_options(${kernel} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-funroll-loops;-march=${arch};-mtune=${_mtune}>")
+  endif()
+  target_link_options(${kernel} PRIVATE ${OMPFLAG} -Wl,-z,defs ${LINK_EXTRA})
+  target_link_libraries(${kernel} PRIVATE ${MATH_LIBS} ${FFT_LIBS} ${BLAS_LIBS})
+
+  # Separate build trees can target the same loader filename. Republish even
+  # when a previously built tree already has an up-to-date kernel.
+  add_custom_target(${outname} ALL
+    COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/publish-library.sh" "$<TARGET_FILE:${kernel}>"
+            "${CMAKE_CURRENT_SOURCE_DIR}/lib${outname}.so"
+    BYPRODUCTS "${CMAKE_CURRENT_SOURCE_DIR}/lib${outname}.so"
+    DEPENDS ${kernel} VERBATIM)
 endfunction()
 
 foreach(_arch IN LISTS ARCH_LIST)
@@ -318,20 +301,7 @@ foreach(_arch IN LISTS ARCH_LIST)
   endif()
 endforeach()
 
-# ---- summary ---------------------------------------------------------------
-string(REPLACE ";" " " _blas "${BLAS_LIBS}")
-string(REPLACE ";" " " _fflags "${FFLAGS}")
-message(STATUS "=== pyrpa build configuration ===")
-message(STATUS "Fortran compiler : ${CMAKE_Fortran_COMPILER} (family ${FCFAM})")
-message(STATUS "Scalar library   : ${SL} -> ${_blas}")
-if(USE_MKL_FFT)
-  message(STATUS "FFT backend      : MKL (FFTW3 Fortran entry points)")
-elseif(USE_FFTZ)
-  message(STATUS "FFT backend      : AOCL-FFTZ (${FFTZ_LIBDIR})")
-else()
-  message(STATUS "FFT backend      : pocketfft (bundled)")
-endif()
-message(STATUS "Fortran flags    : ${_fflags} -march=<target>")
-message(STATUS "Targets          : ${ARCH_LIST}")
-message(STATUS "Output           : ${CMAKE_CURRENT_SOURCE_DIR}/lib<name>.so")
-message(STATUS "=================================")
+message(STATUS "Fortran compiler: ${CMAKE_Fortran_COMPILER} (${CMAKE_Fortran_COMPILER_ID})")
+message(STATUS "BLAS/LAPACK: ${SL}")
+message(STATUS "FFT backend: ${FFT_BACKEND}")
+message(STATUS "CPU targets: ${ARCH_LIST}")

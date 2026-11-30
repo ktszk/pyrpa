@@ -1,17 +1,15 @@
-#Makefile
-# Compiler to use; override with `make FC=...` or environment variable.
-# valid values: ifort, ifx, flang, amdflang, gfortran
+# Build the shared Fortran kernel. Examples (after loading the toolchain):
+#   make FC=ifx SL=MKL
+#   make FC=gfortran SL=OpenBLAS
+#   make FC=/path/to/aocc/bin/flang SL=AOCL AOCL_ROOT=/path/to/aocl/aocc/ST
 #
-# Default toolchain is ifx+MKL (the toolchain the shipped libfmod.so is built
-# with). `-march=<ARCH>` makes ifx emit vector code with NO Intel CPUID dispatch
-# (verified), so it runs at full width on AMD as well as on Intel CPUs.
-#
-# flang/amdflang (ROCm's LLVM flang) + AOCL is a fully supported alternative:
-#   module load AMD/ROCm AMD/AOCL && make FC=flang
-# AOCL supplies BLAS/LAPACK (libblis/libflame); the FFT comes from AOCL-FFTZ
-# when it is installed (FFTZ_ROOT, see the FFT block below), else from the
-# bundled pocketfft.
-#
+.DEFAULT_GOAL := all
+FLIBSO := libfmod.so
+.PHONY: clean
+clean:
+	rm -rf obj $(FLIBSO) libfmod_*.so *.mod *.d .arch_cache
+
+ifneq ($(MAKECMDGOALS),clean)
 # --- Target CPU architecture -------------------------------------------------
 # ARCH selects the -march target. The default is the portable AVX2 level of the
 # build host's vendor, so ONE binary works on every node of that kind:
@@ -42,74 +40,38 @@ IFORT_ARCH = $(if $(filter znver% x86-64-v3,$(ARCH)),-mavx2,$(if $(filter x86-64
 # CPUs let it use the wider kernels with, e.g.,
 #   export MKL_ENABLE_INSTRUCTIONS=AVX512   (Zen 4)   or  AVX2 (Zen 3)
 #
-# Auto-selection: take the first toolchain actually installed, in preference
-# order, instead of assuming ifx is there.  `make FC=...` and an exported FC
-# still win.  (`?=` alone does not override make's built-in default, whose
-# origin is 'default', hence the origin test.)
-_FC_AVAIL := $(strip $(foreach c,ifx ifort flang amdflang gfortran,\
-               $(if $(shell command -v $(c) 2>/dev/null),$(c))))
-ifeq ($(origin FC),default)
-  FC := $(if $(_FC_AVAIL),$(firstword $(_FC_AVAIL)),ifx)
+# GNU Make defines FC=f77 and CXX=g++ as built-ins. An explicit compiler
+# (including one exported by a toolchain module) takes precedence.
+ifneq ($(filter default undefined,$(origin FC)),)
+  FC := $(firstword $(foreach c,ifx ifort flang amdflang flang-new gfortran,$(shell command -v $(c))))
 endif
-FC ?= $(if $(_FC_AVAIL),$(firstword $(_FC_AVAIL)),ifx)
-# other examples:
-# FC = ifort
-# FC = ifx
-# FC = amdflang
-# FC = gfortran
-
-# --- Compiler family ---------------------------------------------------------
-# Every flag/library block below keys off FCFAM, never off FC itself: FC is
-# often an absolute path (FC=/opt/AMD/aocc-compiler-5.2.0/bin/flang) or a
-# wrapper script (FC=.../aoccflang), and matching those against the literal
-# string "flang" used to fail silently -- the build then got no -march, no
-# -fopenmp and, worst of all, an empty LIBS, i.e. a libfmod.so with unresolved
-# BLAS symbols that only blows up at import time. Match on the basename.
-# Covered names: ifort/ifx/gfortran, and anything ending in "flang"
-# (flang, amdflang, aoccflang, flang-new).
+FC_PATH := $(shell command -v $(FC))
 FCNAME := $(notdir $(FC))
-ifneq ($(filter %flang %flang-new,$(FCNAME)),)
+ifneq ($(filter %flang %flang-new flang-%,$(FCNAME)),)
   FCFAM := flang
-else ifeq ($(FCNAME),ifx)
-  FCFAM := ifx
-else ifeq ($(FCNAME),ifort)
-  FCFAM := ifort
-else ifeq ($(FCNAME),gfortran)
+else ifneq ($(findstring gfortran,$(FCNAME)),)
   FCFAM := gfortran
+else ifneq ($(filter ifx ifort,$(FCNAME)),)
+  FCFAM := $(FCNAME)
 else
-  $(error Unrecognised Fortran compiler FC='$(FC)' (basename '$(FCNAME)'). \
-    Use ifx, ifort, gfortran, or a driver whose name ends in "flang". \
-    Note FC is also picked up from the environment -- `make FC=ifx` overrides it.)
+  $(error Set FC to ifx, ifort, gfortran or flang (got '$(FC)'))
 endif
 
-# C++ compiler for fft_wrapper.cpp: auto-selected to match the FC family.
-# (Unused on the MKL FFT path, which needs no C++ wrapper -- see below.)
-# Explicit `make CXX=...` on the command line takes priority;
-# environment CXX is ignored so FC always picks the matching compiler.
-ifeq ($(FCFAM),ifort)
-  _CXX_DEFAULT := icpc
+# Keep the C++ driver in the same installation when several flangs are on PATH.
+ifeq ($(FCFAM),flang)
+  CXX_NAME := clang++
 else ifeq ($(FCFAM),ifx)
-  _CXX_DEFAULT := icpx
-else ifeq ($(FCFAM),flang)
-  # Prefer the C++ driver sitting next to the Fortran driver, so a path- or
-  # wrapper-style FC keeps both halves of the toolchain in the same install.
-  _CXX_SIBLING := $(wildcard $(dir $(FC))aoccclang++ $(dir $(FC))clang++)
-  _CXX_DEFAULT := $(if $(_CXX_SIBLING),$(firstword $(_CXX_SIBLING)),clang++)
+  CXX_NAME := icpx
+else ifeq ($(FCFAM),ifort)
+  CXX_NAME := icpc
 else
-  _CXX_DEFAULT := g++
+  CXX_NAME := $(subst gfortran,g++,$(FCNAME))
 endif
-
-ifneq ($(origin CXX),command line)
-  CXX := $(_CXX_DEFAULT)
+ifneq ($(filter default undefined,$(origin CXX)),)
+  CXX := $(firstword $(wildcard $(dir $(FC_PATH))$(CXX_NAME) $(dir $(realpath $(FC_PATH)))$(CXX_NAME)) $(shell command -v $(CXX_NAME)) g++)
 endif
-CXXFLAGS := -O3 -march=$(ARCH) -mtune=$(MTUNE) -funroll-loops -fPIC -std=c++17
+CXXFLAGS_COMMON := -O3 -march=$(ARCH) -mtune=$(MTUNE) -funroll-loops -fPIC -std=c++17
 
-# Scalar libraries (MKL/AOCL/OpenBLAS); override via SL variable, e.g. SL=OpenBLAS.
-# Auto-selection follows the modules actually loaded: AMD's compiler pairs with
-# AOCL when AOCL_ROOT is exported (`module load AMD/AOCL`), everything else with
-# MKL when MKLROOT is exported, and OpenBLAS as the last resort.  `make SL=...`
-# overrides.  Selecting a library whose root is not set is what used to produce
-# a libfmod.so with unresolved BLAS symbols that only failed at import time.
 ifeq ($(FCFAM),flang)
   ifneq ($(AOCL_ROOT),)
     SL ?= AOCL
@@ -122,246 +84,147 @@ ifneq ($(AOCL_ROOT),)
   SL ?= AOCL
 endif
 SL ?= OpenBLAS
-# SL = AOCL
-# SL = OpenBLAS
-
-# --- AOCL location -----------------------------------------------------------
-# `module load AMD/AOCL` exports AOCL_ROOT. Link against it explicitly rather
-# than relying on LIBRARY_PATH, so the build also works when only AOCL_ROOT is
-# set, and -rpath makes the resulting .so loadable from Python without the
-# module being loaded.
-ifneq ($(AOCL_ROOT),)
-  AOCL_LIBDIR := $(AOCL_ROOT)/lib
-  AOCL_LDFLAGS := -L$(AOCL_LIBDIR) -Wl,-rpath,$(AOCL_LIBDIR)
-endif
 
 SRCDIR := src
-# Per-compiler, per-arch object dir: objects/modules from different compilers
-# are not interchangeable, and znver3/znver4 builds (see `make dispatch`) must
-# never mix either.
-OBJDIR := obj/$(FCNAME)-$(ARCH)
-FLIBSO := libfmod.so
-# automatically track all source files in src/
 SOURCES := $(wildcard $(SRCDIR)/*.f90)
-# create object list from sources; fmod.f90 provides constant module
-OBJS := $(patsubst $(SRCDIR)/%.f90,$(OBJDIR)/%.o,$(SOURCES))
-# ensure the object for fmod.f90 (constant module) is first
-OBJS := $(OBJDIR)/fmod.o $(filter-out $(OBJDIR)/fmod.o,$(OBJS))
-# FFT backend selection (the sources call the legacy dfftw_* Fortran entry points):
-#   MKL provides its own FFTW3-compatible Fortran wrappers, under the ISSL --
-#   build them from $MKLROOT/interfaces/fftw3xf/ first.
-#   Everything else uses the bundled pocketfft (BSD-3-Clause) via fft_wrapper.cpp.
-#   flang uses AOCL-FFTZ (AMD's own FFT, BSD-3-Clause) through its FFTW3
-#   wrapper library when it is found, pocketfft otherwise.
-# ifort/ifx always use MKL; gfortran uses MKL only when SL=MKL.
-#
-# NOTE: AOCL also ships a libfftw3.so (AMD-FFTW) that exports dfftw_plan_dft_
-# &c. -- but that is upstream FFTW, which is GPL, and linking it would put
-# libfmod.so as a whole under the GPL. Deliberately not used. AOCL-FFTZ's
-# wrapper carries the same name (libfftw3.so) but is AMD's BSD code, see below.
-ifeq ($(FCFAM),ifort)
-  USE_MKL_FFT := 1
-else ifeq ($(FCFAM),ifx)
-  USE_MKL_FFT := 1
-else ifeq ($(FCFAM),gfortran)
-  ifeq ($(SL),MKL)
-    USE_MKL_FFT := 1
+
+# The numerical kernels call LP64 BLAS/LAPACK. Prefer AOCL's explicit LP64
+# directory even on installations where the generic lib symlink selects ILP64.
+ifneq ($(AOCL_ROOT),)
+  AOCL_LIBDIR := $(firstword $(wildcard $(AOCL_ROOT)/lib_LP64 $(AOCL_ROOT)/lib))
+endif
+# Resolve a supplied prefix explicitly: compiler modules can inject other -L
+# directories (including ILP64 libraries with the same names) ahead of ours.
+library = $(if $(1),$(or $(firstword $(wildcard $(1)/lib$(2).so $(1)/lib$(2).a)),$(error Missing lib$(2) in $(1))),-l$(2))
+ifeq ($(SL),MKL)
+  ifneq ($(MKLROOT),)
+    MKL_LIBDIR := $(dir $(firstword $(wildcard $(MKLROOT)/lib/libmkl_core.so $(MKLROOT)/lib/intel64/libmkl_core.so $(MKLROOT)/lib/libmkl_core.a $(MKLROOT)/lib/intel64/libmkl_core.a)))
+    ifeq ($(MKL_LIBDIR),)
+      $(error Cannot find libmkl_core under MKLROOT=$(MKLROOT))
+    endif
+    BLAS_LDFLAGS := -Wl,-rpath,$(MKL_LIBDIR)
   endif
+  ifeq ($(FCFAM),gfortran)
+    MKL_NAMES := mkl_gf_lp64 mkl_gnu_thread
+  else ifeq ($(FCFAM),flang)
+    MKL_NAMES := mkl_intel_lp64 mkl_sequential
+  else
+    MKL_NAMES := mkl_intel_lp64 mkl_intel_thread
+  endif
+  # Keep the threading layer and core even with a distribution's --as-needed.
+  BLAS_LIBS := -Wl,--push-state,--no-as-needed,--start-group \
+               $(foreach lib,$(MKL_NAMES) mkl_core,$(call library,$(MKL_LIBDIR),$(lib))) \
+               -Wl,--end-group,--pop-state -lpthread -lm -ldl
+else ifeq ($(SL),AOCL)
+  ifneq ($(AOCL_ROOT),)
+    ifeq ($(AOCL_LIBDIR),)
+      $(error Cannot find lib_LP64 or lib under AOCL_ROOT=$(AOCL_ROOT))
+    endif
+    # libflame also needs AOCL utilities in this directory at runtime.
+    BLAS_LDFLAGS := -Wl,--disable-new-dtags -Wl,-rpath,$(AOCL_LIBDIR)
+  endif
+  BLAS_LIBS := $(call library,$(AOCL_LIBDIR),flame) $(call library,$(AOCL_LIBDIR),blis) -lm -lpthread
+else ifeq ($(SL),OpenBLAS)
+  BLAS_LIBS := -lopenblas
+else
+  $(error Unknown SL='$(SL)'. Choose MKL, AOCL or OpenBLAS)
 endif
 
-# --- AOCL-FFTZ (flang only) -------------------------------------------------
-# Not part of the AOCL 5.2 packages; built from github.com/amd/aocl-fftz with
-# -DBUILD_THIRD_PARTY_WRAPPERS=ON, which installs libaocl_fftz.so plus an
-# FFTW3-compatible libfftw3.so (threads included) exporting the legacy dfftw_*
-# Fortran entry points the sources call. Point FFTZ_ROOT at the install prefix;
-# a libaocl_fftz.so under $(AOCL_ROOT)/lib (newer AOCL releases) is also picked
-# up. `make FC=flang FFTZ=0` falls back to pocketfft.
-#
-# Library lookup: AOCL's lib dir holds AMD-FFTW's libfftw3.so (GPL) under the
-# very same soname, and `module load AMD/AOCL` puts that dir on
-# LD_LIBRARY_PATH, which beats a modern DT_RUNPATH. So the FFTZ dir is linked
-# with -L/-rpath *before* AOCL's, and --disable-new-dtags emits an old-style
-# DT_RPATH, which the loader searches before LD_LIBRARY_PATH.
+# MKL supplies all the legacy dfftw_* entry points for every compiler.
+# For flang a standalone AOCL-FFTZ can supply them as well. Its wrapper
+# shares its soname with AMD-FFTW, so bind to the standalone prefix first.
 FFTZ ?= 1
 FFTZ_ROOT ?= $(HOME)/opt/aocl-fftz
-ifeq ($(FCFAM)$(FFTZ),flang1)
-  ifeq ($(SL),MKL)
-    # MKL brings its own FFTW3 interface; do not mix two dfftw_* providers.
-  else ifneq ($(wildcard $(FFTZ_ROOT)/lib/libaocl_fftz.so),)
-    FFTZ_LIBDIR := $(FFTZ_ROOT)/lib
-  else ifneq ($(wildcard $(AOCL_LIBDIR)/libaocl_fftz.so),)
-    $(warning libaocl_fftz.so found in AOCL_ROOT, but its libfftw3.so there may be \
-      AMD-FFTW (GPL); set FFTZ_ROOT to a standalone AOCL-FFTZ install. Using pocketfft.)
+ifneq ($(SL),MKL)
+  ifeq ($(FCFAM)$(FFTZ),flang1)
+    ifeq ($(words $(wildcard $(FFTZ_ROOT)/lib/libaocl_fftz.so $(FFTZ_ROOT)/lib/libfftw3.so)),2)
+      FFTZ_LIBDIR := $(FFTZ_ROOT)/lib
+    endif
   endif
-endif
-
-ifdef USE_MKL_FFT
-  FFT_OBJ  :=
-  FFT_DEP  :=
-  FFT_LIBS :=
-else ifdef FFTZ_LIBDIR
-  FFT_OBJ  :=
-  FFT_DEP  :=
-  FFT_LDFLAGS := -L$(FFTZ_LIBDIR) -Wl,--disable-new-dtags -Wl,-rpath,$(FFTZ_LIBDIR)
-  # Wrapper by full path: ROCm's clang driver turns LIBRARY_PATH (which the
-  # AOCL module points at AMD-FFTW's dir) into -L flags ahead of ours, so
-  # -lfftw3 would silently pick up the GPL libfftw3.so.3.
-  FFT_LIBS := $(FFTZ_LIBDIR)/libfftw3.so -laocl_fftz
-else
-  FFT_OBJ  := $(OBJDIR)/fft_wrapper.o
-  FFT_DEP  :=
-  ifeq ($(FCFAM),flang)
-    # ROCm clang++ defaults to GCC 14 headers; point it at the installed GCC.
-    # Also pass libstdc++.so by full path since ld.lld skips GCC toolchain dirs.
-    GCC_TOOLCHAIN  := $(shell g++ -print-file-name=crtbegin.o | xargs dirname)
-    CXXFLAGS       += --gcc-install-dir=$(GCC_TOOLCHAIN)
-    FFT_LIBS       := $(shell g++ -print-file-name=libstdc++.so)
+  ifdef FFTZ_LIBDIR
+    FFT_LDFLAGS := -Wl,--disable-new-dtags -Wl,-rpath,$(FFTZ_LIBDIR)
+    FFT_LIBS := $(FFTZ_LIBDIR)/libfftw3.so $(FFTZ_LIBDIR)/libaocl_fftz.so
   else
+    FFT_SRC := $(SRCDIR)/fft_wrapper.cpp
     FFT_LIBS := -lstdc++
+    # Clang can otherwise choose a newer GCC installation missing its C++ headers.
+    ifneq ($(filter %clang++ clang++-% icpx,$(notdir $(CXX))),)
+      GCC_CRT := $(shell g++ -print-file-name=crtbegin.o 2>/dev/null)
+      ifneq ($(filter /%,$(GCC_CRT)),)
+        CXXFLAGS_COMMON += --gcc-install-dir=$(dir $(GCC_CRT))
+      endif
+    endif
+    ifeq ($(FCFAM),flang)
+      STDCXX := $(shell $(CXX) $(CXXFLAGS_COMMON) -print-file-name=libstdc++.so)
+      ifneq ($(filter /%,$(STDCXX)),)
+        FFT_LIBS := $(STDCXX)
+      endif
+    endif
   endif
 endif
-# dependency files generated by compiler
-DEPFILES := $(OBJS:.o=.d)
-
 
 FFLAGS_COMMON := -O3 -fPIC
-# Keep .mod files in the object directory for every compiler. Both flang
-# drivers accept -J (alias of -module-dir) for writing *and* searching, and the
-# Intel drivers spell the same thing -module. Leaving them in the working
-# directory is not merely untidy: a .mod written by one compiler makes the next
-# compiler abort on it ("Reading module ... Unexpected EOF" from gfortran,
-# "#7013: not generated by any release of this compiler" from ifx).
-# Kept out of FFLAGS_COMMON because that is reused for the link step, where
-# flang warns "argument unused during compilation: '-J...'".
-ifneq ($(filter $(FCFAM),gfortran flang),)
-  MODDIRFLAG := -J$(OBJDIR)
-else ifneq ($(filter $(FCFAM),ifort ifx),)
-  MODDIRFLAG := -module $(OBJDIR)
-endif
-FFLAGS_DEBUG := -g -O0
-
-# Helpers for rewriting colon-separated environment path lists (see below).
-_EMPTY :=
-_SPACE := $(_EMPTY) $(_EMPTY)
-_pathjoin = $(subst $(_SPACE),:,$(strip $1))
-_pathsplit = $(subst :,$(_SPACE),$1)
-
-# Having several compiler modules loaded at once makes their environment
-# variables collide, and the loser is whichever toolchain we are actually
-# invoking. Both fixes below are about that, not about the compilers themselves.
-ifneq ($(filter $(FCFAM),ifort ifx),)
-  # `module load AMD/AOCC` puts /opt/AMD/aocc-compiler-*/include on C_INCLUDE_PATH,
-  # which ifx also searches for .mod files. It finds AOCC's omp_lib.mod first and
-  # dies with "#7013: This module file was not generated by any release of this
-  # compiler", which then cascades into bogus errors about iso_c_binding.
-  # The sources contain no INCLUDE statements at all, so dropping foreign
-  # toolchain include dirs costs nothing.
-  CPATH          := $(call _pathjoin,$(filter-out /opt/AMD/% /opt/rocm%,$(call _pathsplit,$(CPATH))))
-  C_INCLUDE_PATH := $(call _pathjoin,$(filter-out /opt/AMD/% /opt/rocm%,$(call _pathsplit,$(C_INCLUDE_PATH))))
-  export CPATH C_INCLUDE_PATH
-endif
-
-ifeq ($(FCFAM),ifort)
-  FFLAGS_COMMON += $(IFORT_ARCH) -qopenmp -heap-arrays
-  # Threaded MKL layer (same libiomp5 as -qopenmp): FFTs, planned from serial code with
-  # dfftw_plan_with_nthreads, run on all threads; MKL stays single-threaded when called
-  # from inside our own OpenMP regions (MKL_DYNAMIC default), so those BLAS calls do not
-  # oversubscribe.  MKL_NUM_THREADS=1 restores the old sequential behaviour.
-  LIBS := -lmkl_intel_lp64 -lmkl_intel_thread -lmkl_core $(FFT_LIBS)
-endif
-ifeq ($(FCFAM),ifx)
-  # ifx is LLVM-based: -march=$(ARCH) tunes for the target core and emits vector
-  # code with no Intel CPUID dispatch (znver4, x86-64-v4 -> AVX-512; znver3,
-  # x86-64-v3 -> AVX2). ifx does not accept -mtune=znver*, so -march alone carries
-  # the tuning.
-  FFLAGS_COMMON += -march=$(ARCH) -funroll-loops \
-                   -qopenmp -init:snan -finline-functions -heap-arrays
-  # Threaded MKL layer (same libiomp5 as -qopenmp): FFTs, planned from serial code with
-  # dfftw_plan_with_nthreads, run on all threads; MKL stays single-threaded when called
-  # from inside our own OpenMP regions (MKL_DYNAMIC default), so those BLAS calls do not
-  # oversubscribe.  MKL_NUM_THREADS=1 restores the old sequential behaviour.
-  LIBS := -lmkl_intel_lp64 -lmkl_intel_thread -lmkl_core $(FFT_LIBS)
-endif
-ifeq ($(FCFAM),gfortran)
-  # gfortran needs preprocessing enabled when using -MMD
-  # also use free form and unlimited line length to avoid truncation errors
-  FFLAGS_COMMON += -cpp -ffree-form -ffree-line-length-none \
-                   -march=$(ARCH) -mtune=$(MTUNE) -funroll-loops \
-                   -fopenmp -finline-functions -fimplicit-none \
-                   -finit-integer=NaN -finit-real=NaN
-  LIBS= -lopenblas $(FFT_LIBS)
-  ifeq ($(SL),MKL)
-    LIBS := -lmkl_gf_lp64 -lmkl_gnu_thread -lmkl_core $(FFT_LIBS)
+ifneq ($(filter ifort ifx,$(FCFAM)),)
+  OMP_LIB := libiomp5.so
+  OMPFLAG := -qopenmp
+  MODDIRFLAG = -module $(OBJDIR)
+  FFLAGS_COMMON += -heap-arrays
+  ifeq ($(FCFAM),ifx)
+    FFLAGS_COMMON += -march=$(ARCH) -funroll-loops -init:snan -finline-functions
+  else
+    FFLAGS_COMMON += $(IFORT_ARCH)
   endif
-  ifeq ($(SL),AOCL)
-    LIBS := -lblis -lflame -lm -lpthread $(FFT_LIBS)
-    LDFLAGS_EXTRA := $(AOCL_LDFLAGS)
+else
+  OMP_LIB := $(if $(filter gfortran,$(FCFAM)),libgomp.so,libomp.so)
+  OMPFLAG := -fopenmp
+  MODDIRFLAG = -J$(OBJDIR)
+  FFLAGS_COMMON += -march=$(ARCH) -mtune=$(MTUNE) -funroll-loops
+  ifeq ($(FCFAM),gfortran)
+    FFLAGS_COMMON += -cpp -ffree-form -ffree-line-length-none -finline-functions \
+                     -fimplicit-none -finit-integer=0 -finit-real=NaN
   endif
 endif
-# flang / amdflang (ROCm's LLVM flang): inlining is automatic at -O3, and this
-# AMD flang has no -finline-functions flag, so it is omitted. BLAS/LAPACK is
-# SL-driven; default AOCL (see the compiler-aware SL block above), loaded via
-# `module load AMD/AOCL`. The single-threaded libblis (not libblis-mt) is used
-# for the same reason MKL uses mkl_sequential: BLAS is called from inside our
-# own OpenMP regions, so a threaded BLAS would oversubscribe. MKL likewise uses
-# the sequential layer to avoid clashing with flang's own libomp.
+ifneq ($(filter 1 yes true on debug,$(DEBUG)),)
+  DEBUGFLAGS := -g -O0
+endif
+
+# AOCC also ships libraries named libgomp.so and libiomp5.so. Ask the
+# selected driver for its runtime before module-provided library search paths.
+ifneq ($(FC_PATH),)
+  OMP_LIBPATH := $(shell env -u LIBRARY_PATH $(FC) -print-file-name=$(OMP_LIB) 2>/dev/null)
+  ifeq ($(FCFAM)$(OMP_LIBPATH),flang)
+    OMP_LIBPATH := $(realpath $(dir $(realpath $(FC_PATH)))../lib/libomp.so)
+  endif
+  ifneq ($(filter /%,$(OMP_LIBPATH)),)
+    OMP_LDFLAGS := -L$(dir $(OMP_LIBPATH)) -Wl,-rpath,$(dir $(OMP_LIBPATH))
+  endif
+endif
+ifneq ($(filter ifx ifort,$(FCFAM)),)
+  INTEL_OMP_MOD := $(shell $(FC) -print-file-name=../opt/compiler/include/intel64/omp_lib.mod)
+  ifneq ($(wildcard $(INTEL_OMP_MOD)),)
+    FFLAGS_COMMON += -I$(dir $(INTEL_OMP_MOD))
+  endif
+endif
+
 ifeq ($(FCFAM),flang)
-  FFLAGS_COMMON += -march=$(ARCH) -mtune=$(MTUNE) -funroll-loops -fopenmp
-  # FFTZ's -L/-rpath must precede AOCL's (AMD-FFTW libfftw3.so lives there).
-  LDFLAGS_EXTRA := $(FFT_LDFLAGS) $(AOCL_LDFLAGS)
-  LIBS := -lblis -lflame -lm -lpthread $(FFT_LIBS)
-  ifeq ($(SL),MKL)
-    LIBS := -lmkl_intel_lp64 -lmkl_sequential -lmkl_core $(FFT_LIBS)
-  endif
-  ifeq ($(SL),OpenBLAS)
-    LIBS := -lopenblas $(FFT_LIBS)
-  endif
-  # The AOCC module puts a 32-bit library directory on LIBRARY_PATH, and clang
-  # injects every LIBRARY_PATH entry as -L *ahead* of our own -L flags. ld.lld
-  # then finds aocc .../lib32/libomp.so first and aborts with
-  #   "is incompatible with elf64-x86-64".
-  # Drop any lib32 entry -- a 32-bit directory has no role in this link.
-  LIBRARY_PATH := $(call _pathjoin,\
-                    $(filter-out %/lib32 %/lib32/,$(call _pathsplit,$(LIBRARY_PATH))))
-  export LIBRARY_PATH
-
-  # --- AMD LibM ---------------------------------------------------------------
-  # ROCm's flang, unlike AOCC's, does not route math intrinsics through AMD's
-  # math library on its own. Two independent mechanisms bring it back, and both
-  # are needed because they cover different call sites:
-  #
-  #  * -fveclib=AMDLIBM lets the vectoriser emit amd_vrd4_*/amd_vrd8_* calls for
-  #    exp/log/pow/sin/cos/tan/sinh/cosh/erf/... (~5x on an exp-heavy loop --
-  #    also faster than AOCC, which does not vectorise exp either). Those names
-  #    are unique to AMD LibM, so nothing can interpose them. NOTE there is no
-  #    vector tanh in AMD LibM, and get_ffermi is tanh-bound, hence the second
-  #    mechanism.
-  #  * The scalar names (exp, tanh, ...) are a different matter: libfmod.so is
-  #    dlopen'd by ctypes and glibc's libm is already in the process's global
-  #    scope, so a plain -lalm always loses the lookup (verified with
-  #    LD_DEBUG=bindings). Linking libalm.a *statically* under
-  #    -Bsymbolic-functions binds them inside the library instead (~1.2x on
-  #    get_ffermi); --exclude-libs keeps them from leaking back out.
-  #    libalm.a needs au_cpuid_* from libaoclutils.
-  #
-  # Cost: results move by <=1 ULP (exp) / <=2 ULP (tanh) against the glibc/MKL
-  # build -- physically irrelevant, but no longer bit-identical. `make AMDLIBM=0`
-  # opts out when an exact match with the ifx build matters.
+  # Bind scalar AMD LibM calls inside the Python-loaded library. The vector
+  # entry points use unique names. AMDLIBM=0 disables both optimizations.
   AMDLIBM ?= 1
-  _HAS_VECLIB := $(shell $(FC) -fveclib=AMDLIBM --version >/dev/null 2>&1 && echo yes)
-  ifeq ($(AMDLIBM)$(_HAS_VECLIB),1yes)
-    ifneq ($(wildcard $(AOCL_LIBDIR)/libalm.a),)
+  ifneq ($(and $(filter 1,$(AMDLIBM)),$(AOCL_LIBDIR),$(wildcard $(AOCL_LIBDIR)/libalm.a)),)
+    HAS_VECLIB := $(shell $(FC) -fveclib=AMDLIBM -c $(SRCDIR)/fgrid.f90 -o /dev/null >/dev/null 2>&1 && echo yes)
+    ifeq ($(HAS_VECLIB),yes)
       FFLAGS_COMMON += -fveclib=AMDLIBM
-      LIBS := -Wl,-Bsymbolic-functions -Wl,--exclude-libs,ALL \
-              $(AOCL_LIBDIR)/libalm.a -laoclutils $(LIBS)
+      MATH_LIBS := -Wl,-Bsymbolic-functions -Wl,--exclude-libs,ALL $(AOCL_LIBDIR)/libalm.a $(call library,$(AOCL_LIBDIR),aoclutils)
+      MATH_LDFLAGS := -Wl,-rpath,$(AOCL_LIBDIR)
     endif
   endif
 endif
 
 # Directory of this makefile, so `make -C libs auto` finds detect_arch.sh.
-THISDIR := $(dir $(lastword $(MAKEFILE_LIST)))
+BUILD_MAKEFILE := $(lastword $(MAKEFILE_LIST))
+THISDIR := $(dir $(BUILD_MAKEFILE))
 
-.PHONY: all clean dispatch auto
+.PHONY: all dispatch auto
 
 all: $(FLIBSO)
 
@@ -385,45 +248,49 @@ dispatch:
 # ARCH_LIST=... to override, `sh detect_arch.sh --refresh` to re-probe).  Never
 # uses -march=native: that would target the BUILD host and SIGILL on any older
 # node.  Recursive '=' so the probe only runs when this target is actually used.
-ARCH_LIST = $(shell sh $(THISDIR)detect_arch.sh 2>/dev/null || echo $(ARCH))
+ARCH_LIST ?= $(shell sh $(THISDIR)detect_arch.sh 2>/dev/null || echo $(ARCH))
 auto:
+ifeq ($(origin ARCH_LIST),file)
 	@sh $(THISDIR)detect_arch.sh --table
+endif
 	@for a in $(ARCH_LIST); do \
 	    echo "=== building libfmod_$$a.so ==="; \
 	    $(MAKE) ARCH=$$a FLIBSO=libfmod_$$a.so || exit 1; \
 	 done
 	@echo "Built: $(foreach a,$(ARCH_LIST),libfmod_$(a).so); _loader.py selects at runtime."
 
+# Cache each configuration separately. AOCC and ROCm both name their driver
+# flang, and the public libfmod.so may be switched back to any cached build.
+LINK_LIBS := $(FFT_LDFLAGS) $(BLAS_LDFLAGS) $(MATH_LDFLAGS) $(MATH_LIBS) $(BLAS_LIBS) $(FFT_LIBS) $(LDLIBS)
+quote = '$(subst ','"'"',$(1))'
+CONFIG := $(FC_PATH) $(FFLAGS_COMMON) $(FFLAGS) $(DEBUGFLAGS) $(SOURCES) $(FFT_SRC) \
+          $(if $(FFT_SRC),$(shell command -v $(CXX)) $(CXXFLAGS_COMMON) $(CXXFLAGS)) \
+          $(OMP_LDFLAGS) $(LDFLAGS) $(LINK_LIBS)
+CONFIG_ID := $(shell printf '%s\n' $(call quote,$(CONFIG)) | cksum | cut -d' ' -f1)
+OBJDIR := obj/$(FCNAME)-$(ARCH)/$(CONFIG_ID)
+OBJS := $(patsubst $(SRCDIR)/%.f90,$(OBJDIR)/%.o,$(SOURCES))
+FFT_OBJ := $(patsubst $(SRCDIR)/%.cpp,$(OBJDIR)/%.o,$(FFT_SRC))
+
 $(OBJDIR):
 	mkdir -p $@
 
-# compile each source into object.
-# Generate a dependency file only for compilers that accept -MMD; ifx and both
-# flang drivers reject it ("unknown argument: '-MMD'"), so they are excluded.
-DEPFLAGS = $(if $(filter $(FCFAM),ifx flang),,-MMD -MF $(@:.o=.d))
-$(OBJDIR)/%.o: $(SRCDIR)/%.f90 | $(OBJDIR)
-	$(FC) $(FFLAGS_COMMON) $(MODDIRFLAG) $(if $(DEBUG),$(FFLAGS_DEBUG)) -c $< -o $@ $(DEPFLAGS)
+$(OBJDIR)/%.o: $(SRCDIR)/%.f90 $(BUILD_MAKEFILE) | $(OBJDIR)
+	$(FC) $(FFLAGS_COMMON) $(MODDIRFLAG) $(OMPFLAG) $(FFLAGS) $(DEBUGFLAGS) -c $< -o $@
 
-# compile C++ pocketfft wrapper
-$(FFT_OBJ): $(SRCDIR)/fft_wrapper.cpp $(SRCDIR)/pocketfft_hdronly.h | $(OBJDIR)
-	$(CXX) $(CXXFLAGS) $(if $(DEBUG),$(FFLAGS_DEBUG)) -c $< -o $@
+# fmod.f90 provides the modules consumed by the other source files.
+$(filter-out $(OBJDIR)/fmod.o,$(OBJS)): $(OBJDIR)/fmod.o
 
-# module rule: constant.mod comes from fmod.o
-$(OBJDIR)/constant.mod: $(OBJDIR)/fmod.o
-	@# module file produced as side effect of compiling fmod.f90
+ifdef FFT_OBJ
+$(FFT_OBJ): $(SRCDIR)/fft_wrapper.cpp $(SRCDIR)/pocketfft_hdronly.h $(BUILD_MAKEFILE) | $(OBJDIR)
+	$(CXX) $(CXXFLAGS_COMMON) $(CXXFLAGS) $(DEBUGFLAGS) -c $< -o $@
+endif
 
-constant.mod: $(OBJDIR)/constant.mod
-	@# shortcut to satisfy dependencies that mention unprefixed name
+$(OBJDIR)/libfmod.so: $(OBJS) $(FFT_OBJ)
+	$(FC) $(OMPFLAG) $(OMP_LDFLAGS) $(LDFLAGS) -shared -Wl,-z,defs -o $@ $(OBJS) $(FFT_OBJ) $(LINK_LIBS)
 
-# ensure that every other object waits for fmod.o (order-only)
-$(filter-out $(OBJDIR)/fmod.o,$(OBJS)): | $(OBJDIR)/fmod.o
+# Switching back to a cached compiler must also switch the library Python loads.
+.PHONY: FORCE
+$(FLIBSO): $(OBJDIR)/libfmod.so FORCE
+	@sh $(THISDIR)publish-library.sh "$<" "$@"
 
-$(FLIBSO): $(OBJS) $(FFT_OBJ) $(FFT_DEP)
-	$(FC) $(FFLAGS_COMMON) $(if $(DEBUG),$(FFLAGS_DEBUG)) -shared $(OBJS) $(FFT_OBJ) -o $@ \
-		$(LDFLAGS_EXTRA) $(LIBS)
-
-# include generated dependency files (ignore missing initially)
--include $(DEPFILES)
-
-clean:
-	rm -rf obj $(FLIBSO) libfmod_*.so *.mod *.d .arch_cache
+endif

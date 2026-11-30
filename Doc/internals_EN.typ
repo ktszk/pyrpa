@@ -180,9 +180,9 @@ On an orthogonal single-site lattice the construction reproduces the former frac
 
 = Build internals
 
-- *Automatic `SL` detection.* It follows the loaded modules (`MKLROOT`, `AOCL_ROOT`) because selecting a library whose root is not set yields a `libfmod.so` with unresolved BLAS symbols that fails only at import.
+- *Automatic `SL` detection.* Flang prefers AOCL when `AOCL_ROOT` is set. Otherwise the build checks `MKLROOT`, then `AOCL_ROOT`, and falls back to OpenBLAS. Both build systems check for unresolved symbols when linking the shared library.
 - *gfortran and BLAS integer kinds.* gfortran rejects calls of the same external procedure with different integer kinds in one file, so the integer arguments of BLAS/LAPACK have one kind per file (`c_int64_t` in `fmod.f90`).
-- *CMake.* The makefile is the reference implementation. A C++ compiler is needed only for the pocketfft path; the MKL path does not enable the CXX language at all, so it configures on oneAPI installs that ship `ifx` but no `icpx`. With `flang` and the AOCC module the makefile also scrubs `CPATH` and `LIBRARY_PATH` for child processes, which the CMake build does not.
+- *Compiler selection.* CMake selects compiler-specific flags using the detected Fortran compiler ID. Both builds enable C++ for the pocketfft wrapper and use the Fortran driver to link the kernel with its OpenMP runtime.
 
 = FLEX and Eliashberg implementation
 

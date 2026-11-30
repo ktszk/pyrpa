@@ -122,8 +122,8 @@ make ARCH=znver4              # CPU ターゲットを指定する場合
 #table(
   columns: (auto, auto, 1fr),
   [*変数*], [*意味*], [*自動判定*],
-  [`FC`], [コンパイラ], [`PATH` 上の `ifx`, `ifort`, `flang`, `amdflang`, `gfortran` の最初に見つかったもの],
-  [`SL`], [BLAS/LAPACK], [`MKLROOT` が設定されていれば MKL, `AOCL_ROOT` なら AOCL, どちらも無ければ OpenBLAS],
+  [`FC`], [コンパイラ], [`PATH` 上の `ifx`, `ifort`, `flang`, `amdflang`, `flang-new`, `gfortran` の最初に見つかったもの],
+  [`SL`], [BLAS/LAPACK], [flang は `AOCL_ROOT` があれば AOCL を優先。それ以外は `MKLROOT`, `AOCL_ROOT` の順に確認し, どちらも無ければ OpenBLAS],
   [`ARCH`], [CPU ターゲット], [AMD では `znver3`, Intel では `x86-64-v3`（どちらも AVX2 を使う可搬な設定）。AVX-512 を持つ CPU 専用にするなら `znver4` / `x86-64-v4`],
 )
 
@@ -174,11 +174,13 @@ AMD 上で MKL を使う場合は `MKL_ENABLE_INSTRUCTIONS=AVX512`（Zen 4）ま
 ```bash
 cmake -S libs -B build && cmake --build build -j     # = make auto
 cmake -S libs -B build -DARCH=znver4                 # = make ARCH=znver4（libfmod.so 単体）
-cmake -S libs -B build -DFC_COMPILER=gfortran -DSL=MKL -DARCH_LIST="znver3;znver4"
+cmake -S libs -B build/gnu -DFC_COMPILER=gfortran -DSL=MKL -DARCH_LIST="znver3;znver4"
+FC=flang cmake -S libs -B build/aocc -DSL=AOCL
+cmake --build build/aocc -j
 ```
 
 #detail[
-  各変数は空なら自動判定です（`FC_COMPILER` は `PATH` から, `SL` は `MKLROOT`/`AOCL_ROOT` から, ターゲット一覧は `detect_arch.sh` から）。ライブラリはビルドツリーではなく `libs/` に出力します（`_loader.py` がそこを見るため）。
+  各変数は空なら自動判定です（`FC_COMPILER` は `PATH` から, `SL` は `MKLROOT`/`AOCL_ROOT` から, ターゲット一覧は `detect_arch.sh` から）。コンパイラごとにビルドディレクトリを分けてください。`cmake --build` はそのディレクトリのライブラリを `_loader.py` が読む `libs/` にコピーします。
 ]
 
 

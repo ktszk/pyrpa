@@ -212,6 +212,7 @@ subroutine lin_eliash_soc(delta_full,chi,Gk,uni,init_delta,Vmat,sgnsig,sgnsig2,p
   !!                      (>0 even, <0 odd) and its magnitude picks the seed; 0 = unit-matrix seed,
   !!                      -10 = parity mixing.  See the notes at the top of this file.
   use,intrinsic:: iso_c_binding, only:c_int64_t,c_double,c_int32_t
+  use,intrinsic:: iso_fortran_env, only:output_unit
   use eliash_krylov
   use lin_eliash_soc_op
   use grid_work, only:grid_work_free
@@ -382,6 +383,7 @@ subroutine lin_eliash_soc(delta_full,chi,Gk,uni,init_delta,Vmat,sgnsig,sgnsig2,p
   nullify(op_olist,op_slist,op_kmap,op_invk,op_invs,op_invschi,op_idk,op_ipk,op_Vmat,op_sgnsig,&
        op_sgnsig2,op_prt,op_Gk,op_chi,op_fk)
   deallocate(delta,newdelta,fk)
+  flush(output_unit)  ! Python reads the solver log as soon as this call returns.
 contains
   logical function is_spin_rotation_invariant()
     !> true if G has no spin-flip part and equal up/down blocks (no SOC, no Zeeman field)

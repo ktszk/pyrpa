@@ -121,8 +121,8 @@ What is detected is listed below; a value given on the command line always wins.
 #table(
   columns: (auto, auto, 1fr),
   [*Variable*], [*Meaning*], [*Detected as*],
-  [`FC`], [compiler], [the first of `ifx`, `ifort`, `flang`, `amdflang`, `gfortran` on `PATH`],
-  [`SL`], [BLAS/LAPACK], [MKL if `MKLROOT` is set, AOCL if `AOCL_ROOT` is set, otherwise OpenBLAS],
+  [`FC`], [compiler], [the first of `ifx`, `ifort`, `flang`, `amdflang`, `flang-new`, `gfortran` on `PATH`],
+  [`SL`], [BLAS/LAPACK], [flang prefers AOCL if `AOCL_ROOT` is set. Otherwise check `MKLROOT`, then `AOCL_ROOT`, then use OpenBLAS],
   [`ARCH`], [CPU target], [`znver3` on AMD, `x86-64-v3` on Intel (both portable AVX2 settings). Use `znver4` / `x86-64-v4` for AVX-512 machines only],
 )
 
@@ -174,11 +174,13 @@ No special settings are needed. With MKL (`SL=MKL`) the GNU threading layer (`-l
 ```bash
 cmake -S libs -B build && cmake --build build -j     # = make auto
 cmake -S libs -B build -DARCH=znver4                 # = make ARCH=znver4 (single libfmod.so)
-cmake -S libs -B build -DFC_COMPILER=gfortran -DSL=MKL -DARCH_LIST="znver3;znver4"
+cmake -S libs -B build/gnu -DFC_COMPILER=gfortran -DSL=MKL -DARCH_LIST="znver3;znver4"
+FC=flang cmake -S libs -B build/aocc -DSL=AOCL
+cmake --build build/aocc -j
 ```
 
 #detail[
-  Every variable is auto-detected when empty (`FC_COMPILER` from `PATH`, `SL` from `MKLROOT`/`AOCL_ROOT`, the target list from `detect_arch.sh`). Libraries are written to `libs/`, not the build tree, because that is where `_loader.py` looks.
+  Every variable is auto-detected when empty (`FC_COMPILER` from `PATH`, `SL` from `MKLROOT`/`AOCL_ROOT`, the target list from `detect_arch.sh`). Each build tree keeps its own library and copies the selected build into `libs/` for `_loader.py`. Use a separate build directory for each compiler.
 ]
 
 

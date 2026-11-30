@@ -23,6 +23,7 @@ subroutine mkself_soc(sigmak,mu,Vmat,kmap,invk,invs,olist,slist,hamk,eig,uni,mu_
      rfill,temp,scf_loop,pp,eps,Nkall,Nk,Nw,Norb,Nchi,Nx,Ny,Nz,sub_sigma,sw_out,&
      sw_in,m_diis,sw_rescale,sigma_scale,ovlk,nonorth) bind(C)
   use,intrinsic:: iso_c_binding, only:c_int64_t,c_double,c_int32_t,c_bool
+  use,intrinsic:: iso_fortran_env, only:output_unit
   use flex_scf, only:solve_mu,diis_state,diis_init,diis_free,mix_sigma
   use mkself_soc_rn
   use freq_grid, only:fg_uniform
@@ -202,6 +203,7 @@ subroutine mkself_soc(sigmak,mu,Vmat,kmap,invk,invs,olist,slist,hamk,eig,uni,mu_
      call renew_mu()
   end if
   nullify(rn_Gk,rn_sigmak,rn_hamk,rn_uni,rn_ovlk,rn_eig,rn_kmult)
+  flush(output_unit)  ! Python reads the solver log as soon as this call returns.
 contains
   subroutine make_green_inverse()
     if(nonorth)then

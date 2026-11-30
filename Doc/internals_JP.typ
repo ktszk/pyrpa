@@ -181,9 +181,9 @@ plibs.regrid_sigma_bin(temp_new=..., Nw_new=..., w_scale=...)
 
 = ビルドの内部
 
-- *`SL` の自動判定.* 読み込まれているモジュール（`MKLROOT`, `AOCL_ROOT`）に合わせて判定しています。root が設定されていないライブラリを選ぶと, BLAS のシンボルが未解決のまま import 時に初めて落ちる `libfmod.so` ができてしまうためです。
+- *`SL` の自動判定.* Flang で `AOCL_ROOT` が設定されていれば AOCL を優先します。それ以外は `MKLROOT`, `AOCL_ROOT` の順に確認し, どちらも無ければ OpenBLAS を使います。Make と CMake はともに共有ライブラリのリンク時に未解決シンボルを検出します。
 - *gfortran と BLAS の整数型.* gfortran は同じファイル内で同じ外部手続きを異なる整数の型で呼ぶとエラーにするため, BLAS/LAPACK の整数引数はファイルごとに型を揃えています（`fmod.f90` では `c_int64_t`）。
-- *CMake.* 参照実装は makefile 側です。C++ コンパイラが必要なのは pocketfft 経路だけで, MKL 経路では CXX 言語自体を有効にしないため, `ifx` はあるが `icpx` が無い oneAPI 環境でも configure できます。`flang` と AOCC のモジュールを併用する場合, makefile は子プロセスの `CPATH` と `LIBRARY_PATH` の掃除も行いますが, CMake 側は行いません。
+- *コンパイラの選択.* CMake は実際に検出した Fortran コンパイラの ID からオプションを選びます。Make と CMake はともに pocketfft のラッパーに C++ を使い, Fortran ドライバでカーネルと対応する OpenMP ランタイムをリンクします。
 
 = FLEX と Eliashberg の実装
 
