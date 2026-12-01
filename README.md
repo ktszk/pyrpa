@@ -21,7 +21,7 @@ fluctuations and superconductivity. The heavy kernels are OpenMP-parallel Fortra
   the IR basis for the Matsubara axis, an AiiDA interface with provenance
 
 ## Requirements
-- Fortran compiler: Intel oneAPI `ifx`, GNU `gfortran` or AMD AOCC `flang`.
+- Fortran compiler: Intel oneAPI `ifx`, GNU `gfortran` or AMD AOCC (`aof` from 6.0, or the classic `flang`).
   Intel Classic `ifort` and LLVM/ROCm Flang are also supported.
 - BLAS/LAPACK: MKL, AOCL (BLIS and FLAME) or OpenBLAS
 - FFT: MKL provides its FFTW3 interface when `SL=MKL`. With other BLAS libraries,
@@ -56,7 +56,7 @@ tempK = 200           # temperature [K]
 
 | Variable | Meaning | Detected as |
 |----------|---------|-------------|
-| `FC` | compiler | the first of `ifx`, `ifort`, `flang`, `amdflang`, `flang-new`, `gfortran` on `PATH` |
+| `FC` | compiler | the first of `ifx`, `ifort`, `aof`, `flang`, `amdflang`, `flang-new`, `gfortran` on `PATH` |
 | `SL` | BLAS/LAPACK | flang prefers `AOCL` when `AOCL_ROOT` is set. Otherwise `MKLROOT` selects `MKL`, then `AOCL_ROOT` selects `AOCL`, with `OpenBLAS` as the fallback |
 | `ARCH` | CPU target | `znver3` on AMD, `x86-64-v3` on Intel (portable AVX2); `znver4` / `x86-64-v4` for AVX-512 only |
 
@@ -66,12 +66,13 @@ Load the compiler environment first. From the repository root, choose one row.
 |-----------|------|---------------------|
 | Intel oneAPI + MKL | `make -C libs -j FC=ifx SL=MKL` | `FC=ifx cmake -S libs -B build/oneapi -DSL=MKL` |
 | GNU + OpenBLAS | `make -C libs -j FC=gfortran SL=OpenBLAS` | `FC=gfortran cmake -S libs -B build/gnu -DSL=OpenBLAS` |
-| AMD AOCC + AOCL | `make -C libs -j FC=flang SL=AOCL` | `FC=flang cmake -S libs -B build/aocc -DSL=AOCL` |
+| AMD AOCC 6.0+ (`aof`) + AOCL | `make -C libs -j FC=aof SL=AOCL` | `FC=aof cmake -S libs -B build/aof -DSL=AOCL` |
+| AMD AOCC (classic `flang`) + AOCL | `make -C libs -j FC=flang SL=AOCL` | `FC=flang cmake -S libs -B build/aocc -DSL=AOCL` |
 
 Build the chosen CMake directory with, for example, `cmake --build build/aocc -j`.
 CMake also accepts `-DCMAKE_Fortran_COMPILER=...` and `-DFC_COMPILER=...`. Use a
 separate build directory per compiler. If both ROCm and AOCC are installed, set
-`FC` to the full path of AOCC's `bin/flang`. Set `AOCL_ROOT` to the prefix containing
+`FC` to `aof` or to the full path of AOCC's `bin/flang`. Set `AOCL_ROOT` to the prefix containing
 `lib_LP64` or `lib` (for example, the AOCL `aocc/ST` directory). Both build systems
 also accept an explicit `MKLROOT`, `AOCL_ROOT` or `FFTZ_ROOT` (with `-D` for CMake).
 For an AOCC build, use a NumPy/SciPy environment compatible with LLVM OpenMP,

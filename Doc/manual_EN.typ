@@ -94,7 +94,7 @@ Then try `option = 2` (Fermi surface), `option = 7` (spin susceptibility), `opti
 == What you need
 
 - Python 3.11 or later (the standard `tomllib` reads the `U`, `J` parameter sets)
-- A Fortran compiler (ifx / ifort, flang / amdflang or gfortran) and BLAS/LAPACK (MKL, AOCL or OpenBLAS)
+- A Fortran compiler (ifx / ifort, aof / flang / amdflang or gfortran) and BLAS/LAPACK (MKL, AOCL or OpenBLAS)
 - Python packages:
   - `numpy`, `scipy`, `matplotlib`
   - `skimage` (Fermi surfaces option=2,3, cyclotron mass option=18, dHvA option=19)
@@ -121,7 +121,7 @@ What is detected is listed below; a value given on the command line always wins.
 #table(
   columns: (auto, auto, 1fr),
   [*Variable*], [*Meaning*], [*Detected as*],
-  [`FC`], [compiler], [the first of `ifx`, `ifort`, `flang`, `amdflang`, `flang-new`, `gfortran` on `PATH`],
+  [`FC`], [compiler], [the first of `ifx`, `ifort`, `aof`, `flang`, `amdflang`, `flang-new`, `gfortran` on `PATH` (`aof` is the LLVM-based Fortran compiler of AOCC 6.0 and later)],
   [`SL`], [BLAS/LAPACK], [flang prefers AOCL if `AOCL_ROOT` is set. Otherwise check `MKLROOT`, then `AOCL_ROOT`, then use OpenBLAS],
   [`ARCH`], [CPU target], [`znver3` on AMD, `x86-64-v3` on Intel (both portable AVX2 settings). Use `znver4` / `x86-64-v4` for AVX-512 machines only],
 )
@@ -175,8 +175,8 @@ No special settings are needed. With MKL (`SL=MKL`) the GNU threading layer (`-l
 cmake -S libs -B build && cmake --build build -j     # = make auto
 cmake -S libs -B build -DARCH=znver4                 # = make ARCH=znver4 (single libfmod.so)
 cmake -S libs -B build/gnu -DFC_COMPILER=gfortran -DSL=MKL -DARCH_LIST="znver3;znver4"
-FC=flang cmake -S libs -B build/aocc -DSL=AOCL
-cmake --build build/aocc -j
+FC=aof cmake -S libs -B build/aof -DSL=AOCL          # AOCC 6.0+; FC=flang for AOCC's classic flang
+cmake --build build/aof -j
 ```
 
 #detail[

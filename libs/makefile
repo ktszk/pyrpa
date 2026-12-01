@@ -2,6 +2,7 @@
 #   make FC=ifx SL=MKL
 #   make FC=gfortran SL=OpenBLAS
 #   make FC=/path/to/aocc/bin/flang SL=AOCL AOCL_ROOT=/path/to/aocl/aocc/ST
+#   make FC=/path/to/aocc/bin/aof SL=AOCL AOCL_ROOT=/path/to/aocl/aocc/ST   (AOCC 6.0+)
 #
 .DEFAULT_GOAL := all
 FLIBSO := libfmod.so
@@ -42,19 +43,21 @@ IFORT_ARCH = $(if $(filter znver% x86-64-v3,$(ARCH)),-mavx2,$(if $(filter x86-64
 #
 # GNU Make defines FC=f77 and CXX=g++ as built-ins. An explicit compiler
 # (including one exported by a toolchain module) takes precedence.
+# AOCC 6.0 ships two Fortran drivers: aof (LLVM Flang based) and the classic
+# PGI-derived flang. aof comes first because a bare 'flang' may be ROCm's.
 ifneq ($(filter default undefined,$(origin FC)),)
-  FC := $(firstword $(foreach c,ifx ifort flang amdflang flang-new gfortran,$(shell command -v $(c))))
+  FC := $(firstword $(foreach c,ifx ifort aof flang amdflang flang-new gfortran,$(shell command -v $(c))))
 endif
 FC_PATH := $(shell command -v $(FC))
 FCNAME := $(notdir $(FC))
-ifneq ($(filter %flang %flang-new flang-%,$(FCNAME)),)
+ifneq ($(filter %flang %flang-new flang-% %aof aof-%,$(FCNAME)),)
   FCFAM := flang
 else ifneq ($(findstring gfortran,$(FCNAME)),)
   FCFAM := gfortran
 else ifneq ($(filter ifx ifort,$(FCNAME)),)
   FCFAM := $(FCNAME)
 else
-  $(error Set FC to ifx, ifort, gfortran or flang (got '$(FC)'))
+  $(error Set FC to ifx, ifort, gfortran, flang or aof (got '$(FC)'))
 endif
 
 # Keep the C++ driver in the same installation when several flangs are on PATH.
@@ -192,6 +195,7 @@ endif
 # selected driver for its runtime before module-provided library search paths.
 ifneq ($(FC_PATH),)
   OMP_LIBPATH := $(shell env -u LIBRARY_PATH $(FC) -print-file-name=$(OMP_LIB) 2>/dev/null)
+  # aof rejects -print-file-name: take the runtime installed beside the driver.
   ifeq ($(FCFAM)$(OMP_LIBPATH),flang)
     OMP_LIBPATH := $(realpath $(dir $(realpath $(FC_PATH)))../lib/libomp.so)
   endif
