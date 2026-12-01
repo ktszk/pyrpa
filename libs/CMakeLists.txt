@@ -23,7 +23,8 @@ if(NOT CMAKE_Fortran_COMPILER)
   if(FC_COMPILER)
     set(CMAKE_Fortran_COMPILER "${FC_COMPILER}")
   elseif("$ENV{FC}" STREQUAL "" AND NOT CMAKE_TOOLCHAIN_FILE AND NOT DEFINED ENV{CMAKE_TOOLCHAIN_FILE})
-    find_program(CMAKE_Fortran_COMPILER NAMES ifx ifort flang amdflang flang-new gfortran REQUIRED)
+    # AOCC 6.0's aof (LLVM Flang based) before a bare flang, which may be ROCm's.
+    find_program(CMAKE_Fortran_COMPILER NAMES ifx ifort aof flang amdflang flang-new gfortran REQUIRED)
   endif()
 endif()
 project(pyrpa LANGUAGES Fortran)
@@ -52,6 +53,7 @@ elseif(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
     set(_cxx_name g++)
   endif()
 elseif(CMAKE_Fortran_COMPILER_ID MATCHES "^(Flang|LLVMFlang)$")
+  # Flang: AOCC's classic flang; LLVMFlang: AOCC 6.0's aof, ROCm's amdflang, flang-new
   set(FCFAM flang)
   set(_cxx_name clang++)
 else()
@@ -243,6 +245,7 @@ endif()
 execute_process(COMMAND "${CMAKE_COMMAND}" -E env --unset=LIBRARY_PATH
                 "${CMAKE_Fortran_COMPILER}" "-print-file-name=${_omp_lib}"
                 OUTPUT_VARIABLE _omp_libpath OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+# aof rejects -print-file-name: take the runtime installed beside the driver.
 if(FCFAM STREQUAL "flang" AND NOT IS_ABSOLUTE "${_omp_libpath}")
   get_filename_component(_driver "${CMAKE_Fortran_COMPILER}" REALPATH)
   get_filename_component(_bin "${_driver}" DIRECTORY)

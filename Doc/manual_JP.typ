@@ -95,7 +95,7 @@ pyrpa は, タイトバインディング模型（Wannier90 や ecalj などの�
 == 必要なもの
 
 - Python 3.11 以降（`U`, `J` のパラメータセットの読み込みに標準の `tomllib` を使います）
-- Fortran コンパイラ（ifx / ifort, flang / amdflang, gfortran のいずれか）と BLAS/LAPACK（MKL, AOCL, OpenBLAS のいずれか）
+- Fortran コンパイラ（ifx / ifort, aof / flang / amdflang, gfortran のいずれか）と BLAS/LAPACK（MKL, AOCL, OpenBLAS のいずれか）
 - Python パッケージ:
   - `numpy`, `scipy`, `matplotlib`
   - `skimage`（フェルミ面 option=2,3, サイクロトロン質量 option=18, dHvA option=19 で使用）
@@ -122,7 +122,7 @@ make ARCH=znver4              # CPU ターゲットを指定する場合
 #table(
   columns: (auto, auto, 1fr),
   [*変数*], [*意味*], [*自動判定*],
-  [`FC`], [コンパイラ], [`PATH` 上の `ifx`, `ifort`, `flang`, `amdflang`, `flang-new`, `gfortran` の最初に見つかったもの],
+  [`FC`], [コンパイラ], [`PATH` 上の `ifx`, `ifort`, `aof`, `flang`, `amdflang`, `flang-new`, `gfortran` の最初に見つかったもの（`aof` は AOCC 6.0 以降の LLVM ベースの Fortran コンパイラ）],
   [`SL`], [BLAS/LAPACK], [flang は `AOCL_ROOT` があれば AOCL を優先。それ以外は `MKLROOT`, `AOCL_ROOT` の順に確認し, どちらも無ければ OpenBLAS],
   [`ARCH`], [CPU ターゲット], [AMD では `znver3`, Intel では `x86-64-v3`（どちらも AVX2 を使う可搬な設定）。AVX-512 を持つ CPU 専用にするなら `znver4` / `x86-64-v4`],
 )
@@ -175,8 +175,8 @@ AMD 上で MKL を使う場合は `MKL_ENABLE_INSTRUCTIONS=AVX512`（Zen 4）ま
 cmake -S libs -B build && cmake --build build -j     # = make auto
 cmake -S libs -B build -DARCH=znver4                 # = make ARCH=znver4（libfmod.so 単体）
 cmake -S libs -B build/gnu -DFC_COMPILER=gfortran -DSL=MKL -DARCH_LIST="znver3;znver4"
-FC=flang cmake -S libs -B build/aocc -DSL=AOCL
-cmake --build build/aocc -j
+FC=aof cmake -S libs -B build/aof -DSL=AOCL          # AOCC 6.0 以降。従来の flang なら FC=flang
+cmake --build build/aof -j
 ```
 
 #detail[
