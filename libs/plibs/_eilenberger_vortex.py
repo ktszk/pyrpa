@@ -1422,6 +1422,20 @@ def _periodic_eval(field: np.ndarray, g: np.ndarray, px: np.ndarray, py: np.ndar
     return flibs.bilinear_cell_eval(field, px, py, g['Dlx'], g['Dly'], g['zeta'])
 
 
+def _uniform_A_shift(px: np.ndarray, py: np.ndarray, cb: float, sb: float, g: dict, Vw: int = 1) -> np.ndarray:
+    """-v_hat.A_B along chords for the UNIFORM field in the symmetric gauge,
+    A_B(r) = (pi Vw / 2S) z_hat x r, the gauge partner of the Abrikosov phase: under a lattice
+    translation grad(chi)/2 jumps by (pi Vw / 2S) z_hat x R, so grad(chi)/2 - A_B is cell
+    periodic.  Without it (the bare kappa=None limit) the Doppler shift carries the rigid
+    rotation about the cell centre and nothing gauge invariant is cell periodic.  On a
+    straight chord v_hat.A_B is constant (v_hat.(z_hat x v_hat) = 0), i.e. the value at the
+    anchor -- the same term as ~/codes/quasi's DuA0 = -v.A_B(base point).
+    Returned in the units of the London term: multiply by 1j*hvf to get the frequency shift.
+    @return -v_hat.A_B with the shape of px"""
+    cA = np.pi * Vw / (2.0 * g['S'])
+    return -cA * (px * sb - py * cb)
+
+
 def _london_A(g: np.ndarray, lam: float, Vw: int = 1, nfft: int = 64) -> tuple:
     """Finite-kappa (London) vector potential A(r) on the magnetic cell ``g``, as the
     low-pass-filtered bare supervelocity:  A(K) = (grad(chi)/2)(K) / (1 + lambda^2 K^2),
@@ -1486,7 +1500,7 @@ def solve_lattice_sc(coupling: float, temp: float, omega: np.ndarray, gap_sym: s
                      ds_xi: float = 0.3, itemax: int = 60, mix: float = 0.4, eps: float = 3.0e-3,
                      anderson: bool = True, m_and: int = 4, seed_profile: np.ndarray | None = None,
                      self_consistent_A: bool = False, mixA: float = 0.3, shape: str | None = None,
-                     theta0: float = 0.0, h: float = 0.0) -> dict | None:
+                     theta0: float = 0.0, h: float = 0.0, uniform_A: bool = False) -> dict | None:
     """
     @brief Self-consistent complex order parameter Psi(r)=|Psi|(r) e^{i chi(r)} of a
     true periodic vortex lattice, je-style: formulation A (phase kept in Delta) with
@@ -1545,9 +1559,18 @@ def solve_lattice_sc(coupling: float, temp: float, omega: np.ndarray, gap_sym: s
     makes f(w - i h) != f(w + i h)* in general.  Dbulk, xi (hence the B/Hc2 unit) and the
     London calibration stay the ZERO-Zeeman bulk values, so h only adds depairing.  h is
     an independent knob: for a physical field put h = mu_B B with B = field * B_xi.
-    @return state dict (X,Y,absD,Psi,chi,Dbulk,xi,a,...,h) for lattice_dos_sc
+    @param uniform_A: kappa=None only -- also subtract the uniform-field vector potential
+    A_B = (pi Vw / 2S) z_hat x r (symmetric gauge, _uniform_A_shift), as ~/codes/quasi does
+    with DuA0.  The superflow is then grad(chi)/2 - A_B, which is cell periodic; the default
+    (False) keeps the historical bare limit, whose Doppler shift contains the rigid rotation
+    about the cell centre.  Stored in the state, so lattice_dos_sc / lattice_free_energy
+    follow it.
+    @return state dict (X,Y,absD,Psi,chi,Dbulk,xi,a,...,h,uniform_A) for lattice_dos_sc
     """
     _reject_chiral_ff(gap_sym, 'solve_lattice_sc')
+    if uniform_A and kappa is not None:
+        raise NotImplementedError('uniform_A with finite kappa: the London A would have to be built from the '
+                                  'periodic part grad(chi)/2 - A_B; not implemented')
     bfull = np.linspace(0.0, 2.0 * np.pi, 180, endpoint=False)
     # xi must use the speed IN THE VORTEX PLANE, which depends on the field direction
     hvf_eff = (_eilenberger.fs_field_frame(fs, bdir)['hvf_eff']
@@ -1598,6 +1621,8 @@ def solve_lattice_sc(coupling: float, temp: float, omega: np.ndarray, gap_sym: s
         proj = wt_dir[ib] * np.conj(phi[ib]) * np.conj(eichi[ic])   # strip phase at anchor
         dch = (-(cb * _periodic_eval(Axg, g, px, py) + sb * _periodic_eval(Ayg, g, px, py))
                if lam is not None else None)
+        if uniform_A:                                  # -v.A_B of the uniform field (kappa=None only)
+            dch = _uniform_A_shift(px, py, cb, sb, g, Vw)
         chord.append((px, py, eichi, proj, dch))
     if seed_profile is not None:                       # warm start (units of Dbulk)
         A = Dbulk * np.asarray(seed_profile)
@@ -1680,7 +1705,7 @@ def solve_lattice_sc(coupling: float, temp: float, omega: np.ndarray, gap_sym: s
     return dict(X=X, Y=Y, absD=A, Psi=A * np.exp(1j * chi_grid), chi=chi_grid,
                 Dbulk=Dbulk, xi=xi, a=a, S=g['S'], geom=g, b1=g['b1'], b2=g['b2'],
                 a1=g['a1'], a2=g['a2'], acell=a, kappa=kappa, Vw=Vw, theta0=theta0,
-                Afield=((Axf, Ayf) if scA else None), iters=it + 1, err=err, h=h)
+                Afield=((Axf, Ayf) if scA else None), iters=it + 1, err=err, h=h, uniform_A=bool(uniform_A))
 
 
 def lattice_dos_sc(state: dict, gap_sym: int | str | None, wlist: np.ndarray, delta: float | None = None,
@@ -1717,6 +1742,7 @@ def lattice_dos_sc(state: dict, gap_sym: int | str | None, wlist: np.ndarray, de
     X, Y = state['X'], state['Y']
     g = state['geom']; Vw = state.get('Vw', 1)
     kappa = state.get('kappa'); lam = kappa * xi if kappa is not None else None
+    uA = bool(state.get('uniform_A', False))           # uniform-field A_B (solve_lattice_sc uniform_A)
     if state.get('Afield') is not None:                # self-consistent A (je A_renew)
         Axg, Ayg = state['Afield']
     else:
@@ -1754,6 +1780,8 @@ def lattice_dos_sc(state: dict, gap_sym: int | str | None, wlist: np.ndarray, de
         dom = (None if lam is None else
                -1j * hvfarr[ib] * (cb * _periodic_eval(Axg, g, px, py)
                                    + sb * _periodic_eval(Ayg, g, px, py)))
+        if uA:                                          # uniform-field A_B (state solved with it)
+            dom = 1j * hvfarr[ib] * _uniform_A_shift(px, py, cb, sb, g, Vw)
         gg, _ = flibs.riccati_chords_bc(z_s, base, hvfarr[ib], ds, dom=dom, row=ic)
         gm = gg.real.mean(axis=0)                       # <Re g> over anchors
         if wsp != 1.0:                                  # spin average of the two sectors
@@ -1813,6 +1841,7 @@ def lattice_free_energy(state: dict, coupling: float, temp: float, omega: np.nda
     A = state['absD']; g = state['geom']; xi = state['xi']; Dbulk = state['Dbulk']
     X, Y = state['X'], state['Y']; Vw = state.get('Vw', 1)
     kappa = state.get('kappa'); lam = kappa * xi if kappa is not None else None
+    uA = bool(state.get('uniform_A', False))           # uniform-field A_B (solve_lattice_sc uniform_A)
     Afield = state.get('Afield')
     Axg, Ayg = (Afield if Afield is not None
                 else (_london_A(g, lam, Vw) if lam is not None else (None, None)))
@@ -1856,6 +1885,8 @@ def lattice_free_energy(state: dict, coupling: float, temp: float, omega: np.nda
         dom = (None if lam is None else
                -1j * hvfarr[ib] * (cb * _periodic_eval(Axg, g, px, py)
                                    + sb * _periodic_eval(Ayg, g, px, py)))
+        if uA:                                                      # uniform-field A_B (as solved)
+            dom = 1j * hvfarr[ib] * _uniform_A_shift(px, py, cb, sb, g, Vw)
         Dia = Dl[ic]                                                # Delta at the anchor [Nanch]
         for sk, wk in zip(sq, wq):
             gc, fc = flibs.riccati_chords_bc(om_s, sk * Dl, hvfarr[ib], ds, dom=dom, row=ic)
