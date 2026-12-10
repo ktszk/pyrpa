@@ -360,16 +360,23 @@ def test_lattice_free_energy_triangular():
     selects the vortex-lattice symmetry: for an isotropic s-wave gap the triangular
     lattice has the lower free energy, F(square) - F(triangular) > 0 (the generic
     Abrikosov result).  [The gap-anisotropy-driven square transition is a small fourfold
-    term not resolved by this real-space framework -- see calc_vortex_lattice_symmetry.]"""
+    term not resolved by this real-space framework -- see calc_vortex_lattice_symmetry.]
+    Solved with the uniform-field A_B (uniform_A=True): there the complex-form 'im' and the
+    exact 'coupling' functional agree on the difference (+6.2e-4 vs +6.8e-4).  In the bare
+    kappa=None state they do not (+2e-5 vs +9e-4; the gauge term, see _uniform_A_shift)."""
     wc, T = 0.5, 8e-4
     om = E.matsubara(T, wc)
-    F = {}
+    F, Fc = {}, {}
     for latt in ('square', 'triangular'):
         st = V.solve_lattice_sc(0.6, T, om, gap_sym='s', field=0.2, lattice=latt,
-                                Ng=18, nbeta=24, kappa=None, itemax=150, mix=0.4, eps=1e-3)
+                                Ng=18, nbeta=24, kappa=None, itemax=150, mix=0.4, eps=1e-3,
+                                uniform_A=True)
         F[latt] = V.lattice_free_energy(st, 0.6, T, om, 's', nbeta=48)
+        Fc[latt] = V.lattice_free_energy(st, 0.6, T, om, 's', nbeta=48, method='coupling')
     assert F['square'] < 0 and F['triangular'] < 0       # condensed (free energy lowered)
-    assert F['square'] - F['triangular'] > 1e-4          # triangular favored (isotropic)
+    dF, dFc = F['square'] - F['triangular'], Fc['square'] - Fc['triangular']
+    assert dF > 1e-4 and dFc > 1e-4                      # triangular favored (isotropic)
+    assert abs(dF - dFc) < 0.2 * dFc                     # complex im agrees with coupling
 
 
 def test_lattice_symmetry_gap_anisotropy_resolved():

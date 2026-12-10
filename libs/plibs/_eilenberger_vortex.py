@@ -1800,7 +1800,9 @@ def lattice_free_energy(state: dict, coupling: float, temp: float, omega: np.nda
     (PRB 59, 8902; cond-mat/9704147 Eq. 10-12; cond-mat/0205012 Eq. 10-12):
         F_el/(N0 Delta0^2) = <|Psi(r)|^2>_r/(coupling Delta0^2)
                              - (2T/Delta0^2) sum_{wn>0} < I >_{r,FS},
-        I = (Delta* f + Delta f^dag)/(1+g) = 2 Re(Delta* f)/(1+g)   (scalar: f^dag=conj f).
+        I = Re[(Delta* f + Delta f^dag)/(1+g)],   f^dag(k; w~) = f(-k; w~*)^*.
+    f^dag is NOT conj(f) once a supercurrent flows (that shortcut holds only for current-free
+    states); it is taken from the reversed chord through the same anchor, see method='im'.
     The magnetic-field term kappa^2@<h^2@> is omitted: in the extreme type-II limit B is
     uniform so it is identical for every lattice symmetry and cancels in the difference
     F(square)-F(triangular) -- which is what selects the vortex-lattice symmetry.
@@ -1824,18 +1826,27 @@ def lattice_free_energy(state: dict, coupling: float, temp: float, omega: np.nda
     @param        h: Zeeman energy (None = the h the state was solved with), spin-averaged over
                      the sectors w_n +- i h.  F stays F_s - F_n at the same h, so the normal-state
                      spin polarization cancels.
-    @param   method: 'im' = the Ichioka-Machida I above.  Its 2Re(Delta* f)/Re(1+g) takes the
-                     real parts separately, which is exact for the uniform state only on the real
-                     Matsubara axis: with h != 0 it misses the uniform 2Re(R - w~) (by 2% at h=0.4 Delta).
+    @param   method: 'im' = the Ichioka-Machida I above in its complex form.  f^dag(k) comes from the
+                     reversed chord (direction -v, same |v|, the same Delta(k) on its points, the A shift
+                     of direction -v) at the conjugate frequency w~* (this swaps the Zeeman sectors):
+                     f^dag = conj(f_reversed).  No parity or inversion assumption (Delta(-k) never
+                     enters).  Two Riccati passes per direction; exact for the uniform state at any h
+                     (gives 2Re(R - w~)).  With the uniform-field A_B in the state (uniform_A=True) it
+                     agrees with 'coupling': lattice differences within 1.4e-4 in the isotropic model,
+                     within 7e-6 for the KFe2As2 10-orbital s+- pair (absolute offset ~5e-4, common to
+                     the lattices).  In the bare kappa=None state (no A_B) the gauge term puts both
+                     off by ~1e-2.
+                     'im_legacy' = the form used before 2026-12-10, 2Re(Delta* f)/Re(1+g) (f^dag taken
+                     as conj f): blind to most of the supercurrent kinetic energy, so it can misorder
+                     lattices.  Kept only to reproduce earlier results.
                      'coupling' = the exact functional by coupling-constant (amplitude) integration,
                          F = <|Delta|^2>/coupling - 2T sum_{wn>0} int_0^1 (ds/s) <2 Re(s Delta* f[s Delta])>,
                      whose amplitude derivative IS the solver's gap equation, so it is stationary at
                      the converged state, exact for the uniform state at any h, and the right one for
                      the Pauli first-order transition.  The finite-kappa A(r), if any, is held fixed
-                     along s.  Default: 'im' at h = 0 (every earlier result), 'coupling' at h != 0.
-                     The two do NOT agree in the lattice even at h = 0, so compare free energies
-                     across h only within ONE method.
-    @param       nq: Gauss-Legendre points in s for method='coupling' (cost ~nq x 'im')
+                     along s.  Default: 'im' at h = 0, 'coupling' at h != 0.
+                     Compare free energies across h only within ONE method.
+    @param       nq: Gauss-Legendre points in s for method='coupling' (cost ~nq/2 x 'im')
     @return F_el/(N0 Delta0^2) (dimensionless)
     """
     A = state['absD']; g = state['geom']; xi = state['xi']; Dbulk = state['Dbulk']
@@ -1869,7 +1880,7 @@ def lattice_free_energy(state: dict, coupling: float, temp: float, omega: np.nda
     om_s, wsp = _zeeman_sectors(omega, h)
     if method is None:
         method = 'im' if h == 0.0 else 'coupling'
-    if method == 'im':
+    if method in ('im', 'im_legacy'):
         sq, wq = np.array([1.0]), np.array([1.0])
     elif method == 'coupling':                          # Gauss-Legendre on s in (0, 1)
         sq, wq = np.polynomial.legendre.leggauss(nq)
@@ -1888,9 +1899,20 @@ def lattice_free_energy(state: dict, coupling: float, temp: float, omega: np.nda
         if uA:                                                      # uniform-field A_B (as solved)
             dom = 1j * hvfarr[ib] * _uniform_A_shift(px, py, cb, sb, g, Vw)
         Dia = Dl[ic]                                                # Delta at the anchor [Nanch]
+        if method == 'im':
+            # f^dag(k; w~) = f(-k; w~*)^*: the reversed chord through the same anchor (row ic of the
+            # odd-length chord) carries Delta(k) reversed and the shift of direction -v (-dom reversed;
+            # both the London and the A_B shift are linear in v_hat)
+            gc, fc = flibs.riccati_chords_bc(om_s, Dl, hvfarr[ib], ds, dom=dom, row=ic)
+            _, fr = flibs.riccati_chords_bc(np.conj(om_s), np.ascontiguousarray(Dl[::-1]), hvfarr[ib], ds,
+                                            dom=None if dom is None else np.ascontiguousarray(-dom[::-1]),
+                                            row=ic)
+            Ii = np.real((np.conj(Dia)[:, None] * fc + Dia[:, None] * np.conj(fr)) / (1.0 + gc))
+            Isum += wt_dir[ib] * wsp * Ii.sum(axis=1).mean()
+            continue
         for sk, wk in zip(sq, wq):
             gc, fc = flibs.riccati_chords_bc(om_s, sk * Dl, hvfarr[ib], ds, dom=dom, row=ic)
-            if method == 'im':
+            if method == 'im_legacy':
                 Ii = 2.0 * np.real(np.conj(Dia)[:, None] * fc) / (1.0 + gc).real   # [Nanch, Nw]
             else:                                   # (1/s) <2Re(s Delta* f[s Delta])>
                 Ii = wk * 2.0 * np.real(np.conj(Dia)[:, None] * fc)
@@ -1924,7 +1946,10 @@ def calc_vortex_lattice_symmetry(coupling: float, temp: float, wc: float, gap_sy
     selection too (e.g. s-wave square lattices in the borocarbides) -- the route to apply
     this to a real (iron-based) FS with the multiband-projected gap.
     Extreme type-II (kappa=None): the magnetic-field energy is uniform and cancels, so the
-    electronic free energy selects the geometry.  Warm-started across the scan.
+    electronic free energy selects the geometry.  The lattices are solved with the uniform-field
+    A_B (solve_lattice_sc uniform_A=True): without it the gauge term leaves a spurious rigid
+    rotation in the superflow, and the 'im' and 'coupling' free energies disagree on the
+    lattice differences.  Warm-started across the scan.
     @param    coupling: dimensionless separable pairing coupling lambda
     @param        temp: temperature k_B*T [eV]
     @param          wc: Matsubara cutoff energy [eV]
@@ -1962,7 +1987,7 @@ def calc_vortex_lattice_symmetry(coupling: float, temp: float, wc: float, gap_sy
                 st = solve_lattice_sc(coupling, temp, omega, gap_sym=gap_sym, field=b,
                                       shape=(0.5, r), theta0=th, Ng=Ng, nbeta=nbeta,
                                       kappa=None, itemax=180, mix=0.4, eps=8e-4,
-                                      seed_profile=seed, fs=fs, h=hb)
+                                      seed_profile=seed, fs=fs, h=hb, uniform_A=True)
                 if st is None:
                     continue
                 seed = st['absD'] / st['Dbulk']            # warm start within the ratio
