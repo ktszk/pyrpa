@@ -429,6 +429,7 @@ subroutine mkself(sigmak,mu,Smat,Cmat,kmap,invk,olist,hamk,eig,uni,mu_init,rfill
      call gen_green0(Gk,eig,uni,mu,temp,Nk,Nw,Norb)
   end if
   call get_chi_map(chi_map,irr_chi,olist,Nchi)
+  if (ferr_on()) return
   call diis_init(diis,m_diis,Nk,Nw,Norb)
   allocate(eig_gkinv(Norb,Nk,Nw))
   ! state of get_rn (module mkself_rn)

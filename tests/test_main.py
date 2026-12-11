@@ -15,7 +15,9 @@ def _setup():
                      Norb=1, plist=np.ones(1), avec=np.eye(3), Arot=np.eye(3))
 
 
-def test_eilenberger_wannier_fs_uses_selected_chemical_potential():
+def test_eilenberger_chemical_potential():
+    """Eilenberger modes of main.py: which chemical potential the Wannier and model Fermi surfaces use."""
+    # eilenberger wannier fs uses selected chemical potential
     flags = dict(eil_fs_kind='wannier', eil_fs_traj=None, eil_surf_dvector=False,
                  eil_vort_maxwell=False, eil_vort_current=False, eil_vort_chiral=False,
                  eil_vort_lattice_sc=False, eil_field_list=None)
@@ -43,8 +45,7 @@ def test_eilenberger_wannier_fs_uses_selected_chemical_potential():
                 assert len(build.call_args_list) == (2 if mode == 'vortex_dvector' else 1)
                 assert all(call.args[4] == wanted for call in build.call_args_list)
 
-
-def test_eilenberger_model_fs_does_not_solve_chemical_potential():
+    # eilenberger model fs does not solve chemical potential
     s = _setup()
     with mock.patch.object(app, 'eil_fs_kind', 'ellipse'), \
          mock.patch.object(app.plibs, 'get_mu') as get_mu:
@@ -52,8 +53,7 @@ def test_eilenberger_model_fs_does_not_solve_chemical_potential():
         assert s.mu is None
         get_mu.assert_not_called()
 
-
-def test_eilenberger_wannier_fs_lies_on_fixed_mu():
+    # eilenberger wannier fs lies on fixed mu
     rvec, ham_r, norb, _ = app.plibs.import_hoppings(
         os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'inputs', 'square.hop'), 1)
     s = app.Setup(rvec=rvec, ham_r=ham_r, S_r=[], Norb=norb, plist=np.ones(norb),
@@ -116,10 +116,11 @@ def _input_error(fn, *args) -> str:
     raise AssertionError(f'{fn.__name__} accepted the input')
 
 
-def test_header_temperature_and_integer_modes():
-    """temp alone sets the temperature; a missing or non-positive one, and option /
-    color_option outside their enums, are InputErrors; plain integers become the enums
-    (the manual writes option = 0, which used to crash on option.description)."""
+def test_input_validation():
+    """Header and mode settings are checked, and an input error gives a non-zero exit status."""
+    # temp alone sets the temperature; a missing or non-positive one, and option /
+    # color_option outside their enums, are InputErrors; plain integers become the enums
+    # (the manual writes option = 0, which used to crash on option.description).
     hdr = dict(fname=_SQUARE, ftype=1, option=0, color_option=2, temp=0.01)
     with mock.patch.multiple(app, **hdr):
         app.check_header()
@@ -129,11 +130,9 @@ def test_header_temperature_and_integer_modes():
         with mock.patch.multiple(app, **{**hdr, **bad}):
             assert msg in _input_error(app.check_header)
 
-
-def test_mode_settings_reject_undrawable_colours_and_bad_tau_mode():
-    """A colour mode the plot cannot draw (GAP outside option 3; VELOCITY or GAP on the
-    DOS, which drew an empty figure) and tau_mode='epa' without its file stop with an
-    InputError instead of a traceback."""
+    # A colour mode the plot cannot draw (GAP outside option 3; VELOCITY or GAP on the
+    # DOS, which drew an empty figure) and tau_mode='epa' without its file stop with an
+    # InputError instead of a traceback.
     C, M = app.ColorMode, app.CalcMode
     for opt, col in ((M.FERMI_2D, C.GAP), (M.BAND, C.GAP), (M.DOS, C.VELOCITY), (M.DOS, C.GAP)):
         with mock.patch.multiple(app, option=opt, color_option=col):
@@ -146,9 +145,7 @@ def test_mode_settings_reject_undrawable_colours_and_bad_tau_mode():
     with mock.patch.multiple(app, option=M.CONDUCTIVITY_BT, tau_mode='const2'):
         assert 'tau_mode' in _input_error(app.check_mode_settings, 1)
 
-
-def test_main_exits_nonzero_on_input_error():
-    """A job script has to see the failure in the exit status."""
+    # A job script has to see the failure in the exit status.
     with mock.patch.object(app, 'setup', side_effect=app.InputError('bad header')):
         try:
             app.main()

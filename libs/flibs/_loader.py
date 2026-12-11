@@ -152,10 +152,11 @@ def _load_library() -> ctypes.CDLL:
         except OSError as exc:
             rejected.append(str(exc))
             continue
-        # The branch-selecting solver changed the C argument list, including the output position.
-        if hasattr(lib, 'lin_eliash_v2'):
+        required = ('lin_eliash_v2', 'get_chi0_conv_mapped', 'bz_classify', 'bz_clip')
+        missing = [symbol for symbol in required if not hasattr(lib, symbol)]
+        if not missing:
             return lib
-        rejected.append(f"{path.name} lacks lin_eliash_v2 (incompatible ABI)")
+        rejected.append(f"{path.name} lacks {', '.join(missing)} (incompatible ABI)")
     reason = "; ".join(rejected) or f"no library for this CPU in {_LIB_DIR}"
     raise OSError(f"Cannot load libfmod: {reason}. Rebuild with make -C libs.")
 

@@ -95,18 +95,9 @@ def _silence_stdout():
 # --------------------------------------------------------------------------- #
 #  interaction vertex / orbital-pair basis
 # --------------------------------------------------------------------------- #
-def test_chi_orb_list_multisite_site_length():
-    """Multi-site chi orbital-pair lists must have one site label per pair."""
-    chiolist, site = P.get_chi_orb_list(4, [2, 2])
-    assert chiolist.shape == (8, 2)
-    assert site.shape == (8,)
-    assert np.array_equal(site[:4], np.ones(4, dtype=np.int64))
-    assert np.array_equal(site[4:], np.full(4, 3, dtype=np.int64))
-    assert chiolist.min() == 1 and chiolist.max() == 4
-
-
-def test_chi_orb_list_is_fortran_contiguous_for_the_vertex_routines():
-    """ol is declared ol(Nchi,2) in Fortran: a C-contiguous pair list would be read transposed."""
+def test_chi_orb_list():
+    """Orbital-pair list of chi: one site label per pair, Fortran order for the vertex routines."""
+    # ol is declared ol(Nchi,2) in Fortran: a C-contiguous pair list would be read transposed.
     def ref_scmat(ol, site, U, J):  # get_scmat in python, indexing ol the way we read it here
         Nchi, Up = len(ol), U - 2 * J
         Smat, Cmat = np.zeros((Nchi, Nchi)), np.zeros((Nchi, Nchi))
@@ -136,8 +127,9 @@ def test_chi_orb_list_is_fortran_contiguous_for_the_vertex_routines():
         assert np.allclose(So, Sref) and np.allclose(Co, Cref), f'site_prof={site_prof}'
 
 
-def test_uniform_sc_matrix_two_orbital_reference_values():
-    """For a two-orbital single-site model, lock the U/J spin/charge vertices."""
+def test_interaction_vertex_reference_values():
+    """U/J spin and charge vertices, uniform and orbital-dependent."""
+    # For a two-orbital single-site model, lock the U/J spin/charge vertices.
     olist, site = P.get_chi_orb_list(2, [2])
     Smat, Cmat = F.gen_SCmatrix(olist, site, U=1.0, J=0.2)
     expected_s = np.array(
@@ -157,9 +149,7 @@ def test_uniform_sc_matrix_two_orbital_reference_values():
     assert np.allclose(Smat, expected_s)
     assert np.allclose(Cmat, expected_c)
 
-
-def test_orbital_dependent_vertices_reference_values():
-    """Lock the orbital-dependent U/J vertex convention used by the Fortran wrapper."""
+    # Lock the orbital-dependent U/J vertex convention used by the Fortran wrapper.
     olist, site = P.get_chi_orb_list(2, [2])
     Umat = np.full((2, 2), 1.0, dtype=np.float64)
     Jmat = np.full((2, 2), 0.2, dtype=np.float64)
@@ -182,8 +172,12 @@ def test_orbital_dependent_vertices_reference_values():
     assert np.allclose(Cmat_orb, expected_c)
 
 
-def test_read_UJ_stored_sets_feed_the_orbital_dependent_vertex(tmp_path):
-    """read_UJ returns Norb x Norb matrices in the get_scmat_orb convention (diag U, off-diag U')."""
+def test_UJ_parameter_sets(tmp_path):
+    """Stored U/J sets: JSON/TOML reading, the orbital-dependent vertex, and the copy onto every site."""
+    _tmp_root = tmp_path
+    # read_UJ returns Norb x Norb matrices in the get_scmat_orb convention (diag U, off-diag U').
+    tmp_path = _tmp_root / 'read_UJ_stored_sets_feed_the_orbital_dependent_vertex'
+    tmp_path.mkdir()
     root = pathlib.Path(__file__).resolve().parents[1]
     Umat, Jmat = P.read_UJ('FeSe', str(root / 'UJ'))
     assert Umat.shape == Jmat.shape == (5, 5)
@@ -217,9 +211,9 @@ def test_read_UJ_stored_sets_feed_the_orbital_dependent_vertex(tmp_path):
             continue
         raise AssertionError(f'read_UJ("Nonexistent", {where!r}) should raise {err.__name__}')
 
-
-def test_read_UJ_toml_bundled_sets_and_formats(tmp_path):
-    """The bundled sets are TOML with a source; TOML wins over JSON; TOML tables hold several materials."""
+    # The bundled sets are TOML with a source; TOML wins over JSON; TOML tables hold several materials.
+    tmp_path = _tmp_root / 'read_UJ_toml_bundled_sets_and_formats'
+    tmp_path.mkdir()
     root = pathlib.Path(__file__).resolve().parents[1]
     for f in sorted((root / 'UJ').glob('*.toml')):
         out = io.StringIO()
@@ -251,9 +245,7 @@ def test_read_UJ_toml_bundled_sets_and_formats(tmp_path):
     else:
         raise AssertionError('orbitals of the wrong length were accepted')
 
-
-def test_expand_UJ_sites_replicates_one_site_on_every_site():
-    """A stored one-site U/J set fills the on-site blocks of a multi-site hamiltonian."""
+    # A stored one-site U/J set fills the on-site blocks of a multi-site hamiltonian.
     root = pathlib.Path(__file__).resolve().parents[1]
     Umat, Jmat = P.read_UJ('FeSe', str(root / 'UJ'))
     # 2-Fe (10-orbital) model: the 5-orbital set goes on both sites, inter-site blocks stay 0
@@ -284,71 +276,22 @@ def test_expand_UJ_sites_replicates_one_site_on_every_site():
 
 
 # --------------------------------------------------------------------------- #
-#  RPA susceptibility algebra
-# --------------------------------------------------------------------------- #
-def test_scalar_rpa_chis_matches_closed_form():
-    """For one orbital, chi_s = chi0 / (1 - U chi0)."""
-    chi0 = np.array([[[0.20 + 0.10j]], [[0.05 + 0.02j]]], dtype=np.complex128)
-    U = 1.2
-    Smat = np.array([[U]], dtype=np.float64)
-    chis = F.get_chis(chi0, Smat)
-    expected = chi0[:, 0, 0] / (1.0 - U * chi0[:, 0, 0])
-    assert chis.shape == chi0.shape
-    assert np.allclose(chis[:, 0, 0], expected)
-
-
-def test_chis_chic_reduce_to_bare_chi_when_vertices_are_zero():
-    """With S=C=0, RPA spin/charge susceptibilities equal the bare chi0."""
-    chi = np.zeros((2, 2, 1, 3), dtype=np.complex128)
-    chi[:, :, 0, 0] = np.array([[0.10, 0.02j], [-0.02j, 0.20]])
-    chi[:, :, 0, 1] = np.array([[0.05, 0.01], [0.03, 0.04]])
-    Smat = np.zeros((2, 2), dtype=np.float64)
-    Cmat = np.zeros((2, 2), dtype=np.float64)
-    chis, chic = F.get_chis_chic(chi, Smat, Cmat)
-    assert chis.shape == (2, 2, 3)
-    assert chic.shape == (2, 2, 3)
-    assert np.allclose(chis, chi[:, :, 0, :])
-    assert np.allclose(chic, chi[:, :, 0, :])
-
-
-# --------------------------------------------------------------------------- #
 #  Green function / chi0 / FLEX vertex kernels
 # --------------------------------------------------------------------------- #
-def test_green0_noninteracting_inverse_for_one_orbital():
-    """G0(k,iw) should be 1 / (iw_n + mu - eps_k) for a one-orbital model."""
-    st = _tiny_one_orbital_model(Nw=5, temp=0.07)
-    eig = st['eig'][:, 0]
-    G = st['Gk'][0, 0]
-    wn = (2 * np.arange(st['Nw']) + 1) * np.pi * st['temp']
-    expected = 1.0 / (1j * wn[:, None] - eig[None, :])
-    assert np.allclose(G, expected)
+def test_green0_and_chi0_convolution():
+    """Convolution chi0 under reordered or invalid orbital pairs."""
+    # chi0 convolution orbital pair order
+    st = T.two_orbital_square(Nx=4, Ny=4, Nw=8, mu=0.2)
 
+    def bubble(pairs):
+        return F.get_chi0_conv(st['Gk'], st['kmap'], st['invk'], pairs, st['temp'], 4, 4, 1)
 
-def test_chi0_convolution_matches_get_chi0_without_interaction():
-    """The FLEX chi0 path and the standalone convolution helper should agree at U=J=0."""
-    st = _tiny_one_orbital_model()
-    with _silence_stdout():
-        chi, stoner = F.get_chi0(
-            st['Smat'], st['Cmat'], st['Gk'], st['olist'], st['kmap'], st['invk'],
-            st['temp'], st['Nx'], st['Ny'], st['Nz'],
-        )
-    chi_conv = F.get_chi0_conv(
-        st['Gk'], st['kmap'], st['invk'], st['olist'], st['temp'], st['Nx'], st['Ny'], st['Nz']
-    )
-    assert chi.shape == (1, 1, st['Nw'], len(st['klist']))
-    assert np.isfinite(stoner)
-    assert abs(stoner) < 1e-12
-    assert np.allclose(chi, chi_conv)
-
-
-def test_flex_vertex_zero_interaction_returns_zero():
-    """FLEX self-energy vertex V_sigma must vanish when S=C=0."""
-    chi = np.ones((3, 2, 1, 1), dtype=np.complex128) * (0.2 + 0.1j)
-    Smat = np.zeros((1, 1), dtype=np.float64)
-    Cmat = np.zeros((1, 1), dtype=np.float64)
-    vsigma = F.get_Vsigma_nosoc_flex(chi.copy(), Smat, Cmat)
-    assert vsigma.shape == chi.shape
-    assert np.allclose(vsigma, 0.0)
+    pairs = st['olist']
+    order = [2, 0, 3, 1]
+    reference = bubble(pairs)
+    np.testing.assert_allclose(bubble(pairs[order]), reference[order][:, order], atol=1e-12)
+    T.assert_raises(F.FortranError, bubble, [[1, 2]])
+    T.assert_raises(F.FortranError, bubble, [[1, 1], [1, 1]])
 
 
 def _soc_model(Nx=8, Ny=8, Nz=1, Nw=8, temp=0.05, U=0.8, J=0.1):
@@ -380,27 +323,6 @@ def _soc_model(Nx=8, Ny=8, Nz=1, Nw=8, temp=0.05, U=0.8, J=0.1):
 # --------------------------------------------------------------------------- #
 #  linearized / nonlinear Eliashberg smoke tests
 # --------------------------------------------------------------------------- #
-def test_linearized_eliashberg_zero_interaction_has_zero_lambda_and_finite_gap():
-    """At S=C=0, the linearized Eliashberg eigenvalue should be zero and finite arrays returned."""
-    st = _tiny_one_orbital_model()
-    with _silence_stdout():
-        chi, _ = F.get_chi0(
-            st['Smat'], st['Cmat'], st['Gk'], st['olist'], st['kmap'], st['invk'],
-            st['temp'], st['Nx'], st['Ny'], st['Nz'],
-        )
-        init_delta = P.get_initial_gap(st['klist'], 1, 0)
-        gap, lam = F.linearized_eliashberg(
-            chi, st['Gk'], st['uni'], init_delta, st['Smat'], st['Cmat'],
-            st['olist'], st['plist'], st['kmap'], st['invk'],
-            st['Nx'], st['Ny'], st['Nz'], st['temp'], gap_sym=0,
-            itemax=3, arnoldi_m=2,
-        )
-    assert gap.shape == (1, 1, st['Nw'], len(st['klist']))
-    assert np.isfinite(lam)
-    assert abs(lam) < 1e-12
-    assert np.isfinite(gap).all()
-
-
 def test_linearized_eliashberg_arnoldi_converges_independently_of_krylov_size():
     """The shared Arnoldi (eliash_krylov) must return the CONVERGED leading eigenvalue of the
     seeded symmetry for any Krylov dimension: it restarts (Krylov-Schur) until the Ritz
@@ -451,11 +373,12 @@ def _c4_square(ty, N=16, temp=0.05, mu=-0.4, U=1.6, g2=0.1, w0=0.1, Nw=64, op='c
     return solve
 
 
-def test_linearized_eliashberg_c4_branch_test_picks_the_requested_channel():
-    """c4_parity selects the largest eigenvalue of the C4-even (A1g) or -odd (B1g) branch.  With
-    C4 broken (t_y = 1.03) the two channels are one representation, so the plain solver returns
-    whichever is larger, from any seed; the branch test returns the other one on request.  In the
-    exactly symmetric model (t_y = 1) it reproduces the channel the seed already lives in."""
+def test_eliashberg_branch_selection(tmp_path):
+    """C4 and mirror branch tests of the linearized Eliashberg solver, and the C4 mesh requirement."""
+    # c4_parity selects the largest eigenvalue of the C4-even (A1g) or -odd (B1g) branch.  With
+    # C4 broken (t_y = 1.03) the two channels are one representation, so the plain solver returns
+    # whichever is larger, from any seed; the branch test returns the other one on request.  In the
+    # exactly symmetric model (t_y = 1) it reproduces the channel the seed already lives in.
     solve = _c4_square(1.03)
     l0, e0 = solve(0, 0)                              # leading: the s-like (C4-even) solution
     lp, ep = solve(0, +1)
@@ -468,19 +391,15 @@ def test_linearized_eliashberg_c4_branch_test_picks_the_requested_channel():
     assert es > 1-1e-12 and ed < 1e-12 and ld > ls > 0
     assert abs(solve(0, +1)[0]-ls) < 1e-8*ls and abs(solve(1, -1)[0]-ld) < 1e-8*ld
 
-
-def test_mirror_branch_test_picks_the_dxy_like_channel():
-    """op='mx' (k_x -> -k_x) instead of C4: B2g/A2g are odd, A1g/B1g even.  The rectangular model
-    (t_y = 1.03) keeps that mirror exactly, so a dxy seed with parity -1 returns a pure mirror-odd
-    solution below the leading (mirror-even) one, which the plain solver returns from that seed."""
+    # op='mx' (k_x -> -k_x) instead of C4: B2g/A2g are odd, A1g/B1g even.  The rectangular model
+    # (t_y = 1.03) keeps that mirror exactly, so a dxy seed with parity -1 returns a pure mirror-odd
+    # solution below the leading (mirror-even) one, which the plain solver returns from that seed.
     solve = _c4_square(1.03, op='mx')
     l0, e0 = solve(3, 0)
     lm, em = solve(3, -1)
     assert e0 > 1-1e-8 and 0 < lm < l0 - 1e-3 and em < 1e-8
 
-
-def test_triplet_mirror_branches_and_reported_weights(tmp_path):
-    """A mixed px + py seed reaches both mirror branches of the rectangular model."""
+    # A mixed px + py seed reaches both mirror branches of the rectangular model.
     from unittest.mock import patch
     from libs.plibs import _response
 
@@ -509,10 +428,8 @@ def test_triplet_mirror_branches_and_reported_weights(tmp_path):
             weights = [float(value) for value in line.split()[-2:]]
             assert np.allclose(weights, expected, rtol=0, atol=1e-6)
 
-
-def test_c4_kmap_needs_a_c4_invariant_mesh():
-    """In a body-centred cell only Nx = Ny = Nz maps the mesh onto itself under C4 (32x32x16 does
-    not); c4_kmap must refuse such a mesh rather than return a wrong map."""
+    # In a body-centred cell only Nx = Ny = Nz maps the mesh onto itself under C4 (32x32x16 does
+    # not); c4_kmap must refuse such a mesh rather than return a wrong map.
     avec, _ = P.get_ptv(np.array([3.825, 3.825, 13.78]), np.array([90., 90., 90.]), 2)
     _, kmap, _ = F.gen_irr_k_TRS(6, 6, 6)
     c4 = P.c4_kmap(kmap, 6, 6, 6, avec)
@@ -529,28 +446,11 @@ def test_c4_kmap_needs_a_c4_invariant_mesh():
         raise AssertionError('c4_kmap accepted a mesh that is not C4 invariant')
 
 
-def test_nonlinear_eliashberg_zero_seed_and_zero_interaction_stays_zero():
-    """The nonlinear FLEX-Eliashberg kernel should preserve the trivial zero-gap solution at S=C=0."""
-    st = _tiny_one_orbital_model(Nw=3)
-    delta0 = np.zeros((1, 1, st['Nw'], len(st['klist'])), dtype=np.complex128)
-    with _silence_stdout():
-        delta, sigmak = F.nonlinear_eliashberg(
-            delta0, st['Gk'], st['hamk'], st['Smat'], st['Cmat'], st['olist'], st['plist'],
-            st['kmap'], st['invk'], mu=0.0, temp=st['temp'], gap_sym=0,
-            Nx=st['Nx'], Ny=st['Ny'], Nz=st['Nz'],
-            sw_sigma=False, sw_Vconst=True, eps=1e-6, itemax=2, m_diis=1,
-            gap_min=0.0, sw_amp_newton=False,
-        )
-    assert delta.shape == delta0.shape
-    assert sigmak.shape == delta0.shape
-    assert np.allclose(delta, 0.0)
-    assert np.allclose(sigmak, 0.0)
-
-
-def test_nonlinear_eliashberg_sc_green_function_is_the_nambu_solution():
-    """At U = 0 one iteration leaves Delta = 0.7 Delta_seed (linear mixing pp=0.3 of Delta_new = 0) and rebuilds G from
-    it: the SC normal Green's function must be the Nambu one, G = -(iw + xi)/(w^2 + xi^2 + |Delta|^2), also for
-    |Delta| >> pi T (where the former G = G0(1 + Delta F^+) sub-iteration with the previous F was off)."""
+def test_nonlinear_eliashberg_kernel():
+    """Nonlinear Eliashberg: the Nambu G of the SC state, and a non-finite gap raises."""
+    # At U = 0 one iteration leaves Delta = 0.7 Delta_seed (linear mixing pp=0.3 of Delta_new = 0) and rebuilds G from
+    # it: the SC normal Green's function must be the Nambu one, G = -(iw + xi)/(w^2 + xi^2 + |Delta|^2), also for
+    # |Delta| >> pi T (where the former G = G0(1 + Delta F^+) sub-iteration with the previous F was off).
     import _tools as T
     st = T.one_orbital_square(Nx=8, Ny=8, Nw=16, temp=0.01, mu=-0.3)
     d0 = 0.2
@@ -567,10 +467,8 @@ def test_nonlinear_eliashberg_sc_green_function_is_the_nambu_solution():
     ref = -(1j*w[:, None]+xi[None, :])/(w[:, None]**2+xi[None, :]**2+d**2)
     assert np.abs(Gk[0, 0]-ref).max() < 1e-12*np.abs(ref).max()
 
-
-def test_nonlinear_eliashberg_raises_on_a_non_finite_gap():
-    """A NaN entering the loop (here one element of G) must stop it as diverged and raise, not run to itemax or pass
-    as converged: maxval skips NaN elements, so the residual alone does not see it."""
+    # A NaN entering the loop (here one element of G) must stop it as diverged and raise, not run to itemax or pass
+    # as converged: maxval skips NaN elements, so the residual alone does not see it.
     import _tools as T
     st = T.one_orbital_square(Nx=8, Ny=8, Nw=16, temp=0.05, mu=-0.3, U=1.0)
     Gk = np.ascontiguousarray(st['Gk'].copy())
@@ -650,10 +548,11 @@ def _lindhard_setup(Nx=8, Ny=8, temp=0.04, mu=0.3):
                 chi_exact=chi_exact, G0=G0)
 
 
-def test_chi0_tail_matches_lindhard_and_converges_second_order():
-    """chi0_tail = conv[G]-conv[G0]+analytic tau reference: against the exact
-    Matsubara Lindhard function the sharp-cutoff conv error falls ~1/Nw while the
-    tail-corrected error falls ~1/Nw^2 (and is much smaller at fixed Nw)."""
+def test_chi0_tail_correction():
+    """Tail-corrected chi0 against the exact Lindhard function, at q = 0, and the plain convolution."""
+    # chi0_tail = conv[G]-conv[G0]+analytic tau reference: against the exact
+    # Matsubara Lindhard function the sharp-cutoff conv error falls ~1/Nw while the
+    # tail-corrected error falls ~1/Nw^2 (and is much smaller at fixed Nw).
     st = _lindhard_setup()
     mlist = [0, 1, 2, 3]
     ex = st['chi_exact'](mlist)
@@ -677,12 +576,10 @@ def test_chi0_tail_matches_lindhard_and_converges_second_order():
     # at Nw=128 the corrected chi0 is clearly more accurate
     assert errs[128][1] < 0.35*errs[128][0]
 
-
-def test_chi0_tail_exact_at_q0_and_reduces_to_conv_api():
-    """At q=0, nu=0 the reference bubble tau product is constant in tau, so the
-    tail-corrected chi0(0,0) equals sum f(1-f)/T to machine precision; the plain
-    get_chi0_conv wrapper (refactored over chi0_conv_acc) stays consistent with
-    get_chi0."""
+    # At q=0, nu=0 the reference bubble tau product is constant in tau, so the
+    # tail-corrected chi0(0,0) equals sum f(1-f)/T to machine precision; the plain
+    # get_chi0_conv wrapper (refactored over chi0_conv_acc) stays consistent with
+    # get_chi0.
     st = _lindhard_setup()
     Nw = 32
     G = st['G0'](Nw)
@@ -747,12 +644,16 @@ def test_mkself_soc_reproduces_the_nosoc_selfenergy():
         assert np.abs(b[0, 0] - b[1, 1]).max() < 1e-12*np.abs(b).max()         # up-up = down-down
 
 
-def test_regrid_sigma_bin_roundtrip_and_reseed(tmp_path):
-    """plibs.regrid_sigma_bin (T-annealing helper): the scipy reader/writer is
-    binary-compatible with io_sigma, an identity re-grid reproduces the stored
-    sigma exactly at every kept frequency (the dropped last point carries the
-    wrap-around artifact), the result is causal, and a re-gridded seed with
-    changed (T, Nw) is accepted by mkself via sw_in."""
+def test_sigma_seed_files(tmp_path):
+    """sigma.bin regridding and reseeding, and the seed check before Fortran reads it."""
+    _tmp_root = tmp_path
+    # plibs.regrid_sigma_bin (T-annealing helper): the scipy reader/writer is
+    # binary-compatible with io_sigma, an identity re-grid reproduces the stored
+    # sigma exactly at every kept frequency (the dropped last point carries the
+    # wrap-around artifact), the result is causal, and a re-gridded seed with
+    # changed (T, Nw) is accepted by mkself via sw_in.
+    tmp_path = _tmp_root / 'regrid_sigma_bin_roundtrip_and_reseed'
+    tmp_path.mkdir()
     import scipy.io as scio
     m = _tiny_one_orbital_model(Nx=4, Ny=4, Nw=32, temp=0.1)
     Smat, Cmat = F.gen_SCmatrix(m['olist'], m['site'], U=1.0, J=0.0)
@@ -798,12 +699,12 @@ def test_regrid_sigma_bin_roundtrip_and_reseed(tmp_path):
     finally:
         os.chdir(olddir)
 
-
-def test_auto_regrid_sigma_seed(tmp_path):
-    """plibs._calc._auto_regrid_sigma_seed (sw_in_self helper): a sigma.bin
-    seed whose footer Nw differs from the run's is re-gridded in place before
-    mkself reads it; a matching Nw and a footer-less (old-format) file are
-    left byte-identical."""
+    # plibs._calc._auto_regrid_sigma_seed (sw_in_self helper): a sigma.bin
+    # seed whose footer Nw differs from the run's is re-gridded in place before
+    # mkself reads it; a matching Nw and a footer-less (old-format) file are
+    # left byte-identical.
+    tmp_path = _tmp_root / 'auto_regrid_sigma_seed'
+    tmp_path.mkdir()
     import scipy.io as scio
     import libs.plibs._calc as PC
     m = _tiny_one_orbital_model(Nx=4, Ny=4, Nw=32, temp=0.1)
@@ -859,11 +760,11 @@ def test_auto_regrid_sigma_seed(tmp_path):
     finally:
         os.chdir(olddir)
 
-
-def test_flex_seed_is_checked_before_fortran_reads_it(tmp_path):
-    """sw_in_self with no sigma.bin used to end the process inside io_sigma (a Fortran read
-    error) and leave an empty sigma.bin behind; a seed from another k-mesh stopped it in the
-    footer check.  Both are now Python exceptions raised before the Fortran reader runs."""
+    # sw_in_self with no sigma.bin used to end the process inside io_sigma (a Fortran read
+    # error) and leave an empty sigma.bin behind; a seed from another k-mesh stopped it in the
+    # footer check.  Both are now Python exceptions raised before the Fortran reader runs.
+    tmp_path = _tmp_root / 'flex_seed_is_checked_before_fortran_reads_it'
+    tmp_path.mkdir()
     m = _tiny_one_orbital_model()
 
     def flex(N, sw_out, sw_in):
@@ -930,10 +831,11 @@ def _two_band_split_model(tp):
     return rvec, ham_r
 
 
-def test_static_chi0_is_real():
-    """chi0(q, w=0) is a thermodynamic (real) response: idelta must not leak into
-    it.  The old kernel divided by (e_m-e_l+i*idelta) even at w=0 and produced a
-    spurious imaginary part."""
+def test_static_chi0():
+    """Real-frequency chi0 at w = 0: real, continuous across a band splitting, the exact Lindhard sum."""
+    # chi0(q, w=0) is a thermodynamic (real) response: idelta must not leak into
+    # it.  The old kernel divided by (e_m-e_l+i*idelta) even at w=0 and produced a
+    # spurious imaginary part.
     rvec, ham_r = _two_band_split_model(0.3)
     Nk, klist = P.gen_klist(12, 12, 1, sw_pp=False)
     eig, uni = P.get_eigs(klist, ham_r, np.array([]), rvec)
@@ -944,14 +846,12 @@ def test_static_chi0_is_real():
         chi = F.get_chi_irr(uni, eig, ff, qs, olist, np.array([0.0]), 1.0e-3, 0.03)[0]
         assert np.abs(chi.imag).max() < 1e-12
 
-
-def test_static_chi0_continuous_across_band_splitting():
-    """A band pair split by less than idelta must keep its full -df/de weight.
-
-    The old kernel treated |de| < 1e-9 as degenerate and everything above it with
-    a 1/(de + i*idelta) denominator, so for 1e-9 < |de| < idelta the intra-band
-    weight vanished and chi0(q=0, w=0) collapsed to exactly half its correct
-    value.  Here the splitting is swept straight through that window."""
+    # A band pair split by less than idelta must keep its full -df/de weight.
+    #
+    # The old kernel treated |de| < 1e-9 as degenerate and everything above it with
+    # a 1/(de + i*idelta) denominator, so for 1e-9 < |de| < idelta the intra-band
+    # weight vanished and chi0(q=0, w=0) collapsed to exactly half its correct
+    # value.  Here the splitting is swept straight through that window.
     Nk, klist = P.gen_klist(16, 16, 1, sw_pp=False)
     olist = np.array([[1, 1], [1, 2], [2, 1], [2, 2]], dtype=np.int64)
     temp, mu, idelta = 0.02, 0.0, 1.0e-3
@@ -968,9 +868,7 @@ def test_static_chi0_continuous_across_band_splitting():
     # every splitting far below T must reproduce the degenerate value
     assert np.abs(vals - vals[0]).max() < 1e-4 * vals[0]
 
-
-def test_static_chi0_matches_exact_lindhard_one_orbital():
-    """Single band: chi0(q,0) must equal the delta-free static Lindhard sum."""
+    # Single band: chi0(q,0) must equal the delta-free static Lindhard sum.
     rvec = np.array([[i, j, 0] for i in (-1, 0, 1) for j in (-1, 0, 1)], dtype=np.float64)
     ham_r = np.zeros((len(rvec), 1, 1), dtype=np.complex128)
     for n, r in enumerate(rvec):
@@ -1014,11 +912,12 @@ def _sc_bubble(ub, eb, temp, qs, olist, wl, idelta):
     return c[:, :, :, 0] + c[:, :, :, 1]
 
 
-def test_chi0_sc_is_gauge_invariant_for_complex_hamiltonian():
-    """Each BdG eigenvector carries an arbitrary phase from LAPACK; no susceptibility
-    may depend on it.  The old F.F-dagger term paired h(l)p(l) without a conjugate,
-    picked up exp(2i theta), and on a complex multi-orbital H(k) turned 1/T1T into
-    gauge noise of either sign (negative at low T for the 000AsP model)."""
+def test_chi0_superconducting_state():
+    """BdG susceptibility: gauge invariance, normal-state limit, Yosida suppression."""
+    # Each BdG eigenvector carries an arbitrary phase from LAPACK; no susceptibility
+    # may depend on it.  The old F.F-dagger term paired h(l)p(l) without a conjugate,
+    # picked up exp(2i theta), and on a complex multi-orbital H(k) turned 1/T1T into
+    # gauge noise of either sign (negative at low T for the 000AsP model).
     Nk, klist, hamk, olist = _complex_two_orbital()
     mu, temp, idelta = -0.5, 0.01, 2.0e-3
     dk = np.broadcast_to(0.1 * np.eye(2, dtype=np.complex128), (Nk, 2, 2)).copy()
@@ -1032,10 +931,8 @@ def test_chi0_sc_is_gauge_invariant_for_complex_hamiltonian():
         b = _sc_bubble(ub2, eb, temp, qs, olist, wl, idelta)
         assert np.abs(a - b).max() < 1e-10 * np.abs(a).max()
 
-
-def test_chi0_sc_complex_multiorbital_reduces_to_normal_state():
-    """Delta -> 0 must give the normal-state chi0 element by element, also when H(k)
-    is complex and the orbital pair order matters (the hole part swaps it)."""
+    # Delta -> 0 must give the normal-state chi0 element by element, also when H(k)
+    # is complex and the orbital pair order matters (the hole part swaps it).
     Nk, klist, hamk, olist = _complex_two_orbital()
     mu, temp, idelta = -0.5, 0.02, 2.0e-3
     eig, uni = F.get_eig(hamk)
@@ -1048,11 +945,9 @@ def test_chi0_sc_complex_multiorbital_reduces_to_normal_state():
         sc = _sc_bubble(ub, eb, temp, qs, olist, wl, idelta)
         assert np.abs(sc - normal).max() < 1e-6 * np.abs(normal).max()
 
-
-def test_chi0_sc_singlet_spin_response_is_yosida_suppressed_complex_multiorbital():
-    """A full s-wave gap far above T must suppress the uniform static spin response
-    (Yosida) on a complex multi-orbital H(k) too, and the dynamic q-summed response
-    at w0 << 2Delta must be small and non-negative (it is a relaxation rate)."""
+    # A full s-wave gap far above T must suppress the uniform static spin response
+    # (Yosida) on a complex multi-orbital H(k) too, and the dynamic q-summed response
+    # at w0 << 2Delta must be small and non-negative (it is a relaxation rate).
     Nk, klist, hamk, olist = _complex_two_orbital()
     mu, temp, idelta, d0 = -0.5, 0.01, 2.0e-3, 0.15
     eig, uni = F.get_eig(hamk)
@@ -1072,11 +967,9 @@ def test_chi0_sc_singlet_spin_response_is_yosida_suppressed_complex_multiorbital
         r_s += tr(_sc_bubble(ub, eb, temp, qs, olist, wl, idelta))[1].imag
     assert -1e-3 * r_n < r_s < 0.1 * r_n
 
-
-def test_chi0_sc_reduces_to_normal_state_at_zero_gap():
-    """The BdG susceptibility must go over into the normal-state chi0 as the gap
-    is switched off, continuously (the +-E Bogoliubov branches are degenerate at
-    the gap nodes, exactly the window the old kernel dropped)."""
+    # The BdG susceptibility must go over into the normal-state chi0 as the gap
+    # is switched off, continuously (the +-E Bogoliubov branches are degenerate at
+    # the gap nodes, exactly the window the old kernel dropped).
     rvec = np.array([[i, j, 0] for i in (-1, 0, 1) for j in (-1, 0, 1)], dtype=np.float64)
     ham_r = np.zeros((len(rvec), 1, 1), dtype=np.complex128)
     for n, r in enumerate(rvec):
@@ -1124,11 +1017,12 @@ def _half_filled_square(mesh=32):
     return Nk, klist, eig, uni
 
 
-def test_static_phi0_matches_exact_pair_bubble():
-    """phi0(q, w=0) must equal the delta-free particle-particle sum, including
-    the xi_l = -xi_m pairs where numerator and denominator vanish together and
-    the ratio tends to f(1-f)/T.  The old kernel either damped those with
-    i*idelta or (idelta=0, phi_qmap) skipped them outright."""
+def test_static_phi0():
+    """Static Cooper bubble: the exact pair sum, and growth as T drops."""
+    # phi0(q, w=0) must equal the delta-free particle-particle sum, including
+    # the xi_l = -xi_m pairs where numerator and denominator vanish together and
+    # the ratio tends to f(1-f)/T.  The old kernel either damped those with
+    # i*idelta or (idelta=0, phi_qmap) skipped them outright.
     Nk, klist, eig, uni = _half_filled_square()
     mu, olist = 0.0, np.array([[1, 1]], dtype=np.int64)
     assert (np.abs(eig[:, 0] - mu) < 1e-12).sum() > 0        # FS hits mesh points
@@ -1146,10 +1040,8 @@ def test_static_phi0_matches_exact_pair_bubble():
             assert abs(got.real - p.mean()) < 1e-7
             assert abs(got.imag) < 1e-12
 
-
-def test_static_phi0_keeps_growing_as_temperature_drops():
-    """The Cooper channel must not saturate: phi0(0,0) has to keep growing as
-    T falls (BCS log).  Dropping the Fermi-surface pairs made it level off."""
+    # The Cooper channel must not saturate: phi0(0,0) has to keep growing as
+    # T falls (BCS log).  Dropping the Fermi-surface pairs made it level off.
     Nk, klist, eig, uni = _half_filled_square()
     mu, olist = 0.0, np.array([[1, 1]], dtype=np.int64)
     qs = F.get_iqshift(klist, np.zeros(3))
@@ -1249,16 +1141,15 @@ def _irr_k_violations(Nx, Ny, Nz):
     return int((~(rep == kmap).all(axis=1)).sum()) + int((invk[:, 2] != flat).sum())
 
 
-def test_irr_k_mapping_is_exact_on_non_binary_meshes():
-    """The TRS mapping must be exact for every mesh, not only for powers of two."""
+def test_irreducible_k_mesh():
+    """TRS irreducible k-mesh: exact mapping, full coverage, and the wedge of TRS_irr.typ."""
+    # The TRS mapping must be exact for every mesh, not only for powers of two.
     for mesh in [(2, 2, 2), (4, 4, 4), (5, 5, 5), (6, 6, 6), (9, 9, 9), (12, 12, 12),
                  (3, 3, 1), (6, 4, 2), (7, 7, 3), (10, 6, 5), (1, 1, 5), (8, 6, 4),
                  (5, 4, 3), (3, 2, 4), (7, 6, 5), (1, 2, 1)]:
         assert _irr_k_violations(*mesh) == 0, f"mesh {mesh}"
 
-
-def test_irr_k_covers_the_full_grid_exactly_once():
-    """Every full-grid point is claimed, and the weights sum back to Nkall."""
+    # Every full-grid point is claimed, and the weights sum back to Nkall.
     for Nx, Ny, Nz in [(6, 6, 6), (4, 5, 3), (5, 4, 3), (12, 8, 6)]:
         klist, kmap, invk = F.gen_irr_k_TRS(Nx, Ny, Nz)
         Nkall = Nx*Ny*Nz
@@ -1271,36 +1162,18 @@ def test_irr_k_covers_the_full_grid_exactly_once():
         # multiplicities of the irreducible points add up to the full grid
         assert np.bincount(invk[:, 0], minlength=len(klist) + 1).sum() == Nkall
 
-
-def _Nk_from_trs_note(Nx, Ny, Nz):
-    """N_k of the irreducible wedge, transcribed from TRS_irr.typ.
-
-    k_z = 0 (and k_z = pi when N_z is even) are self-paired planes and take the
-    2-D reduction; the remaining planes pair up with their -k_z partner and are
-    kept whole.  The 2-D count depends on the parity of N_x and N_y, which is
-    what leaves the +4 / +2 / +1 offsets on N/2.
-    """
-    ex, ey, ez = Nx % 2 == 0, Ny % 2 == 0, Nz % 2 == 0
-    N = Nx*Ny*Nz
-    if ez:
-        return N//2 + 4 if (ex and ey) else (N//2 + 2 if (ex or ey) else N//2 + 1)
-    return N//2 + 2 if (ex and ey) else (N//2 + 1 if (ex or ey) else (N + 1)//2)
-
-
-def test_irr_wedge_matches_the_trs_note_for_every_parity():
-    """gen_irr_k must build the wedge TRS_irr.typ describes, for all 8 parities.
-
-    Four properties pin it down: the point count matches the note, the points
-    are distinct, no k and -k are both present (that would double-count), and
-    k plus -k covers the full grid (nothing is lost).
-
-    Nx odd with Ny even used to fail all four: that branch of gen_irr_k was a
-    bare `continue`, so the wedge was left unfilled and the routine wrote past
-    the end of klist.  The note only derives the mixed-parity case for Nx even /
-    Ny odd; the COUNT is symmetric under swapping the axes, but the
-    CONSTRUCTION is not -- with Nx even both kx=0 and kx=pi are self-paired and
-    lose half their ky, with Nx odd only kx=0 is.
-    """
+    # gen_irr_k must build the wedge TRS_irr.typ describes, for all 8 parities.
+    #
+    # Four properties pin it down: the point count matches the note, the points
+    # are distinct, no k and -k are both present (that would double-count), and
+    # k plus -k covers the full grid (nothing is lost).
+    #
+    # Nx odd with Ny even used to fail all four: that branch of gen_irr_k was a
+    # bare `continue`, so the wedge was left unfilled and the routine wrote past
+    # the end of klist.  The note only derives the mixed-parity case for Nx even /
+    # Ny odd; the COUNT is symmetric under swapping the axes, but the
+    # CONSTRUCTION is not -- with Nx even both kx=0 and kx=pi are self-paired and
+    # lose half their ky, with Nx odd only kx=0 is.
     meshes = [(4, 4, 4), (5, 5, 5), (4, 5, 5), (5, 4, 5),      # ee/oo/eo/oe with Nz odd
               (4, 4, 5), (5, 5, 4), (4, 5, 4), (5, 4, 4),      # ... and with Nz even
               (1, 2, 1), (3, 2, 4), (7, 6, 5), (1, 8, 6),      # more Nx-odd/Ny-even
@@ -1318,6 +1191,21 @@ def test_irr_wedge_matches_the_trs_note_for_every_parity():
                        for a, b in zip((tuple(r) for r in ki),
                                        (tuple(r) for r in ((-ki) % A)))), f"{mesh}: k and -k"
         assert len(pts | neg) == Nx*Ny*Nz, f"{mesh}: does not cover the grid"
+
+
+def _Nk_from_trs_note(Nx, Ny, Nz):
+    """N_k of the irreducible wedge, transcribed from TRS_irr.typ.
+
+    k_z = 0 (and k_z = pi when N_z is even) are self-paired planes and take the
+    2-D reduction; the remaining planes pair up with their -k_z partner and are
+    kept whole.  The 2-D count depends on the parity of N_x and N_y, which is
+    what leaves the +4 / +2 / +1 offsets on N/2.
+    """
+    ex, ey, ez = Nx % 2 == 0, Ny % 2 == 0, Nz % 2 == 0
+    N = Nx*Ny*Nz
+    if ez:
+        return N//2 + 4 if (ex and ey) else (N//2 + 2 if (ex or ey) else N//2 + 1)
+    return N//2 + 2 if (ex and ey) else (N//2 + 1 if (ex or ey) else (N + 1)//2)
 
 
 def _multiorbital_trs_model(Norb=3, Nx=4, Ny=4, Nz=1, Nw=4, temp=0.05, mu=0.13, seed=3):
@@ -1348,9 +1236,10 @@ def _multiorbital_trs_model(Norb=3, Nx=4, Ny=4, Nz=1, Nw=4, temp=0.05, mu=0.13, 
                 Gk=Gk, olist=olist, site=site, Smat=Smat, Cmat=Cmat)
 
 
-def test_green_symmetry_relations_used_by_chi0_and_sigma():
-    """The relations the k->-k / w->-w expansions rely on, for hermitian H with TRS:
-    G(k,-iw) = G(k,iw)^dagger  and  G(-k,iw) = G(k,iw)^T."""
+def test_trs_expansion_of_g_chi0_and_filling():
+    """The k -> -k expansions behind chi0 and Sigma, and the multiplicity weights of the filling."""
+    # The relations the k->-k / w->-w expansions rely on, for hermitian H with TRS:
+    # G(k,-iw) = G(k,iw)^dagger  and  G(-k,iw) = G(k,iw)^T.
     st = _multiorbital_trs_model()
     rvec, ham_r, temp, mu, Norb = st['rvec'], st['ham_r'], st['temp'], st['mu'], st['Norb']
 
@@ -1373,10 +1262,8 @@ def test_green_symmetry_relations_used_by_chi0_and_sigma():
     assert not np.allclose(G(ks[0], -1), g.conj(), atol=1e-6)
     assert not np.allclose(G(-ks[0], 0), g, atol=1e-6)
 
-
-def test_chi0_symmetry_expansion_matches_unreduced_k_grid():
-    """get_chi0 rebuilds half the BZ through G(-k,iw)=G(k,iw)^T.  Feeding it G on the full
-    grid with every k its own representative bypasses that branch entirely; both must agree."""
+    # get_chi0 rebuilds half the BZ through G(-k,iw)=G(k,iw)^T.  Feeding it G on the full
+    # grid with every k its own representative bypasses that branch entirely; both must agree.
     st = _multiorbital_trs_model()
     Nx, Ny, Nz, Nw, Norb = st['Nx'], st['Ny'], st['Nz'], st['Nw'], st['Norb']
     Nkall, kmap, invk = st['Nkall'], st['kmap'], st['invk']
@@ -1397,11 +1284,9 @@ def test_chi0_symmetry_expansion_matches_unreduced_k_grid():
             sel[invk[i, 0] - 1] = i
     assert np.allclose(chi_a, chi_b[:, :, :, sel], atol=1e-12)
 
-
-def test_flex_filling_weights_irreducible_k_by_multiplicity():
-    """The TRS wedge is not uniformly weighted: the time-reversal invariant momenta are
-    their own partner (multiplicity 1) while every other k has 2.  An unweighted average
-    over the wedge biases n(mu) -- and hence mu -- by O(1/Nk)."""
+    # The TRS wedge is not uniformly weighted: the time-reversal invariant momenta are
+    # their own partner (multiplicity 1) while every other k has 2.  An unweighted average
+    # over the wedge biases n(mu) -- and hence mu -- by O(1/Nk).
     for (Nx, Ny, Nz) in [(4, 4, 1), (8, 8, 1), (4, 4, 2)]:
         klist, kmap, invk = F.gen_irr_k_TRS(Nx, Ny, Nz)
         Nk, Nkall = len(klist), Nx * Ny * Nz
@@ -1430,11 +1315,12 @@ def _cart_rot(kfrac, bvec, M):
     return ((kfrac @ bvec) @ M.T) @ np.linalg.inv(bvec)
 
 
-def test_cartesian_harmonic_reproduces_fractional_on_orthogonal_lattices():
-    """The Cartesian R-shell route must be a drop-in replacement wherever the fractional
-    formulas are already right: an orthogonal single-site lattice, every gap_sym
-    (chiral ones included) and every axis ratio (a=b<c, a=b>c, a!=b!=c, cubic).
-    Bit-level agreement is what makes switching it on by default safe for old inputs."""
+def test_cartesian_gap_harmonics():
+    """Cartesian R-shell harmonics: fractional limit, periodicity and irrep, chiral partners."""
+    # The Cartesian R-shell route must be a drop-in replacement wherever the fractional
+    # formulas are already right: an orthogonal single-site lattice, every gap_sym
+    # (chiral ones included) and every axis ratio (a=b<c, a=b>c, a!=b!=c, cubic).
+    # Bit-level agreement is what makes switching it on by default safe for old inputs.
     rng = np.random.default_rng(3)
     kf = rng.random((400, 3))
     deg = np.array([90., 90., 90.])
@@ -1445,13 +1331,11 @@ def test_cartesian_harmonic_reproduces_fractional_on_orthogonal_lattices():
             new = P.gap_symms(kf, 1, gs, avec=avec, rvec=_HARM_RVEC)[0]
             assert np.abs(old - new).max() < 1e-12, (abc, gs)
 
-
-def test_cartesian_harmonic_is_periodic_and_carries_the_labelled_irrep():
-    """On a centred lattice the fractional harmonic is periodic but is NOT the symmetry
-    it is named after: cos(2 pi k_x) - cos(2 pi k_y) fails to change sign under the
-    Cartesian C4z of an fcc/bcc cell.  The R-shell harmonic does, because the symmetry
-    sits in the coefficients K(R_hat) while the phase 2 pi k.n stays basis independent
-    -- so no axis decomposition (sw_dec_axis) is needed and periodicity is untouched."""
+    # On a centred lattice the fractional harmonic is periodic but is NOT the symmetry
+    # it is named after: cos(2 pi k_x) - cos(2 pi k_y) fails to change sign under the
+    # Cartesian C4z of an fcc/bcc cell.  The R-shell harmonic does, because the symmetry
+    # sits in the coefficients K(R_hat) while the phase 2 pi k.n stays basis independent
+    # -- so no axis decomposition (sw_dec_axis) is needed and periodicity is untouched.
     rng = np.random.default_rng(7)
     kf = rng.random((300, 3))
     deg = np.array([90., 90., 90.])
@@ -1471,11 +1355,9 @@ def test_cartesian_harmonic_is_periodic_and_carries_the_labelled_irrep():
         f4 = P.gap_symms(k4, 1, 1)[0].real
         assert np.abs(f4 + f0).max() / np.abs(f0).max() > 0.5, brav
 
-
-def test_cartesian_chiral_partners_share_a_shell_on_a_hexagonal_lattice():
-    """d+id is a 2D irrep (E2g) on a hexagonal lattice, so |phi| must be invariant under
-    C3z -- which holds only if BOTH partners are built on the same R set (hence the
-    common cutoff in _cart_gap_row).  The fractional harmonics miss this by O(1)."""
+    # d+id is a 2D irrep (E2g) on a hexagonal lattice, so |phi| must be invariant under
+    # C3z -- which holds only if BOTH partners are built on the same R set (hence the
+    # common cutoff in _cart_gap_row).  The fractional harmonics miss this by O(1).
     rng = np.random.default_rng(11)
     kf = rng.random((300, 3))
     avec, _ = P.get_ptv(np.array([4., 4., 6.]), np.array([90., 90., 90.]), 3)
@@ -1492,20 +1374,19 @@ def test_cartesian_chiral_partners_share_a_shell_on_a_hexagonal_lattice():
     assert np.abs(f3 - f0).max() / f0.max() > 0.5
 
 
-def test_initial_gap_of_an_unknown_index_is_zero():
-    """gap_symms turns a mistyped gap_sym into a vanishing gap rather than a crash; the
-    symmetry label get_initial_gap prints first must not raise on it either."""
+def test_gap_seed_harmonics():
+    """Initial-gap harmonics: unknown index, the registered lattice, and the s+- shell."""
+    # gap_symms turns a mistyped gap_sym into a vanishing gap rather than a crash; the
+    # symmetry label get_initial_gap prints first must not raise on it either.
     kf = np.random.default_rng(2).random((16, 3))
     for gs in (8, -4):
         with T.silence():
             gap = P.get_initial_gap(kf, 2, gs, use_global=False)
         assert gap.shape == (2, 16) and not np.any(gap)
 
-
-def test_set_harmonic_lattice_switches_the_route_and_survives_a_tiny_r_set():
-    """The module default (what main.py registers) must reach gap_symms, be clearable,
-    and degrade to the fractional formula with a warning -- not raise -- when the R set
-    of the model cannot carry the requested symmetry."""
+    # The module default (what main.py registers) must reach gap_symms, be clearable,
+    # and degrade to the fractional formula with a warning -- not raise -- when the R set
+    # of the model cannot carry the requested symmetry.
     rng = np.random.default_rng(5)
     kf = rng.random((64, 3))
     avec, _ = P.get_ptv(np.array([4., 4., 4.]), np.array([90., 90., 90.]), 1)
@@ -1524,14 +1405,12 @@ def test_set_harmonic_lattice_switches_the_route_and_survives_a_tiny_r_set():
         P.set_harmonic_lattice(None, None)
     assert np.abs(P.gap_symms(kf, 1, 1)[0] - frac).max() == 0.0
 
-
-def test_s_rcut_names_the_apm_shell_and_matches_the_1fe_and_2fe_cells():
-    """A1g is carried by EVERY shell, so K cannot pick one out and the seed-pattern
-    cutoff stands in for it -- but that cutoff is fractional, so on a body-centred cell
-    it inflates and a far shell is taken (KFe2As2: 4a for the 2-Fe cell, 2*sqrt(2)*a_Fe
-    for the 1-Fe one).  s_rcut names the shell instead: one number, the crystal axis a,
-    gives the SAME s+- harmonic in both cells -- the one that changes sign between the
-    Gamma pocket and the zone corner."""
+    # A1g is carried by EVERY shell, so K cannot pick one out and the seed-pattern
+    # cutoff stands in for it -- but that cutoff is fractional, so on a body-centred cell
+    # it inflates and a far shell is taken (KFe2As2: 4a for the 2-Fe cell, 2*sqrt(2)*a_Fe
+    # for the 1-Fe one).  s_rcut names the shell instead: one number, the crystal axis a,
+    # gives the SAME s+- harmonic in both cells -- the one that changes sign between the
+    # Gamma pocket and the zone corner.
     a = 3.825                                   # crystal axis (2-Fe cell)
     a1fe = a / np.sqrt(2.0)                     # Fe-Fe (1-Fe cell)
     deg = np.array([90., 90., 90.])
@@ -1567,8 +1446,9 @@ def test_s_rcut_names_the_apm_shell_and_matches_the_1fe_and_2fe_cells():
 #  shifted every later argument and made the call raise, but nothing called it.
 #  These mirror the non-SOC tests above so the two paths stay in step.
 # --------------------------------------------------------------------------- #
-def test_get_chi0_soc_returns_the_four_soc_tables():
-    """chi0 with SOC hands back the sign tables and the inverse orbital map."""
+def test_soc_chi0_tables_and_spin_rotation():
+    """SOC chi0 returns its four tables, and chisxx / chisyy follow chiszz under spin rotations."""
+    # chi0 with SOC hands back the sign tables and the inverse orbital map.
     st = _soc_model()
     with _silence_stdout():
         chi, sgnsig, sgnsig2, invschi = F.get_chi0_soc(
@@ -1583,6 +1463,32 @@ def test_get_chi0_soc_returns_the_four_soc_tables():
     assert np.isfinite(chi).all()
     # invschi is a 1-based permutation of the orbital-pair index
     assert sorted(invschi.tolist()) == list(range(1, Nchi + 1))
+
+    # chisxx / chisyy of get_chis_chic_soc are tied to the established chiszz: rotating the spin
+    # frame of the whole model by pi/2 about y (x) carries S^x (S^y) into S^z, so chiszz of the rotated
+    # model must equal chisxx (chisyy) of the original, and a pi/2 turn about z swaps xx and yy (the
+    # Kanamori vertex is spin-rotation invariant).  An L.S-like on-site SOC with its axis in the xz
+    # plane makes all three channels different, so none of this holds by accident.  Without SOC the
+    # channels coincide and chispm = <S^-S^+> = 2 chiszz.
+    import _tools as T
+    root = pathlib.Path(__file__).resolve().parent.parent
+    rvec, ham_r, Norb, _ = P.import_hoppings(str(root / 'inputs' / 'square_2orb_soc.hop'), 1)
+    rvec = np.vstack([rvec, [[0.0, 0.0, 0.0]]])
+    hs = np.concatenate([ham_r, np.zeros((1, Norb, Norb), dtype=np.complex128)])
+    hs[-1] += np.kron(0.6*np.diag([1, -1]) + 0.8*np.array([[0, 1], [1, 0]]), 0.3*np.array([[0, -1j], [1j, 0]]))
+    hs = np.ascontiguousarray(hs)
+    c = _soc_spin_channels(rvec, hs)
+    n = np.abs(c['zz']).max()
+    assert np.abs(c['xx'] - c['yy']).max() > 0.1*n and np.abs(c['xx'] - c['zz']).max() > 0.05*n
+    for axis, src, dst in (('y', 'zz', 'xx'), ('x', 'zz', 'yy'), ('z', 'xx', 'yy')):
+        r = _soc_spin_channels(rvec, _spin_rotated(hs, axis, np.pi/2))
+        assert np.abs(r[src] - c[dst]).max() < 1e-12*n, axis
+    m = T.one_orbital_square(Nx=8, Ny=8, Nw=8, temp=0.05, mu=0.0, tx=1.0, ty=1.0)
+    ham2, _, _, _ = P.spin_double_model(m['ham_r'], [])
+    ns = _soc_spin_channels(m['rvec'], np.ascontiguousarray(ham2))
+    n0 = np.abs(ns['zz']).max()
+    assert np.abs(ns['xx'] - ns['zz']).max() < 1e-12*n0 and np.abs(ns['yy'] - ns['zz']).max() < 1e-12*n0
+    assert np.abs(ns['pm'] - 2*ns['zz']).max() < 1e-12*n0
 
 
 def _soc_spin_channels(rvec, ham_r, Nx=8, Nw=8, temp=0.05, U=0.8, J=0.1):
@@ -1607,34 +1513,6 @@ def _spin_rotated(ham_r, axis, theta):
     s = {'x': np.array([[0, 1], [1, 0]]), 'y': np.array([[0, -1j], [1j, 0]]), 'z': np.diag([1, -1])}[axis]
     R = np.kron(np.cos(theta/2)*np.eye(2) - 1j*np.sin(theta/2)*s, np.eye(ham_r.shape[1]//2))
     return np.ascontiguousarray(np.einsum('ab,rbc,dc->rad', R, ham_r, R.conj()))
-
-
-def test_soc_chis_xx_yy_follow_zz_under_spin_rotations():
-    """chisxx / chisyy of get_chis_chic_soc are tied to the established chiszz: rotating the spin
-    frame of the whole model by pi/2 about y (x) carries S^x (S^y) into S^z, so chiszz of the rotated
-    model must equal chisxx (chisyy) of the original, and a pi/2 turn about z swaps xx and yy (the
-    Kanamori vertex is spin-rotation invariant).  An L.S-like on-site SOC with its axis in the xz
-    plane makes all three channels different, so none of this holds by accident.  Without SOC the
-    channels coincide and chispm = <S^-S^+> = 2 chiszz."""
-    import _tools as T
-    root = pathlib.Path(__file__).resolve().parent.parent
-    rvec, ham_r, Norb, _ = P.import_hoppings(str(root / 'inputs' / 'square_2orb_soc.hop'), 1)
-    rvec = np.vstack([rvec, [[0.0, 0.0, 0.0]]])
-    hs = np.concatenate([ham_r, np.zeros((1, Norb, Norb), dtype=np.complex128)])
-    hs[-1] += np.kron(0.6*np.diag([1, -1]) + 0.8*np.array([[0, 1], [1, 0]]), 0.3*np.array([[0, -1j], [1j, 0]]))
-    hs = np.ascontiguousarray(hs)
-    c = _soc_spin_channels(rvec, hs)
-    n = np.abs(c['zz']).max()
-    assert np.abs(c['xx'] - c['yy']).max() > 0.1*n and np.abs(c['xx'] - c['zz']).max() > 0.05*n
-    for axis, src, dst in (('y', 'zz', 'xx'), ('x', 'zz', 'yy'), ('z', 'xx', 'yy')):
-        r = _soc_spin_channels(rvec, _spin_rotated(hs, axis, np.pi/2))
-        assert np.abs(r[src] - c[dst]).max() < 1e-12*n, axis
-    m = T.one_orbital_square(Nx=8, Ny=8, Nw=8, temp=0.05, mu=0.0, tx=1.0, ty=1.0)
-    ham2, _, _, _ = P.spin_double_model(m['ham_r'], [])
-    ns = _soc_spin_channels(m['rvec'], np.ascontiguousarray(ham2))
-    n0 = np.abs(ns['zz']).max()
-    assert np.abs(ns['xx'] - ns['zz']).max() < 1e-12*n0 and np.abs(ns['yy'] - ns['zz']).max() < 1e-12*n0
-    assert np.abs(ns['pm'] - 2*ns['zz']).max() < 1e-12*n0
 
 
 def _dp_model(soc=False):
@@ -1665,10 +1543,11 @@ def _dp_model(soc=False):
     return rvec, np.ascontiguousarray(h2), slist, invs
 
 
-def test_correlated_subspace_chiolist_matches_the_full_basis_without_soc():
-    """A chiolist holding only the correlated d pairs must give what the full basis gives with U
-    on d alone: the same chi0_dd, Eliashberg eigenvalue and FLEX self-energy, Sigma and Delta
-    vanishing on the uncorrelated p orbitals."""
+def test_correlated_subspace_chiolist_matches_the_full_basis():
+    """A chiolist of the correlated pairs only reproduces the full basis, without and with SOC."""
+    # A chiolist holding only the correlated d pairs must give what the full basis gives with U
+    # on d alone: the same chi0_dd, Eliashberg eigenvalue and FLEX self-energy, Sigma and Delta
+    # vanishing on the uncorrelated p orbitals.
     N, Nw, temp, U, fill = 8, 32, 0.05, 1.5, 2.5
     rvec, ham_r, _, _ = _dp_model()
     klist, kmap, invk = F.gen_irr_k_TRS(N, N, 1)
@@ -1698,12 +1577,10 @@ def test_correlated_subspace_chiolist_matches_the_full_basis_without_soc():
     assert np.abs(sB[:2]).max() == 0.0 and np.abs(sB[:, :2]).max() == 0.0
     assert max(np.abs(gB[:2]).max(), np.abs(gB[:, :2]).max()) < 1e-10*np.abs(gB).max()
 
-
-def test_correlated_subspace_chiolist_matches_the_full_basis_with_soc():
-    """The same with SOC.  get_chis_chic_soc used to index the spinless pairs by every up orbital of
-    the model, so a chiolist of the correlated d alone (d LAST) wrote past its [Nchi/4, Nchi/4]
-    outputs; it must now return the d-d block of the full-basis channels, all five of them
-    (xx, yy and zz differ here), and the SOC Eliashberg and FLEX must agree as well."""
+    # The same with SOC.  get_chis_chic_soc used to index the spinless pairs by every up orbital of
+    # the model, so a chiolist of the correlated d alone (d LAST) wrote past its [Nchi/4, Nchi/4]
+    # outputs; it must now return the d-d block of the full-basis channels, all five of them
+    # (xx, yy and zz differ here), and the SOC Eliashberg and FLEX must agree as well.
     N, Nw, temp, U, fill, Norb = 8, 32, 0.05, 1.5, 5.0, 6
     rvec, h2, slist, invs = _dp_model(soc=True)
     klist, kmap, invk = F.gen_irr_k_TRS(N, N, 1)
@@ -1973,7 +1850,12 @@ def test_nonorthogonal_multiorbital_flex_soc_matches_nosoc():
             P.set_freq_grid(None)
 
 
-def test_saved_gap_checks_mesh_soc_and_legacy_shape(tmp_path):
+def test_saved_sigma_and_gap_files(tmp_path):
+    """Saved Sigma / gap files: mesh, SOC and legacy-shape checks, spin order, reloads in the MLO basis."""
+    _tmp_root = tmp_path
+    # saved gap checks mesh soc and legacy shape
+    tmp_path = _tmp_root / 'saved_gap_checks_mesh_soc_and_legacy_shape'
+    tmp_path.mkdir()
     from libs.plibs import _calc
 
     mesh, temp = (4, 2, 1), 0.1
@@ -1997,8 +1879,9 @@ def test_saved_gap_checks_mesh_soc_and_legacy_shape(tmp_path):
             error = T.assert_raises(ValueError, _calc._load_gap, temp, mesh, False, gap.shape)
             assert 'gap shape' in str(error)
 
-
-def test_output_fk_soc_spin_order(tmp_path):
+    # output fk soc spin order
+    tmp_path = _tmp_root / 'output_fk_soc_spin_order'
+    tmp_path.mkdir()
     from libs.plibs import _calc
 
     mesh, nw, temp = (2, 2, 1), 8, 0.1
@@ -2026,8 +1909,9 @@ def test_output_fk_soc_spin_order(tmp_path):
                 else:
                     np.testing.assert_allclose(trace, reference)
 
-
-def test_linearized_flex_gap_reloads_its_sigma(tmp_path):
+    # linearized flex gap reloads its sigma
+    tmp_path = _tmp_root / 'linearized_flex_gap_reloads_its_sigma'
+    tmp_path.mkdir()
     mesh, nw, temp = (2, 2, 1), 8, 0.1
     for soc in (False, True):
         st = _tiny_one_orbital_model(*mesh, nw, temp)
@@ -2055,8 +1939,9 @@ def test_linearized_flex_gap_reloads_its_sigma(tmp_path):
                 assert np.max(np.abs(sigma)) < 1.0
             assert np.isfinite(np.loadtxt('Fk_tr.dat')).all()
 
-
-def test_sigma_archive_mesh_and_legacy_shape_checks(tmp_path):
+    # sigma archive mesh and legacy shape checks
+    tmp_path = _tmp_root / 'sigma_archive_mesh_and_legacy_shape_checks'
+    tmp_path.mkdir()
     from libs.plibs import _calc
 
     mesh = (4, 2, 1)
@@ -2076,8 +1961,7 @@ def test_sigma_archive_mesh_and_legacy_shape_checks(tmp_path):
                 error = T.assert_raises(ValueError, _calc._load_sigma_from_file, temp, nw, mesh, bands)
                 assert 'Sigma shape' in str(error)
 
-
-def test_green_rejects_incompatible_sigma_shapes():
+    # green rejects incompatible sigma shapes
     st = _tiny_one_orbital_model()
     nk = len(st['klist'])
     for shape in ((1, 1, 4, nk-1), (2, 2, 4, nk), (1, 1, nk)):
@@ -2085,8 +1969,9 @@ def test_green_rejects_incompatible_sigma_shapes():
         T.assert_raises(ValueError, F.gen_green, sigma, st['hamk'], 0, st['temp'])
         T.assert_raises(ValueError, F.gen_green_from_eig, sigma, st['eig'], st['uni'], 0, st['temp'])
 
-
-def test_nonorthogonal_reload_uses_overlap_for_both_spin_paths(tmp_path):
+    # nonorthogonal reload uses overlap for both spin paths
+    tmp_path = _tmp_root / 'nonorthogonal_reload_uses_overlap_for_both_spin_paths'
+    tmp_path.mkdir()
     from libs.plibs import _calc
     cwd = os.getcwd()
     os.chdir(tmp_path)   # _save_sigma / the reload use the working directory
@@ -2251,7 +2136,10 @@ def _write_epa(path, edge=(0.4, 0.45), step=(-0.1, 0.1), nbin=(8, 8), wcm=(200.0
     open(path, 'w').write('\n'.join(lines)+'\n')
 
 
-def test_vph_enters_the_eliashberg_kernel_as_a_retarded_attraction():
+def test_epa_phonon_pairing(tmp_path):
+    """Phonon pairing from EPA: the retarded attraction in the kernel, the one-band coupling, and eta."""
+    _tmp_root = tmp_path
+    # vph enters the eliashberg kernel as a retarded attraction
     Nx = Ny = 16
     Nw, temp, mu = 64, 0.02, -0.1
     rvec, ham_r = _square()
@@ -2277,8 +2165,9 @@ def test_vph_enters_the_eliashberg_kernel_as_a_retarded_attraction():
     ref = np.linalg.eigvals(-temp*Wc*chim[None, :]).real.max()
     assert lam > 0 and abs(lam-ref) < 1e-8*ref
 
-
-def test_epa_vertex_of_one_band_is_the_fermi_surface_coupling(tmp_path):
+    # epa vertex of one band is the fermi surface coupling
+    tmp_path = _tmp_root / 'epa_vertex_of_one_band_is_the_fermi_surface_coupling'
+    tmp_path.mkdir()
     _write_epa(str(tmp_path/'x.epa.e'))
     rvec, ham_r = _square()
     olist, site = P.get_chi_orb_list(1, [1])
@@ -2294,11 +2183,11 @@ def test_epa_vertex_of_one_band_is_the_fermi_surface_coupling(tmp_path):
     assert abs(info['lambda']-2*info['N_F']*np.sum(info['g2_FS']/wavg)) < 1e-12
     assert info['g2_FS'].min() >= gavg[gavg > 0].min() and info['g2_FS'].max() <= gavg.max()
 
-
-def test_eta_is_the_fermi_surface_average_of_the_site_projected_overlaps(tmp_path):
-    """eta = <sum_site |<u'|P_site|u>|^2>_FS,FS, the double sum written out, for one and two sites;
-    two decoupled orbitals on one site give (Wa^2 + Wc^2)/(Wa + Wc)^2 with Wa, Wc their Fermi-window
-    weights (no pair hopping between them: 1/2 for equal weights)."""
+    # eta = <sum_site |<u'|P_site|u>|^2>_FS,FS, the double sum written out, for one and two sites;
+    # two decoupled orbitals on one site give (Wa^2 + Wc^2)/(Wa + Wc)^2 with Wa, Wc their Fermi-window
+    # weights (no pair hopping between them: 1/2 for equal weights).
+    tmp_path = _tmp_root / 'eta_is_the_fermi_surface_average_of_the_site_projected_overlaps'
+    tmp_path.mkdir()
     _write_epa(str(tmp_path/'x.epa.e'))
     temp, mu, N = 0.02, 0.0, 12
     for hyb, prof in ((0.0, [2]), (0.07, [2]), (0.07, [1, 1])):

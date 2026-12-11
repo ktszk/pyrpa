@@ -157,7 +157,7 @@ For MKL on AMD also export `MKL_ENABLE_INSTRUCTIONS=AVX512` (Zen 4) or `AVX2` (Z
 
   *Intel nodes* are reported by their x86-64 level rather than their generation name (`x86-64-v4` with AVX-512 F/BW/CD/DQ/VL, `x86-64-v3` with AVX2/FMA/BMI2), so that per-generation extensions (AVX-VNNI, AMX, ...) never hand an older node a library built for a newer one. `x86-64-v3` also runs on Zen, so one library covers a mixed AMD/Intel cluster.
 
-  *Selection at run time.* `_loader.py` reads the CPU flags and loads the highest `libfmod_*.so` whose whole set of required flags is present (falling back to `libfmod.so`). A library built for a generation name (`make ARCH=sapphirerapids`) is likewise chosen only on nodes with that generation's extensions (AMX, AVX512-BF16, ...).
+  *Selection at run time.* `_loader.py` reads the CPU flags and loads the highest `libfmod_*.so` whose whole set of required flags is present (falling back to `libfmod.so`). A library built for a generation name (`make ARCH=sapphirerapids`) is likewise chosen only on nodes with that generation's extensions (AMX, AVX512-BF16, ...). An old build that lacks a function the Python side calls (`lin_eliash_v2`, `get_chi0_conv_mapped`, `bz_classify`, `bz_clip`) is skipped for the next candidate; when none is left, loading stops and names the missing functions.
 ]
 
 === Building with gfortran
@@ -302,7 +302,7 @@ Renders the three-dimensional Fermi surface as a polygon mesh using the Marching
 By default (`kscale=1`), the Fermi surface is folded cleanly into the first Brillouin zone (BZ).
 
 #detail[
-The isosurface is extracted on the parallelepiped $k_("frac") in [-1\/2, 1\/2]^3$, i.e. on the *primitive cell* of the reciprocal lattice. For a primitive lattice that cell is the first Brillouin zone (the Wigner-Seitz cell drawn as the BZ frame), but for a centred (body/face/base) or skewed lattice it is not, and the Fermi surface would stick out of the zone. At `kscale=1` (the default) the part of the sheet outside the zone is therefore translated by a reciprocal lattice vector and cut at the zone faces, folding it back into the first BZ (the translates of the parallelepiped tile $bold(k)$-space, so no area is duplicated or lost). With `kscale` set to anything else you are deliberately looking at another $bold(k)$-window, and the sheet is left where the sampling put it.
+The isosurface is extracted on the parallelepiped $k_("frac") in [-1\/2, 1\/2]^3$, i.e. on the *primitive cell* of the reciprocal lattice. For a primitive lattice that cell is the first Brillouin zone (the Wigner-Seitz cell drawn as the BZ frame), but for a centred (body/face/base) or skewed lattice it is not, and the Fermi surface would stick out of the zone. At `kscale=1` (the default) the part of the sheet outside the zone is therefore translated by a reciprocal lattice vector and cut at the zone faces, folding it back into the first BZ (the translates of the parallelepiped tile $bold(k)$-space, so no area is duplicated or lost). With `kscale` set to anything else you are deliberately looking at another $bold(k)$-window, and the sheet is left where the sampling put it. Sorting the triangles into inside, on a face and outside, and cutting them at the faces, is done by an OpenMP-parallel Fortran kernel (`libs/src/fbz.f90`).
 ]
 
 With `color_option=ColorMode.GAP` (3), the surface is colored by $"Re"[phi(bold(k))]$, the pairing form factor used in Eilenberger calculations (`gap_sym`/`delta0`, or `eil_gap_orbital`/`eil_gap_file` if set). This lets you quickly inspect the gap sign changes, nodes, and anisotropy over the full 3D Wannier Fermi surface rather than a single $k_z$ cut.
@@ -380,7 +380,7 @@ The optical conductivity $sigma(omega)$ is further post-processed into (diagonal
 - the normal-incidence reflectivity $R(omega) = |(N - 1) \/ (N + 1)|^2$ with the complex refractive index $N = sqrt(epsilon)$,
 - the perceived metallic colour: $R(omega)$ folded with the CIE 1931 2° standard observer under illuminant D65 gives the XYZ tristimulus values, converted to sRGB (hex, 8-bit RGB, chromaticity $x y$, luminance $Y$). This is the standard route for first-principles metal colours (Prandini _et al._, npj Comput. Mater. *5*, 129 (2019)); the `poly` entry uses the directional average of $R$, i.e. the polycrystalline colour.
 
-A non-metal reflects almost nothing ($R approx 0.04$ for $n approx 1.5$) and its specular colour is nearly neutral, so its colour is carried by the light that travelled *through* the material. From the absorption coefficient $alpha = 2 omega kappa \/ (planck.reduce c)$ two further routes are reported:
+A non-metal reflects almost nothing ($R approx 0.04$ for $n approx 1.5$) and its specular colour is nearly neutral, so its colour is carried by the light that travelled *through* the material. From the absorption coefficient $alpha = 2 omega kappa \/ (ℏ c)$ two further routes are reported:
 
 - the *transmission colour* of a slab of thickness $d$, $T = (1-R)^2 e^(-alpha d) \/ (1 - R^2 e^(-2 alpha d))$ (both surfaces, incoherent multiple reflections; it reduces to $T = (1-R)\/(1+R)$ for $alpha = 0$). Note that this colour is *not* an intrinsic material property: it depends on $d$.
 - the *body colour* of a powder or pigment, from the Kubelka--Munk two-flux diffuse reflectance $R_infinity = 1 + K\/S - sqrt((K\/S)^2 + 2 K\/S)$ with $K\/S = alpha l$, where the effective scattering length $l$ is the single free parameter (it absorbs the convention factor between $alpha$ and the Kubelka--Munk $K$, and the particle size).
@@ -671,7 +671,7 @@ The inhomogeneous solver around a magnetic vortex. `eil_field` $= B\/H_(c 2)$ se
 
 Computes the two standard NMR observables in the superconducting state from the same BdG spin susceptibility used by option=12,13: the Knight shift and the spin-lattice relaxation rate,
 
-$ K(T) prop chi'_s (bold(q)=0, omega -> 0), quad 1\/(T_1 T) prop angle.l |A(bold(q))|^2 chi''_s (bold(q), omega_0) angle.r_bold(q) \/ omega_0 . $
+$ K(T) prop chi'_s (bold(q)=0, omega -> 0), quad 1\/(T_1 T) prop ⟨ |A(bold(q))|^2 chi''_s (bold(q), omega_0) ⟩_bold(q) \/ omega_0 . $
 
 Both are also evaluated in the *normal* state at the same temperature, $bold(k)$-mesh, $bold(q)$-mesh and broadening, and it is the ratios that carry the physics: $K_s\/K_n$ is the Yosida function for a singlet gap, and $(1\/T_1T)_s\/(1\/T_1T)_n$ shows the Hebel--Slichter peak of a full gap or the power law of a nodal one ($T^3$ for line nodes). Treat the raw `K_sc`, `K_n`, `(1/T1T)` columns of `nmr_sc.dat` as diagnostics and quote the ratios.
 
@@ -764,51 +764,72 @@ This section explains all parameters in the upper part of `main.py`, including t
 
 == Transport Parameters
 
-- `tau_const` (float, unit: fs): Constant relaxation time $tau$ used when `tau_mode='const'` (the Fermi-level $tau$ for `'e2'` and `'dos'`). `'epa'` and `'flex'` do not use it, so it need not be positive there, and the library functions also accept `None`. In the constant relaxation-time approximation this is a free parameter typically chosen by comparison with experiment (typical metals: 1–100 fs). Note that $R_H$ carries $tau^2\/tau^2$ and is therefore *independent* of a constant $tau$: with `tau_mode='const'` the Hall coefficient is a pure band-structure number with no temperature dependence beyond the Fermi window.
+Parameters controlling relaxation times and $bold(k)$-mesh convergence in Boltzmann (`option=5`) and linear-response (`option=6`) transport calculations.
 
-- `tau_mode` (str, default `'const'`): Relaxation-time model for option=5.
-  - `'const'`: constant `tau_const`, $bold(k)$- and band-independent.
-  - `'epa'`: $tau(bold(k))$ from the electron--phonon averaged coupling (Samsonidze--Kozinsky EPA), read from `epa_file`. This is what makes $R_H (T)$ and sheet-dependent mobilities meaningful.
-  - `'e2'`: Fermi-liquid $tau$, $1\/tau prop (epsilon-mu)^2 + (pi k_B T)^2$ (electron--electron scattering), normalized to `tau_const` on the Fermi level.
-  - `'dos'`: $tau prop 1\/D(epsilon)$ (golden-rule scattering rate), used as a ratio to the Fermi level: $tau(epsilon) = tau_"const" D(mu)\/D(epsilon)$.
-  - `'flex'`: quasiparticle Boltzmann transport from the FLEX self-energy. Needs `self_en_wannier.npz` from a FLEX run with `sw_out_self=True` at the same temperature. The chemical potential is the FLEX one (`fill` is not used) and `tau_const` is ignored. No current-vertex correction (bubble approximation).
-    #detail[The orbital matrix $Sigma(bold(k), i omega_n)$ is Padé-continued *on the k-mesh FLEX was solved on* (the solver's own data, not an interpolation, so no interpolation noise turns into spurious poles), and $Sigma^R (bold(k), epsilon)$ on a real-energy grid is interpolated multilinearly onto the transport mesh (a convex combination, so it stays causal) and projected on the bands; $Z = [1 - partial "Re" Sigma^R \/ partial epsilon]^(-1)$, $epsilon^* = Z(xi + "Re" Sigma^R (0))$ and $Gamma = -"Im" Sigma^R (epsilon^*)$ give the energies $epsilon^*$, velocities $Z v$ and lifetime $tau^* = hbar \/ (2 Z Gamma)$. Since $Gamma$ is taken at $epsilon^*$, the particle--hole asymmetry of the scattering that drives the Seebeck coefficient is kept.]
-  A summary is printed with the Fermi-surface average $angle.l tau angle.r$, its range over the Fermi window, and $angle.l tau^2 angle.r \/ angle.l tau angle.r^2$ — which is 1 exactly when $tau$ is constant and quantifies how far $tau(bold(k))$ shifts $R_H$ away from the constant-$tau$ value.
+- *`tau_mode`* (str, default `'const'`): Selects the relaxation-time model $tau$ for `option=5`.
+  #table(
+    columns: (auto, 1fr),
+    [*Value*], [*Model*],
+    [`'const'`], [Constant `tau_const` ($bold(k)$- and band-independent).],
+    [`'epa'`], [$tau(bold(k))$ from electron–phonon averaged coupling (Samsonidze–Kozinsky EPA; requires `epa_file`). Meaningful for $R_H(T)$ and sheet-dependent mobilities.],
+    [`'e2'`], [Fermi-liquid scattering $1\/tau prop (epsilon - mu)^2 + (pi k_B T)^2$, normalized to `tau_const` at the Fermi level.],
+    [`'dos'`], [Scattering rate proportional to final-state DOS: $tau(epsilon) = tau_"const" D(mu)\/D(epsilon)$.],
+    [`'flex'`], [Quasiparticle lifetime from a FLEX self-energy (`self_en_wannier.npz` saved at the same temperature with `sw_out_self=True`). Uses the FLEX $mu$ and ignores `fill` and `tau_const`.],
+  )
+  A summary is printed with the Fermi-surface average $⟨ tau ⟩$, its range over the Fermi window, and $⟨ tau^2 ⟩ \/ ⟨ tau ⟩^2$ (which equals 1 for constant $tau$ and measures how much $tau(bold(k))$ shifts $R_H$).
+  #detail[
+    In `'flex'` mode, $Sigma(bold(k), i omega_n)$ is Padé-continued on the FLEX $bold(k)$-mesh, multilinearly interpolated onto the transport mesh, and projected onto bands. Quasiparticle energies $epsilon^* = Z(xi + "Re" Sigma^R(0))$, velocities $Z v$, and lifetimes $tau^* = hbar\/(2 Z Gamma)$ with $Gamma = -"Im" Sigma^R(epsilon^*)$ are used (bubble approximation; no current-vertex correction).
+  ]
 
-- `epa_file` (str or `None`): Path to the `epa.x` (`job='egrid'`) output read when `tau_mode='epa'`. The Hamiltonian must use the same energy reference as the QE calculation (not shifted to put the Fermi level at 0).
-  #detail[The rate is evaluated as in the EPA authors' BoltzTraP implementation (`epa_calc`): $|g|^2$ constant per energy bin, the final-state DOS $rho(epsilon plus.minus omega)$ interpolated from a fine DOS of the transport k-mesh, states below the midgap assigned to the valence grid and above it to the conduction grid, states beyond a grid taking its outermost bin, and $tau lt.eq 1$ ns. The grid edges are absolute QE energies (VBM/CBM), so the Wannier Hamiltonian must use the same energy reference (a model shifted to put the Fermi level at 0 misaligns the bins).]
-- `epa_pair_file` (str or `None`, default `None`): Adds the phonon-mediated attraction built from this `epa.x` (`job='egrid'`) output to the spin/charge-fluctuation pairing of the linearized Eliashberg equation (option 15, no SOC). Only the s-wave (isotropic) component is affected.
-  #detail[The interaction is a retarded density--density attraction $W(i nu) = -(1\/eta) sum_nu angle.l g_nu^2 angle.r_"FS" 2 omega_nu \/(nu^2 + omega_nu^2)$, local and equal for all orbitals of a site ($U = U' = W$, $J = 0$ in the Kanamori notation). $eta$ is the overlap factor of the Fermi-surface average of its band-basis amplitude, chosen so that the Fermi-surface-averaged isotropic coupling equals the EPA $lambda = 2 N_F sum_nu angle.l g_nu^2 angle.r \/ omega_nu$. Being $bold(q)$-independent it acts on the s-wave (isotropic) component only; the eigenvalue of a sign-changing gap such as d-wave is unchanged. The phonon self-energy ($1 + lambda$ mass renormalization) is not included, so the phonon contribution is somewhat overestimated. The EPA grid edges are absolute energies, so the Hamiltonian must use the same reference; a Fermi surface split between the two EPA grids is flagged (for a metal, let one grid contain the Fermi level).]
-- `epa_pair_scale` (float, default 1): Factor on that phonon coupling, for scanning the competition between spin fluctuations and phonons.
+- *`tau_const`* (float, unit: fs): Constant relaxation time $tau$ for `tau_mode='const'` (and Fermi-level $tau$ for `'e2'`, `'dos'`; typical metals: 1–100 fs). Unused in `'epa'` and `'flex'`. Because $R_H$ carries $tau^2\/tau^2$, it is independent of a constant $tau$.
 
-- `flex_gamma_imp` (float, unit: eV, default 0): Impurity damping $Gamma_"imp"$ added to $-"Im" Sigma^R$ for `tau_mode='flex'` (Matthiessen's rule), i.e. the residual resistivity once the FLEX $Gamma prop T^2$ becomes too small at low temperature.
+- *`epa_file`* (str or `None`): Path to the `epa.x` (`job='egrid'`) output when `tau_mode='epa'`. The Hamiltonian must use the same energy reference as the QE calculation (not shifted to put the Fermi level at 0).
+  #detail[
+    Evaluates the scattering rate as in the EPA authors' BoltzTraP implementation (`epa_calc`): $|g|^2$ constant per energy bin, final-state DOS $rho(epsilon plus.minus omega)$ interpolated from the transport $bold(k)$-mesh, and $tau lt.eq 1$ ns.
+  ]
 
-- `flex_npade` (int, default 40): Largest number of Matsubara points in the Padé continuation for `tau_mode='flex'` (the median of the causal results of orders `flex_npade/2`..`flex_npade` is used). k-points where no order is causal are repaired by interpolating over their acausal energy intervals, and their number is reported as a warning. The FLEX k-mesh is stored in `self_en_wannier.npz`. A $Sigma$ solved with `freq_grid='ir'` is continued from its sampled values (`sigma_ir`), all of them when there are fewer than `flex_npade`; `ir_eps=1e-14` or so is recommended (see "Frequency grid" under option=14).
+- *`epa_pair_file`* (str or `None`, default `None`): Adds phonon-mediated attraction from `epa.x` (`job='egrid'`) on top of spin/charge fluctuations in linearized Eliashberg (`option=15`, no SOC; affects the isotropic $s$-wave component only). Scale it with `epa_pair_scale` (default `1.0`).
+  #detail[
+    Retarded local density–density attraction $W(i nu) = -(1\/eta) sum_nu ⟨ g_nu^2 ⟩_"FS" 2 omega_nu\/(nu^2 + omega_nu^2)$ ($U=U'=W, J=0$), normalized so the FS-averaged isotropic coupling matches the EPA $lambda = 2 N_F sum_nu ⟨ g_nu^2 ⟩ \/ omega_nu$. Phonon mass renormalization ($1+lambda$) is not included, so the phonon contribution is somewhat overestimated.
+  ]
 
-- `hall_mesh_list` (list or `None`, default `None`): $bold(k)$-mesh convergence sweep for the Hall coefficient in option=5, e.g. `[20,30,40]` or `[(20,20,10),(30,30,15)]`. Each entry is either a single integer (cubic mesh) or an `(Nx,Ny,Nz)` tuple. `None` runs a single mesh `(Nx,Ny,Nz)` and gives no convergence information. Because $sigma^((1))$ can come out with the wrong sign on a coarse mesh, running a sweep at least once for a new material is strongly recommended.
+- *`flex_gamma_imp`* (float, unit: eV, default `0`): Extra impurity damping $Gamma_"imp"$ added to $-"Im" Sigma^R$ in `tau_mode='flex'` (residual resistivity at low $T$).
 
-- `sw_tdf` (bool): If `True`, the transport distribution function (TDF) is computed first, and transport coefficients are obtained by energy integration. Relevant when using an energy-dependent relaxation time.
+- *`flex_npade`* (int, default `40`): Maximum number of Matsubara points used in Padé continuation for `tau_mode='flex'`. With `freq_grid='ir'`, `ir_eps=1e-14` or so is recommended (see "Frequency grid" under `option=14`).
 
-Spin degeneracy in both transport modes (option=5,6) follows `sw_soc`: with `sw_soc=False` the bands are spin-degenerate and a factor $g_s=2$ is applied, with `sw_soc=True` both spins are already in the Hamiltonian and $g_s=1$ is used.
+- *`hall_mesh_list`* (list or `None`, default `None`): $bold(k)$-mesh convergence sweep for the Hall coefficient in `option=5`, e.g. `[20, 30, 40]` or `[(20,20,10), (30,30,15)]`. Strongly recommended for new materials because $sigma^((1))$ can flip sign on coarse meshes.
+
+- *`sw_tdf`* (bool): If `True`, computes the transport distribution function (TDF) first and integrates over energy (useful for energy-dependent relaxation times).
+
+Spin degeneracy in both transport modes (`option=5, 6`) follows `sw_soc`: $g_s = 2$ for `sw_soc=False`, and $g_s = 1$ for `sw_soc=True`.
 
 == Orbital and Interaction Parameters
 
-- `olist` (list): Orbital indices for color plotting (`color_option=1`); see "Color Plot Settings".
+- *`olist`* (list): Orbital indices mapped to R, G, B for `color_option=1` (see "Color Plot Settings").
 
-- `U` (float, unit: eV): On-site Coulomb repulsion (Hubbard $U$). Used in FLEX/RPA calculations. This is a key parameter controlling magnetic and superconducting instabilities.
+- *`U`* (float, unit: eV): On-site Coulomb repulsion (Hubbard $U$) used in RPA and FLEX.
 
-- `J` (float, unit: eV): On-site Hund's coupling constant. The screened interaction $U' = U - 2J$ (Kanamori screening) is used automatically.
+- *`J`* (float, unit: eV): On-site Hund's coupling. Inter-orbital repulsion is set automatically via $U' = U - 2J$.
 
-- `chiolist`, `site` (integer arrays, undefined by default): The orbital-pair basis of $chi$ (pairs $(a, b)$ of 1-based orbital indices) and the site label of each pair. If undefined, all orbital pairs are built from `site_prof`. When only some orbitals interact -- d-p models, periodic Anderson models -- listing *only the correlated pairs* gives the RPA, FLEX and linearized Eliashberg results of the full-basis calculation with $U$ on those orbitals alone, in the much smaller basis of $N_"corr"^2$ pairs ($Sigma$ and $Delta$ appear on the correlated orbitals only). With SOC include every spin combination of the correlated orbitals ($4 n^2$ pairs for $n$ orbitals). The printed $chi$ is then the correlated block only, not the total susceptibility including the conduction electrons; and the static part of the FLEX $Sigma$ enters the correlated orbitals alone and effectively shifts $epsilon_d - epsilon_p$, so mind how the static part is treated (double counting).
-- `orb_dep` (bool): If `True`, orbital-dependent interaction matrices `Umat` and `Jmat` are used. If `False` (default), the constant values `U` and `J` are applied uniformly to all orbitals. The diagonal of `Umat` is the intra-orbital $U_(i i)$ and its off-diagonal is the inter-orbital $U'_(i j)$ itself (the Kanamori relation $U' = U - 2J$ is *not* re-applied), `Jmat` holds $J_(i j)$; both must be real and $N_"orb" times N_"orb"$, or one site worth of orbitals when `site_prof` lists several equally sized sites -- the per-site matrix is then copied onto every site (e.g. a 5-orbital set on a 2-Fe, 10-orbital model). Only pairs living on the same site enter the vertices, so the inter-site blocks are never read.
+- *`orb_dep`* (bool, default `False`): Set `True` to use orbital-dependent interaction matrices `Umat` and `Jmat` instead of uniform `U` and `J`.
+  - Diagonal entries of `Umat` are $U_(i i)$, and off-diagonal entries are $U'_(i j)$ directly ($U' = U - 2J$ is not re-applied).
+  - For multi-site models with identical sites, a single-site matrix is automatically replicated across all sites (e.g. a 5-orbital Fe-$d$ set onto a 2-Fe, 10-orbital model).
 
-- `UJ_material` (string, optional): With `orb_dep=True`, loads a stored parameter set (e.g. cRPA $U$/$J$ of the Fe-based superconductors) instead of writing `Umat`/`Jmat` out by hand. The set is read from `UJ_dir` (default `UJ`), which may be a directory of per-material files `{UJ_dir}/{UJ_material}.toml` or a single TOML file holding several materials as tables (`[FeSe]` ...); each entry stores `U` and `J` either flat (row-major $N_"orb"^2$ values) or as nested rows, and may carry `source`/`doi` (printed on loading) and `orbitals` (orbital names in file order, length-checked). Bundled sets: `FeSe`, `FeTe`, `LiFeAs`, `BaFe2As2`, `LaFeAsO`, `LaFeAsOnakamura` (5 Fe-$d$ orbitals, cRPA values; each file records its reference in `source`/`doi`, which should be cited when the set is used; they cover one site and are replicated over the sites of a multi-site model as described under `orb_dep`). The orbital order of the file must match that of the hamiltonian. `None` (default): use the `Umat`/`Jmat` written in the header.
+- *`UJ_material`* (str or `None`, default `None`): With `orb_dep=True`, loads a bundled cRPA parameter set from `UJ_dir` (default `'UJ'`) instead of specifying `Umat`/`Jmat` manually.
+  - Bundled sets: `'FeSe'`, `'FeTe'`, `'LiFeAs'`, `'BaFe2As2'`, `'LaFeAsO'`, `'LaFeAsOnakamura'` (5 Fe-$d$ orbitals; orbital order must match the Hamiltonian, and please cite the `source`/`doi` recorded in each file).
 
-- `m_diis_num` (integer, optional): DIIS (Pulay-accelerated mixing) history length for FLEX (option=14) and nonlinear Eliashberg (option=23). Values $>= 2$ enable Pulay extrapolation; $1$ falls back to linear mixing. Defaults to 5 if undefined. Larger values speed up convergence at the cost of memory ($N_x N_y N_z dot N_w dot N_"orb"^2$ per slot).
+- *`chiolist`, `site`* (integer arrays, optional): Custom orbital-pair basis (1-based pairs) and site labels for $chi$. If omitted, all intra-site pairs are generated from `site_prof`. A list of your own must contain the reversed pair $(b, a)$ of every pair $(a, b)$, and no pair twice.
+  #detail[
+    The Matsubara $chi_0$ is computed only for the independent components, using $chi_(a b, c d) = chi^*_(d c, b a)$, which needs the reversed pairs. Without them, RPA, FLEX and Eliashberg without SOC stop with a `FortranError`: `get_chi_map: missing reversed orbital pair` (a reversed pair is absent) or `get_chi_map: duplicate orbital pair`.
+
+    For $d$-$p$ or periodic Anderson models where interactions act only on correlated ($d$/$f$) orbitals, listing only the correlated pairs reproduces the full-basis RPA/FLEX/Eliashberg result in a much smaller basis of $N_"corr"^2$ pairs ($4 n^2$ with SOC). Note that the static part of the FLEX $Sigma$ acts only on the correlated orbitals and effectively shifts $epsilon_d - epsilon_p$ (watch for double counting).
+  ]
+
+- *`m_diis_num`* (int, default `5`): DIIS history length for FLEX (`option=14`) and nonlinear Eliashberg (`option=23`). Set `1` for linear mixing. Larger values speed up convergence at the cost of extra memory.
 
 == Initial Gap Function Symmetry (`gap_sym`)
 
-Specifies the symmetry of the initial gap function when solving the Eliashberg equation (option=15,23), or when generating the initial gap shape for the SC-chi calculations (option=12,13).
+Specifies the gap symmetry used to seed Eliashberg (`option=15, 23`) or construct the gap form factor (`option=12, 13, 24–27`).
 
 #table(
   columns: (auto, 1fr),
@@ -820,15 +841,15 @@ Specifies the symmetry of the initial gap function when solving the Eliashberg e
   [4], [$d_(x z)$-wave ($sin k_x sin k_z$ type)],
   [5], [$d_(y z)$-wave ($sin k_y sin k_z$ type)],
   [6], [$d + i d$ (chiral, complex: index 1 $+ i dot$ index 3)],
-  [7], [$d_(x z) + i d_(y z)$ (chiral, complex: index 4 $+ i dot$ index 5); $|phi|$ vanishes on the whole $k_z=0$ plane, i.e. a *horizontal* line node],
+  [7], [$d_(x z) + i d_(y z)$ (chiral, complex: index 4 $+ i dot$ index 5; has a horizontal line node on $k_z=0$)],
   [-1], [$p_x$-wave],
   [-2], [$p_y$-wave],
   [-3], [$p + i p$ (chiral, complex: $p_x + i p_y$)],
 )
 
-The chiral entries ($6$, $7$, $-3$) are complex and *cannot seed the linearized Eliashberg equation* (option=15), whose kernel and seed are real: run the two real partners separately (1 and 3 for $d+i d$, 4 and 5 for $d_(x z)+i d_(y z)$, $-1$ and $-2$ for $p+i p$), verify that they are degenerate and orthogonal, and form $Delta_1 plus.minus i Delta_2$ afterwards — linear theory cannot select the chirality, the condensation energy below $T_c$ does. They are meant for the Eilenberger form factor (option=24,25,26), where they are used directly.
+※ Chiral symmetries (`6, 7, -3`) are complex and are meant for the Eilenberger modes (`option=24–26`). They cannot directly seed the real linearized Eliashberg solver (`option=15`); instead, solve the two real partners separately and combine them afterwards.
 
-The form factors are built from the lattice vectors of the model, so they carry the symmetry of the table also on fcc, bcc, hexagonal and other cells. For the iron-based $s^plus.minus$ (`gap_sym=2`) the length of the sign-changing bond can be set with `gap_rcut` [Å] (e.g. the crystal axis $a$). For multi-site models where inversion exchanges sites, such as the 2-Fe cell, use an orbital-basis gap (`eil_gap_orbital` / `eil_gap_file`).
+Form factors are built from the model's lattice vectors, so they preserve crystal symmetry on fcc, bcc, and hexagonal cells. For iron-based $s^plus.minus$ (`gap_sym=2`), you can specify the sign-changing bond length in Å via `gap_rcut` (e.g. the crystal axis $a$). For multi-site models where inversion exchanges sites (such as 2-Fe cells), use an orbital-basis gap (`eil_gap_orbital` / `eil_gap_file`).
 
 #detail[
 Written as $cos(2 pi k_x)$ etc. these harmonics carry the symmetry they are named after only on a tetragonal / orthogonal single-site lattice: on an fcc, bcc or hexagonal cell $cos(2 pi k_x) - cos(2 pi k_y)$ is periodic but is *not* $B_(1g)$ — it fails to change sign under the Cartesian $C_(4z)$ of the crystal. The form factors are therefore built as *Cartesian lattice harmonics on the R shells of the model*,
@@ -846,122 +867,120 @@ Two caveats remain. The shell of a chiral pair is shared between its two partner
 
 == $bold(k)$-Space Settings
 
-- `kz` (float, in reduced coordinates): The $k_z$ value for the 2D Fermi surface plot (option=2). Ranges from 0 to 0.5 ($k_z = 0$: $Gamma$-plane, $k_z = 0.5$: zone boundary plane).
-
-- `kscale` (list or float): Display scale for each axis in the 3D Fermi surface plot (option=3). Example: `kscale=[1.0, 1.0, 0.5]` compresses the $k_z$ direction by half. The Fermi surface is folded into the first BZ (the Wigner-Seitz cell) only at the default `[1.0, 1.0, 1.0]`.
-
-- `k_sets` (list of lists): Coordinates of symmetry line endpoints in reduced units (0 to 1). Define this to specify a custom symmetry path instead of the auto-generated one. Example: `k_sets=[[0,0,0],[0.5,0,0],[0.5,0.5,0]]`
-
-- `xlabel` (list of strings): Labels for the points in `k_sets`. Example: `xlabel=[r'$\Gamma$','X','M']`
-
-- `at_point` (list): Coordinates of the $bold(q)$ point (in reduced units) for the single-$bold(q)$ susceptibility calculation (option=8).
+#table(
+  columns: (auto, auto, 1fr),
+  [*Variable*], [*Type / Default*], [*Description*],
+  [`kz`], [float / `0.0`], [Reduced $k_z$ slice for the 2D Fermi surface (`option=2`; $0$ = $Gamma$ plane, $0.5$ = zone boundary).],
+  [`kscale`], [list / `[1,1,1]`], [Per-axis display scale for the 3D Fermi surface (`option=3`, e.g. `[1.0, 1.0, 0.5]`). Folding into the 1st BZ is enabled only at `[1,1,1]`.],
+  [`k_sets`], [list / auto], [Symmetry-path endpoints in reduced coordinates ($0$–$1$), e.g. `[[0,0,0],[0.5,0,0],[0.5,0.5,0]]`.],
+  [`xlabel`], [list / auto], [Labels for `k_sets`, e.g. `[r'$\Gamma$', 'X', 'M']`.],
+  [`at_point`], [list], [Reduced $bold(q)$-point coordinates for single-$bold(q)$ susceptibility (`option=8, 13`).],
+)
 
 == Switch Variables
 
-- `sw_unit` (bool): If `True` (default), physical constants in SI units are used and output is in physical units. If `False`, a dimensionless system with $hbar = k_upright(B) = e = 1$ is used.
+#table(
+  columns: (auto, auto, 1fr),
+  [*Variable*], [*Default*], [*Description*],
+  [`sw_unit`], [`True`], [`True` uses SI/eV physical units; `False` sets $hbar = k_upright(B) = e = 1$ (dimensionless).],
+  [`sw_omega`], [`False`], [Selects real (`True`) vs Matsubara (`False`) frequency in `option=11`, and $|"Im"|$ (`True`) vs $|"Re"|$ (`False`) in `option=9, 11` maps.],
+  [`sw_self`], [`False`], [Includes the FLEX self-energy in `option=4, 15, 23`.],
+  [`sw_out_self`], [`False`], [Saves self-energies (`self_en.npz`, `self_en_wannier.npz`) and/or gaps (`gap.npy`, `gap_wannier.npz`) to disk.],
+  [`sw_in_self`], [`False`], [Loads a previous `sigma.bin` as the initial guess for FLEX continuation runs.],
+  [`sigma_in_scale`], [`1.0`], [Scale factor for the loaded `sigma.bin` seed; use $(U_"new"\/U_"old")^2$ for $U$-annealing.],
+  [`sw_from_file`], [`False`], [Combined with `sw_self=True`, reads `self_en.npz` and skips the FLEX loop in Eliashberg runs.],
+  [`sw_check_only`], [`False`], [Used by `option=23` only: stops after the linearized check (Stoner factor and $lambda_"eliash"$).],
+  [`sw_rescale_flex`], [`True`], [Rescales $chi_0$ during early FLEX iterations if the Stoner factor reaches 1, preventing divergence without biasing the converged solution.],
+  [`freq_grid`], [`'ir'`], [Matsubara frequency grid for `option=14, 15, 16, 23`: `'ir'` (fast sparse IR basis) or `'matsubara'` (uniform grid).],
+  [`ir_wmax` / `ir_eps`], [`None` / `1e-8`], [IR basis cutoff (`None` = $2 max|epsilon_bold(k)-mu|$) and accuracy. Use `ir_eps=1e-14` for Padé analytic continuation.],
+  [`sw_chi0_tail`], [`True`], [Tail-corrected $chi_0$ convolution on the uniform grid ($O(1\/N_w^2)$ error; no-SOC path only, ignored on IR).],
+  [`sw_dec_axis`], [`False`], [Drawing aid for `option=0, 2, 3` only: unfolds a centred cell (e.g. bcc 122) into conventional orthogonal axes.],
+)
 
-- `sw_omega` (bool): Switch for option=11 — compute the pairing susceptibility on the real frequency axis (`True`) or Matsubara frequency axis (`False`). The $bold(q)$ maps of option=9 and 11 show the absolute imaginary part with `True` and the real part with `False`.
+※ Symmetry-free Eliashberg switches (`sw_nosym`, `zeeman_h`, `fflo_q`, `nosym_arnoldi_m`) are described under `option=15`, and impurity supercell parameters (`imp_cell`, `imp_sites`, `imp_conc`, `imp_seed`, `imp_V`) under `option=21`.
 
-- `sw_self` (bool): If `True`, the FLEX self-energy is incorporated into option=4 (spectrum), option=15 (linear Eliashberg), or option=23 (nonlinear Eliashberg) via the renormalized Green's function.
-
-- `sw_out_self` (bool): If `True`, the FLEX self-energy is written to `self_en.npz`, `self_en_wannier.npz` (and `sigma.bin` on the uniform grid), and in option=15, 23 the gap to `gap.npy`, `gap_iw.npy`, `gap_wannier.npz`.
-
-- `sw_in_self` (bool): If `True`, the previous FLEX self-energy is loaded from `sigma.bin` as the initial guess for the iterative self-consistent loop.
-
-- `sigma_in_scale` (float, default 1.0): Factor multiplying the $Sigma$ seed loaded via `sw_in_self=True`. Intended for $U$-annealing; $(U_"new"\/U_"old")^2$ is a reasonable choice (see the notes under option=14).
-
-- `sw_from_file` (bool): If `True` (with `sw_self=True`), the self-energy is read from `self_en.npz` and the FLEX calculation is skipped; the Eliashberg equation is then solved directly with it. A file written on another frequency grid or at another temperature is rejected.
-
-- `sw_check_only` (bool): Used only by option=23 (nonlinear Eliashberg). `True` stops at the linearized stage (Stoner factor and $lambda_"eliash"$); see option=23.
-
-- `sw_rescale_flex` (bool): For FLEX (option=14), uniformly rescale $chi_0$ by $(1-10^(-4))\/S$ whenever the Stoner factor $S$ reaches 1 during the iteration, preventing the magnetic-instability divergence. The converged solution is not biased (see "Accuracy and implementation approximations" under option=14).
-
-- `freq_grid` (`'ir'` / `'matsubara'`, default `'ir'`), `ir_wmax` (float or None), `ir_eps` (float, default $10^(-8)$): frequency grid of option=14, 15, 16, 23; `'ir'` uses the sparse sampling of the IR basis (see "Frequency grid" under option=14; `ir_eps=1e-14` or so for a Padé continuation).
-
-- `sw_chi0_tail` (bool): For option=14,15,23 (no-SOC path), evaluate $chi_0$ with the tail-corrected convolution (default True; ignored on the IR basis). The truncation error improves from $O(1\/N_w)$ to $O(1\/N_w^2)$, so a smaller `Nw` reaches the same accuracy (see "Accuracy and implementation approximations" under option=14).
-
-- `sw_nosym`, `zeeman_h`, `fflo_q`, `nosym_arnoldi_m`: the symmetry-free linearized Eliashberg equation (see option=15).
-
-- `imp_cell`, `imp_sites`, `imp_conc`, `imp_seed`, `imp_V`: the impurity supercell (see option=21).
-
-- `sw_dec_axis` (bool, *Fermi-surface plots only*): If `True`, the lattice vectors are re-expressed in the conventional orthogonal axes and $bold(R)$ is transformed with them. This is a *drawing* aid: it unfolds a centred cell — the body-centred 122 cell above all — into the familiar box, which is what makes a 10-orbital (2-Fe) Fermi surface directly comparable with a 5-orbital (1-Fe) one. $E(bold(k))$ at a given *physical* $bold(k)$ is preserved exactly.
-
-  It is accepted only for the band plot (option=0) and the Fermi surfaces (option=2, 3).
-
-  #detail[
-  For `brav=1,2,6,7` the transformed $bold(R)$ has half-integer components — that is precisely the unfolding — and the consequence is that $H(bold(k))$ is no longer periodic in the decomposed fractional $bold(k)$. Every BZ sum, FFT convolution, irreducible-wedge folding and cell volume ($det("avec")$, which is then not the volume per formula unit) is therefore invalid with this switch on, so it is accepted only for the plotting modes option=0 (band), option=2 and option=3 (Fermi surface); any other mode stops with an error. The band plot qualifies because it only evaluates $E(bold(k))$ along a path — the DOS (option=1) is a BZ sum and does not. With option=0 an auto-generated symmetry path is rebuilt for the decomposed (simple orthogonal) axes, since the path of the centred cell would mean a different physical $bold(k)$ there; a `k_sets` you supply yourself is used as given and must already be in the decomposed axes. Hexagonal and trigonal cells ($sqrt(3)\/2$ components) cannot be put on an integer orthogonal lattice at all. Gap symmetries no longer need this switch either — they are built from Cartesian $bold(R)$ shells (see `gap_sym` above).
+#detail[
+  *`sw_dec_axis=True` restrictions*: For `brav=1,2,6,7`, the transformed $bold(R)$ has half-integer components, so $H(bold(k))$ is no longer periodic in the decomposed fractional $bold(k)$. All BZ sums, FFT convolutions, irreducible-wedge foldings, and cell volumes ($det("avec")$) are invalid; only plotting modes (`option=0, 2, 3`) are accepted. Hexagonal/trigonal cells cannot be put on an integer orthogonal lattice.
 ]
 
-=== Eilenberger Parameters (option=24,25,26)
+=== Eilenberger Parameters (option=24, 25, 26)
 
-These drive the quasiclassical Eilenberger solvers.
+Parameters for the quasiclassical Eilenberger solvers.
 
 *Common (all three modes):*
 
-- `eil_coupling` (float): the dimensionless separable pairing coupling $lambda$ (with $⟨ |phi|^2 ⟩_"FS" = 1$). Larger $lambda$ → higher $T_c$.
-- `eil_wc` (float, unit: eV): the fixed Matsubara cutoff energy, which sets the pairing scale / $T_c$.
-- `eil_fs_kind` (`None`/`'iso'`/`'ellipse'`/`'tb'`/`'cyl'`/`'sphere'`/`'spheroid'`/`'wannier'`): the Fermi surface. `None` = isotropic cylinder (the homogeneous penetration calc falls back to `'ellipse'`); the in-plane model FSs `'iso'`/`'ellipse'`/`'tb'` and the 3D model FSs `'cyl'` (corrugated cylinder), `'sphere'`, `'spheroid'` are built from `eil_fs_params` (the 3D kinds need `eil_fs_nkz` $> 1$); `'wannier'` = the real FS + Fermi velocities of the loaded band (gap symmetry/multiband from `gap_sym`, `delta0`, `eil_gap_orbital`).
-- `eil_fs_params` (tuple): model-FS parameters — ellipse masses $(m_x, m_y)$, the `tb` hopping, $(t, t_z)$ for `'cyl'`, or $(m_x, m_y, m_z)$ for `'spheroid'`.
-- `eil_fs_nkz` (int, default 1): number of $k_z$ slices stacked into the Fermi surface (`'wannier'` or a 3D model kind). $1$ = a single $k_z=0$ cut (quasi-2D); $> 1$ = a true 3D FS. *Required* ($gt.eq 16$) for a $k_z$-dependent gap: a horizontal line node lives on the $k_z=0$ plane, where a single-slice FS makes the gap identically zero.
-- `eil_fs_traj` (`None`/int/tuple): trajectory reduction for the vortex/lattice solvers, whose cost is linear in the number of FS points (a 3D FS carries $10^3$–$10^4$ of them against the 24 directions of the model cylinder). `None` = every point; an integer = the number of $beta$ (direction) bins; `(n_beta, n_v, n_phi)` = full control over direction / $|v_parallel|$ quantile / $phi$ bins. As a reference point, $(48,4,8)$ reduces a 1920-direction FS to 176 with a $times 17.7$ speedup while moving the bulk gap by 0.5% and the vortex-core LDOS peak by 0.2%. Raise it until the answer stops moving. Not used by the surface solver, which needs $k_parallel$ and the band index to find the specular partner.
-- `eil_pair_gauge` (`'trs'`/`'soc'`/`'diag'`): the pair-partner gauge of the band gap projection. `'trs'` (default) is for spinless/real hoppings, $phi = u^dagger Delta u$, gauge invariant; `'soc'` uses the time-reversed partner $(i sigma_y) u^*$ in a spinful basis; `'diag'` is the legacy independently-diagonalized $u(-bold(k))$ and is *gauge dependent* (comparison only). The requirement is time-reversal symmetry of the *normal* state $H(bold(k))$, not of $Delta$ — a chiral order parameter is fine (its winding is passed through to $phi$), a time-reversal-broken normal state (ferromagnetic SC, Zeeman inside $H$, Haldane-type hoppings) is not; the run warns when $|angle.l u(-bold(k))| T |u(bold(k)) angle.r| < 1$.
-- `eil_spin_order` (`'block'`/`'interleave'`): basis ordering assumed by `eil_pair_gauge='soc'` — `'block'` = [$"orb"_1 dots "orb"_N$ up, $"orb"_1 dots "orb"_N$ down], `'interleave'` = [$"orb"_1$ up, $"orb"_1$ down, $dots$].
-- `eil_imp_gamma` (float, unit: eV): the non-magnetic impurity scattering rate $Gamma$ ($0$ = clean).
-- `eil_imp_c` (float): the T-matrix $cot delta_0$ — large = Born limit, $0$ = unitary limit.
-- `eil_fs_width` (float, unit: eV): the Gaussian Fermi-surface broadening.
-- `eil_zeeman` (float, unit: eV): the Zeeman (Maki) field for the LDOS (surface: splits the $d_[110]$ ZEBS into $plus.minus h$; vortex: spin-splits the core states; self-consistent periodic lattice `eil_vort_lattice_sc`: enters the gap equation as self-consistent Pauli depairing).
+#table(
+  columns: (auto, auto, 1fr),
+  [*Variable*], [*Type / Default*], [*Description*],
+  [`eil_coupling`], [float / `0.3`], [Dimensionless separable pairing coupling $lambda$ ($⟨ |phi|^2 ⟩_"FS" = 1$). Larger $lambda$ gives higher $T_c$.],
+  [`eil_wc`], [float / `0.5`], [Fixed Matsubara cutoff energy [eV] setting the $T_c$ energy scale.],
+  [`eil_fs_kind`], [str / `None`], [Fermi surface: `None` (isotropic cylinder), model FS (`'iso'`, `'ellipse'`, `'tb'`; 3D `'cyl'`, `'sphere'`, `'spheroid'`), or `'wannier'` (loaded band FS).],
+  [`eil_fs_params`], [tuple], [Model-FS parameters: $(m_x, m_y)$ for ellipse, $t$ for `'tb'`, $(t, t_z)$ for `'cyl'`, $(m_x, m_y, m_z)$ for `'spheroid'`.],
+  [`eil_fs_nkz`], [int / `1`], [Number of $k_z$ slices (`'wannier'` or 3D model FS). `1` = quasi-2D ($k_z=0$); use $gt.eq 16$ for 3D or $k_z$-dependent gaps.],
+  [`eil_fs_traj`], [`None`/int/tuple], [Trajectory reduction for vortex/lattice solvers (`None` = all points; `(48, 4, 8)` speeds up 3D FS runs by $>10times$). Unused by the surface solver.],
+  [`eil_pair_gauge`], [`'trs'`], [Band-gap projection gauge: `'trs'` (spinless/real), `'soc'` (spinful), or `'diag'` (legacy comparison).],
+  [`eil_spin_order`], [`'block'`], [Spinful basis order for `eil_pair_gauge='soc'`: `'block'` (all up then all down) or `'interleave'` (per-orbital up/down).],
+  [`eil_imp_gamma`], [float / `0.0`], [Non-magnetic impurity scattering rate $Gamma$ [eV] (`0` = clean limit).],
+  [`eil_imp_c`], [float / `1e8`], [T-matrix $cot delta_0$: large = Born limit, `0` = unitary limit.],
+  [`eil_fs_width`], [float / `5e-3`], [Gaussian Fermi-surface broadening [eV].],
+  [`eil_zeeman`], [float / `0.0`], [Zeeman (Maki) field [eV] for LDOS splitting (surface ZEBS, vortex core) and Pauli depairing in periodic lattices.],
+)
 
-*Homogeneous (option=24):*
+*Homogeneous (option=24) and Surface (option=25):*
 
-- `eil_method` (`'normalization'`/`'riccati'`): the $(g, f)$ route — `'normalization'` is fast; `'riccati'` matches the inhomogeneous kernel.
-- `eil_find_tc`, `eil_imp_sweep` (with `eil_imp_list`), `eil_pauli`, `eil_spin`, `eil_lambda`, `eil_fs`, `eil_free_energy` (bool): the sub-modes described under option=24.
+#table(
+  columns: (auto, auto, 1fr),
+  [*Variable*], [*Type / Default*], [*Description*],
+  [`eil_method`], [`'normalization'`], [(option=24) $(g, f)$ solver route: `'normalization'` (fast) or `'riccati'` (matches inhomogeneous kernel).],
+  [`eil_find_tc`, etc.], [`False`], [(option=24) Sub-mode flags: `eil_find_tc`, `eil_imp_sweep` (+ `eil_imp_list`), `eil_pauli`, `eil_spin`, `eil_lambda`, `eil_fs`, `eil_free_energy`.],
+  [`eil_surf_beta`], [float / `0.7854`], [(option=25) Surface orientation [rad]: $0 = [100]$, $pi\/4 approx 0.785 = [110]$ ($d$-wave ZEBS).],
+  [`eil_surf_dvector`], [bool / `False`], [(option=25) Self-consistent triplet d-vector surface texture.],
+  [`eil_dvec_subratio`], [float / `0.9`], [Subdominant/dominant coupling ratio for d-vector textures ($tilde 0.85$ bulk threshold).],
+  [`eil_ldos`], [bool / `True`], [(option=25, 26) Also compute the real-frequency surface/core LDOS.],
+)
 
-*Surface (option=25):*
+*Vortex / Vortex Lattice (option=26):*
 
-- `eil_surf_beta` (float, unit: rad): the surface orientation — $0 = [100]$, $pi\/4 approx 0.785 = [110]$ (the $d$-wave ZEBS).
-- `eil_surf_dvector` (bool): self-consistent triplet d-vector surface texture.
-- `eil_dvec_subratio` (float): the subdominant/dominant coupling ratio for the d-vector texture ($tilde 0.85$ is the bulk threshold).
-- `eil_ldos` (bool): also compute the real-frequency surface/core LDOS.
+#table(
+  columns: (auto, auto, 1fr),
+  [*Variable*], [*Type / Default*], [*Description*],
+  [`eil_field`], [float / `0.0`], [$B\/H_(c 2)$: `0` = isolated vortex, `> 0` = circular-cell lattice with Doppler shift.],
+  [`eil_field_list`], [list / `None`], [$B\/H_(c 2)$ values to sweep on the true periodic lattice (`eil_vort_lattice_sc=True`), e.g. `[0.04, 0.08, 0.16, 0.32]`.],
+  [`eil_lattice`], [`'square'`], [Periodic vortex-lattice geometry: `'square'` or `'triangular'`.],
+  [`eil_kappa`], [float / `100.0`], [GL parameter $kappa = lambda\/xi$ ($gt.eq 10^3$ = extreme type-II, no screening; finite = London screening).],
+  [`eil_nvortex`], [int / `1`], [Flux quanta per computational cell (supercell).],
+  [`eil_vort_lxi` / `ngrid`], [`8.0` / `81`], [Isolated-vortex cell half-width (in $xi$) and 2D grid size.],
+  [`eil_vort_current`, etc.], [`False`], [Sub-mode flags: `eil_vort_current` (supercurrent), `eil_vort_field` / `eil_vort_maxwell` (self-consistent $B$ / $bold(A)$), `eil_vort_dvector` (d-vector texture).],
+  [`eil_vort_lattice_sc`], [bool / `False`], [Self-consistent true periodic magnetic-Bloch vortex lattice (`eil_vort_scA=True` makes $bold(A)$ self-consistent from $bold(j)_s$).],
+  [`eil_vort_chiral`], [bool / `False`], [Self-consistent isolated chiral vortex (`eil_chiral_ell=1` for $p+i p$, `2` for $d+i d$; winding `eil_chiral_m`, spin `eil_chiral_dvec`).],
+  [`eil_field_dir`], [`None`], [Field / vortex-line direction, e.g. `(0,0,1)` = $c$-axis, `(1,0,0)` = in-plane (non-$c$ requires a 3D FS).],
+  [`eil_vort_tilt`], [float / `0.0`], [Field tilt angle $theta$ [deg] from the $c$-axis (quasi-2D).],
+  [`eil_gap_orbital` / `file`], [`None`], [Orbital-basis gap matrix, or exported gap base name (e.g. `'gap_wannier'` from `option=15/23`), projected onto the FS bands. Controlled by `eil_gap_iw` and `eil_gap_navg`.],
+)
 
-*Vortex / vortex lattice (option=26):*
-
-- `eil_field` (float): $B\/H_(c 2)$ — $0$ = isolated vortex, $>0$ = circular-cell lattice with the Doppler shift.
-- `eil_field_list` (list): the $B\/H_(c 2)$ values to sweep on the *true periodic* lattice (e.g. `[0.04,0.08,0.16,0.32]`); `None` = single field.
-- `eil_lattice` (`'square'`/`'triangular'`): the periodic-lattice geometry.
-- `eil_kappa` (float): the GL parameter $kappa = lambda\/xi$ — large ($gt.eq 10^3$) = extreme type-II (no screening); finite = London screening / Maxwell back-reaction.
-- `eil_nvortex` (int): flux quanta per computational cell (supercell).
-- `eil_vort_lxi` (float), `eil_vort_ngrid` (int): the isolated-vortex cell half-width (in $xi$) and 2D grid size.
-- `eil_vort_field`, `eil_vort_maxwell` (bool): the self-consistent finite-$kappa$ field $B(rho)$ / vector potential $bold(A)(bold(r))$.
-- `eil_vort_current` (bool): the circulating supercurrent $j_phi(rho)$.
-- `eil_vort_lattice_sc` (bool): the je-style fully self-consistent true periodic lattice; `eil_vort_scA=True` makes $bold(A)$ self-consistent from the quasiclassical current.
-- `eil_vort_scA` (bool): with `eil_vort_lattice_sc` and a finite `eil_kappa`, make $bold(A)$ fully self-consistent from the quasiclassical current $bold(j)_s = angle.l bold(v)_F "Im" g angle.r$ (the `je` `A_renew` scheme) instead of using the analytic London $bold(A)$.
-- `eil_vort_dvector` (bool): the self-consistent triplet d-vector vortex/lattice texture.
-- `eil_vort_chiral` (bool): a self-consistent isolated *chiral* vortex ($p+i p$ for `eil_chiral_ell=1`, $d+i d$ for $2$) via the multi-component complex-amplitude spin-matrix solver — the case the scalar vortex solver refuses, since the core induces the *opposite* chirality and the amplitude is genuinely complex. Both chiralities share one coupling (degenerate partners of the same irrep), and the bulk is the single-channel isotropic gap, not the equal-amplitude (nematic) combination.
-- `eil_chiral_ell` (int): the chirality of `eil_vort_chiral` — $1 = p+i p$, $2 = d+i d$.
-- `eil_chiral_m` (int): the winding of the *dominant* chiral component ($+1$ parallel to the chirality, $-1$ antiparallel); the induced opposite component follows $m_- = m_+ + 2 ell$.
-- `eil_chiral_dvec` (`'z'`/`'x'`): the equal-spin direction of the chiral triplet (`'y'` is proportional to the identity and is not supported by the unitary matrix-Riccati seed).
-- `eil_field_dir` (`None` or 3-vector): the field / vortex-line direction for both the isolated vortex and the finite-field lattice, e.g. $(0,0,1)$ = $c$ axis (default), $(1,0,0)$ = in-plane. The vortex lines run along $bold(B)$, so the order parameter varies in the plane perpendicular to it and the problem stays 2D; that plane's two axes are rescaled by their rms Fermi velocities so that a square grid still fits an elliptical core ($xi_1\/xi_2$ is reported). Anything other than $bold(B) parallel c$ needs a 3D Fermi surface (`eil_fs_nkz` $> 1$ or a 3D `eil_fs_kind`). A finite `eil_field` combined with an anisotropic plane is not supported yet (the circular-cell Doppler shift assumes the unscaled plane) and raises an error.
-- `eil_vort_tilt` (float, unit: deg): the field tilt from the $c$-axis (quasi-2D: orbital $B_z = B cos theta$, Zeeman $-> h\/cos theta$).
-- `eil_gap_orbital` (`None` / $N_"orb" times N_"orb"$ matrix or callable): an orbital-basis pair potential whose low-energy projection onto the FS bands sets the gap (Nagai–Nakamura, JPSJ *85*, 074707 (2016), Eq. 43; needs a Wannier FS), superseding `gap_sym`/`delta0`.
-- `eil_gap_file` (`None` / string): the base name (no extension) of a self-consistent RPA/FLEX gap exported as a Wannier-real-space "hopping" file by option=15/23 (`LIN_ELIASHBERG`/`NONLIN_ELIASHBERG`) with `sw_out_self=True` (`output_gap_wannier`, e.g. `'gap_wannier'`). When set, $Delta(bold(R), i omega_n)$ is loaded and used as `eil_gap_orbital` — its inverse Fourier transform $Delta_"orb"(bold(k)) = sum_bold(R) e^(-i 2 pi bold(k) dot bold(R)) Delta(bold(R))$ is projected onto the FS bands. This is the route to use a *previously computed RPA gap* (e.g. for $"KFe"_2"As"_2$, PRB *84*, 144514) as the vortex pairing form factor. The exporting RPA run and the Eilenberger run must use the *same* Wannier Hamiltonian (same orbital basis, $bold(R)$/$bold(a)$ convention, and ideally $mu$/filling) so that the band eigenvectors and $Delta_"orb"$ share a basis. Supersedes `eil_gap_orbital`/`gap_sym`.
-- `eil_gap_iw` (int): the starting Matsubara index for `eil_gap_file` ($0$ = lowest $i omega_0$). The Eilenberger form factor is static; $i omega_0$ carries the symmetry / sign / node / anisotropy structure most sharply and matches the gap usually quoted on the Fermi surface.
-- `eil_gap_navg` (int): number of consecutive Matsubara slices averaged for `eil_gap_file` ($1$ = single $i omega_("eil_gap_iw")$ slice). $> 1$ smooths slice noise at the cost of slightly diluting the anisotropy (since $Delta(bold(k), i omega_n)$ gets more isotropic with $n$). The absolute scale is irrelevant — the projected $phi$ is renormalized to $⟨ |phi|^2 ⟩ = 1$.
+#detail[
+  - *`eil_pair_gauge` requirement*: Time-reversal symmetry of the *normal* state $H(bold(k))$ is required (ferromagnetic SC or Haldane-type hoppings are not supported and trigger a warning; chiral order parameters are fine).
+  - *`eil_gap_file` requirement*: The exporting RPA/FLEX run and the Eilenberger run must use the *same* Wannier Hamiltonian (same orbital basis and $bold(R)$/$bold(a)$ convention).
+]
 
 == NMR Parameters (option=27)
 
-- `nmr_tc` (float or `None`): $T_c$ in eV. `None` uses the weak-coupling estimate $max |Delta|_"FS" \/ 1.764$ from the gap on the Fermi surface.
-- `nmr_trange` (list): the reduced temperature range of the sweep, $[T\/T_c "min", T\/T_c "max"]$.
-- `nmr_nt` (int): number of temperature points in the sweep.
-- `nmr_qsize` (list): the $bold(q)$-mesh of the $1\/T_1$ BZ sum, sub-sampled from `Nx,Ny,Nz` (each entry rounded down to a divisor). The cost is linear in $N_q$ (total $tilde N_T N_q N_k$), so `nmr_qsize=[Nx,Ny,Nz]` is $O(N_k^2)$ and only tractable on toy meshes. The $bold(k)$-sum sets the *resolution* (it needs $delta gt.tilde v_F d k$) while the $bold(q)$-sum only *integrates* a smooth function (error $tilde N_q^(-2)$), so 8–16 per axis is normally plenty — except near a magnetic instability, where $chi_s(bold(q))$ sharpens at $bold(q)_"AF"$. Verify with `nmr_qconv`.
-- `nmr_qfold` (bool): fold $bold(q)$ with $-bold(q)$ — exact for a centrosymmetric system with time-reversal symmetry, which the BdG basis already assumes — halving the cost.
-- `nmr_qconv` (bool): before the sweep, compare the $bold(q)$-sum on `nmr_qsize` against half that mesh and print the relative change.
-- `nmr_w0` (float or `None`, unit: eV): the NMR probe frequency $omega_0$ in $chi''(bold(q), omega_0)\/omega_0$. `None` uses $0.5 delta$; it must satisfy $omega_0 lt.tilde delta << Delta$.
-- `nmr_hf_A`, `nmr_hf_B` (float): the Mila--Rice hyperfine form factor $A(bold(q)) = A + 2B(cos q_x + cos q_y)$. $B=0$ gives a flat weight; $A = -4B$ kills the $(pi,pi)$ response.
-- `nmr_gap_file` (str or `None`): base name (no extension) of a gap exported by option=15/23 with `sw_out_self=True` (`output_gap_wannier`), used instead of the `gap_sym`/`delta0` form factor. $Delta(bold(R))$ is mesh independent, so the Eliashberg run may use a coarser $bold(k)$-mesh than this sweep. `gap_sym`/`delta0` must still be *valid* (the shared SC-chi block builds a gap from them before this one replaces it) but their values are then irrelevant — and `nmr_spsym` must be set, since `gap_sym` no longer describes the pairing channel.
-- `nmr_gap_extrapolate` (bool): fit $Delta(i omega_n) -> Delta(0)$, removing the $O((pi T)^2)$ bias of the lowest Matsubara slice. `False` uses slice `nmr_gap_iw` averaged over `nmr_gap_navg`.
-- `nmr_gap_iw`, `nmr_gap_navg` (int): the Matsubara slice and the number of slices averaged when `nmr_gap_extrapolate=False`.
-- `nmr_gap_max` (float or `None`, unit: eV): the overall $Delta(0)$ the loaded gap is rescaled to, measured as the maximum *on the Fermi surface*. Required for a linearized-Eliashberg gap (an eigenvector, whose scale is arbitrary); `None` keeps the stored amplitude of a nonlinear/self-consistent gap.
-- `nmr_spsym` (bool or `None`): `None` takes the singlet/triplet channel from the sign of `gap_sym`; `True`/`False` overrides it (needed with `nmr_gap_file`). It selects the sign of the anomalous term, i.e. the Yosida-suppressed channel (singlet, or a triplet with $bold(h) parallel bold(d)$) versus the channel preserved at $T=0$ ($bold(h) perp bold(d)$).
+#table(
+  columns: (auto, auto, 1fr),
+  [*Variable*], [*Type / Default*], [*Description*],
+  [`nmr_tc`], [float / `None`], [$T_c$ [eV]. `None` uses the weak-coupling estimate $max |Delta|_"FS" \/ 1.764$.],
+  [`nmr_trange`], [list / `[0.05, 1.2]`], [Reduced temperature sweep range $[T\/T_c "min", T\/T_c "max"]$.],
+  [`nmr_nt`], [int / `24`], [Number of temperature points in the sweep.],
+  [`nmr_qsize`], [list / `[8, 8, 1]`], [$bold(q)$-mesh for the $1\/T_1$ BZ sum (sub-sampled from `Nx, Ny, Nz`). 8–16 per axis is usually enough; verify near magnetic instabilities with `nmr_qconv=True`.],
+  [`nmr_qfold`], [bool / `True`], [Folds $bold(q)$ with $-bold(q)$, halving the computational cost.],
+  [`nmr_qconv`], [bool / `True`], [Checks $bold(q)$-sum convergence against half of `nmr_qsize` before running the sweep.],
+  [`nmr_w0`], [float / `None`], [NMR probe frequency $omega_0$ [eV] (`None` uses $0.5 delta$; must satisfy $omega_0 lt.tilde delta << Delta$).],
+  [`nmr_hf_A`, `nmr_hf_B`], [float / `1.0`, `0.0`], [Mila–Rice hyperfine form factor $A(bold(q)) = A + 2B(cos q_x + cos q_y)$.],
+  [`nmr_gap_file`], [str / `None`], [Base name of an exported gap (`option=15/23`, e.g. `'gap_wannier'`) replacing `gap_sym`/`delta0`. Set `nmr_spsym` explicitly when used.],
+  [`nmr_gap_extrapolate`], [bool / `True`], [Extrapolates $Delta(i omega_n) -> Delta(0)$; `False` averages `nmr_gap_navg` slices from `nmr_gap_iw`.],
+  [`nmr_gap_max`], [float / `None`], [Target $Delta(0)$ [eV] on the FS (required for linearized Eliashberg gaps; `None` keeps nonlinear gap amplitude).],
+  [`nmr_spsym`], [bool / `None`], [`None` infers singlet/triplet from `gap_sym`; set `True` (singlet) or `False` (triplet) explicitly with `nmr_gap_file`.],
+)
 
 = Typical Calculation Workflows
 
@@ -1187,6 +1206,10 @@ If a calculation does not behave as expected, check the items below first:
 - *A gfortran build is very slow*: Two OpenMP runtimes are competing for CPU cores (see "Building the Fortran kernel"). `_loader.py` sets `OMP_WAIT_POLICY=PASSIVE` automatically, unless overridden by an environment variable you set.
 
 - *`Illegal instruction` (SIGILL) on compute nodes*: The library was built for the login node's CPU. Rebuild with `make auto` (see "On a cluster").
+
+- *`Cannot load libfmod: ... lacks ... (incompatible ABI)`*: The Python side was updated but the library was built from older sources (the missing functions are named). Rebuild with `make -C libs` (`make auto` on a cluster).
+
+- *`get_chi_map: missing reversed orbital pair` / `duplicate orbital pair`*: A user-defined `chiolist` lacks the reversed pair of some pair, or lists a pair twice (see `chiolist`).
 
 - *Huge Stoner factor or $lambda$ for an MLO model / gap or $Sigma$ disturbed at the frequency edge*: MLO bands extend to high energies (about $+30$ eV for Cu), so on a uniform grid (`freq_grid='matsubara'`) a small window $(2 N_w - 1) pi T$ causes large truncation errors in $chi_0$. Keep `sw_chi0_tail=True` and raise `Nw`, or use the default `freq_grid='ir'`. For a dp model with `U` on $d$ orbitals only, zero out the $s, p$ rows and columns of `Umat`/`Jmat` (`orb_dep`) and restrict `chiolist` to $d$–$d$ pairs for both accuracy and speed.
 

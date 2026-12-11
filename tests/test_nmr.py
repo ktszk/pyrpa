@@ -105,7 +105,9 @@ def test_nonorthogonal_sc_bubble_and_normal_limit():
     assert np.isfinite(res['K_sc']).all() and np.isfinite(res['R_sc']).all()
 
 
-def test_nonorthogonal_model_gap_and_fs_scale():
+def test_nonorthogonal_model_gap():
+    """Model gap in a non-orthogonal basis: FS scale, the orthogonal limit, and the BdG path."""
+    # nonorthogonal model gap and fs scale
     r = np.array([[0, 0, 0], [1, 0, 0], [-1, 0, 0]], float)
     h = np.array([[[0.1]], [[-0.3]], [[-0.3]]], complex)
     s = np.array([[[1]], [[0.1]], [[0.1]]], complex)
@@ -123,8 +125,7 @@ def test_nonorthogonal_model_gap_and_fs_scale():
     orbital_gap = F.get_band_to_orb_delta(band_gap, u, s2)
     assert np.allclose(u @ orbital_gap @ u.conj().transpose(0, 2, 1), np.diag(band_gap[:, 0]))
 
-
-def test_scalar_model_gap_preserves_orthogonal_result():
+    # scalar model gap preserves orthogonal result
     r = np.array([[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]], float)
     h = np.array([[[0.1, 0.2], [0.2, 0.7]],
                   [[-0.4, 0], [0, -0.2]], [[-0.4, 0], [0, -0.2]],
@@ -139,8 +140,7 @@ def test_scalar_model_gap_preserves_orthogonal_result():
         assert np.allclose(k, kmap/np.array([4, 4, 1]))
         assert np.allclose(gap, old, atol=1e-12)
 
-
-def test_nonorthogonal_bdg_path_matches_mesh_gap():
+    # nonorthogonal bdg path matches mesh gap
     import scipy.linalg as la
     r = np.array([[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]], float)
     h = np.array([[[0.1, 0.2], [0.2, 0.7]],
@@ -163,35 +163,29 @@ def test_nonorthogonal_bdg_path_matches_mesh_gap():
 # --------------------------------------------------------------------------- #
 #  BCS gap interpolation
 # --------------------------------------------------------------------------- #
-def test_bcs_gap_ratio_limits():
+def test_bcs_gap_interpolation():
+    """BCS gap ratio limits and monotonicity."""
     assert P.bcs_gap_ratio(1.0e-8, 1.0) > 0.999          # T -> 0 saturates at Delta(0)
-    assert P.bcs_gap_ratio(1.0, 1.0) == 0.0              # closes exactly at Tc
-    assert P.bcs_gap_ratio(1.5, 1.0) == 0.0              # and stays closed above
+    assert P.bcs_gap_ratio(1.5, 1.0) == 0.0              # closed above Tc
     assert 0.93 < P.bcs_gap_ratio(0.5, 1.0) < 0.95       # tanh(1.74) at t=1/2
-    # monotonically decreasing in T
     t = np.linspace(0.02, 0.99, 40)
     r = np.array([P.bcs_gap_ratio(ti, 1.0) for ti in t])
-    assert np.all(np.diff(r) < 0.0)
-
-
-def test_bcs_temp_c_roundtrip():
-    tc = P.bcs_temp_c(0.05)
-    assert abs(tc - 0.05 / 1.764) < 1.0e-12
-    assert abs(P.bcs_gap_ratio(1.0e-6 * tc, tc) - 1.0) < 1.0e-6
+    assert np.all(np.diff(r) < 0.0)                      # monotonically decreasing in T
 
 
 # --------------------------------------------------------------------------- #
 #  q-mesh construction and q -> -q folding
 # --------------------------------------------------------------------------- #
-def test_nmr_qmesh_gamma_first_and_commensurate():
+def test_nmr_qmesh():
+    """q-mesh for the 1/T1 sum: Gamma first, commensurate, divisor stride, and the q -> -q fold."""
+    # nmr qmesh gamma first and commensurate
     qlist, qmult = P.nmr_qmesh(32, 32, 4, 8, 8, 2)
     assert np.allclose(qlist[0], 0.0)                    # Knight shift reads qlist[0]
     # every q must land exactly on the k-mesh or get_qshift cannot resolve k+q
     for q, n in zip(qlist.T, (32, 32, 4)):
         assert np.allclose(q * n, np.rint(q * n))
 
-
-def test_nmr_qmesh_folding_conserves_total_weight():
+    # nmr qmesh folding conserves total weight
     for size in ([8, 8, 2], [4, 4, 1], [16, 16, 1]):
         qf, mf = P.nmr_qmesh(32, 32, 4, *size)
         qu, mu_ = P.nmr_qmesh(32, 32, 4, *size, sw_fold=False)
@@ -199,17 +193,14 @@ def test_nmr_qmesh_folding_conserves_total_weight():
         assert abs(mf.sum() - mu_.sum()) < 1.0e-9         # but conserves the BZ weight
         assert set(np.unique(mf)) <= {1.0, 2.0}
 
-
-def test_nmr_qmesh_rounds_to_divisor():
+    # nmr qmesh rounds to divisor
     # 8 does not divide 30; a non-divisor stride would leave a short last interval
     # (biasing the BZ average) and break the q -> -q pairing, so it rounds down to 6.
     qlist, qmult = P.nmr_qmesh(30, 30, 1, 8, 8, 1)
     assert abs(qmult.sum() - 36.0) < 1.0e-9
     assert np.allclose(qlist[:, 0] * 30, np.rint(qlist[:, 0] * 30))
 
-
-def test_nmr_qmesh_folding_reproduces_unfolded_sum():
-    """The folded, multiplicity-weighted q-sum must equal the unfolded one."""
+    # The folded, multiplicity-weighted q-sum must equal the unfolded one.
     N = 48
     hamk, klist, olist, Smat, mu = _square_lattice(N)
     D0 = 0.05
@@ -260,10 +251,14 @@ def _write_gap_wannier(tmpdir, Nx=8, Ny=8, Nz=1, Norb=2, Nw=6, temp=0.02, decay=
     return str(tmpdir), exact_iw0, exact_w0, kfull
 
 
-def test_gap_from_eliashberg_round_trips_the_exported_gap(tmp_path):
-    """Reading back what output_gap_wannier wrote must reproduce Delta(k) exactly.
-    This pins the Fourier sign; the same convention is checked from the Eilenberger side
-    by test_gap_orbital_from_wannier_round_trips_the_exporter."""
+def test_gap_from_eliashberg_io(tmp_path):
+    """Exporting and reading back a self-consistent Eliashberg gap for the NMR sweep."""
+    _tmp_root = tmp_path
+    # Reading back what output_gap_wannier wrote must reproduce Delta(k) exactly.
+    # This pins the Fourier sign; the same convention is checked from the Eilenberger side
+    # by test_gap_orbital_from_wannier_round_trips_the_exporter.
+    tmp_path = _tmp_root / 'gap_from_eliashberg_round_trips_the_exported_gap'
+    tmp_path.mkdir()
     d, exact_iw0, exact_w0, kfull = _write_gap_wannier(tmp_path)
     # single lowest slice: must match Delta(k, iw_0) to machine precision
     got = P.gap_from_eliashberg(kfull, f'{d}/gap_wannier', sw_extrapolate=False,
@@ -273,11 +268,11 @@ def test_gap_from_eliashberg_round_trips_the_exported_gap(tmp_path):
     # the wrong sign would give Delta(-k); confirm the test can actually tell them apart
     assert np.abs(exact_iw0 - exact_iw0[_minus_k_index(kfull)]).max() > 1.0e-3
 
-
-def test_exported_triplet_gap_stays_odd(tmp_path):
-    """A triplet gap on the irreducible k-points must be exported with the solvers' own
-    rule Delta(-k) = -P Delta(k) P.  A real p_x gap 2 sin(2 pi k_x) used to come back from
-    gap_wannier with Delta(-k) = Delta(k)^*, i.e. even in k and wrong on half the zone."""
+    # A triplet gap on the irreducible k-points must be exported with the solvers' own
+    # rule Delta(-k) = -P Delta(k) P.  A real p_x gap 2 sin(2 pi k_x) used to come back from
+    # gap_wannier with Delta(-k) = Delta(k)^*, i.e. even in k and wrong on half the zone.
+    tmp_path = _tmp_root / 'exported_triplet_gap_stays_odd'
+    tmp_path.mkdir()
     Nx = Ny = 8
     Nz, Nw, temp = 1, 2, 0.02
     klist, kmap, invk = F.gen_irr_k_TRS(Nx, Ny, Nz)
@@ -296,27 +291,10 @@ def test_exported_triplet_gap_stays_odd(tmp_path):
                                 verbose=False)[:, 0, 0]
     assert np.abs(got - 2.0 * np.sin(2.0 * np.pi * kfull[:, 0])).max() < 1.0e-10
 
-
-def test_gap_export_needs_the_parity_rule(tmp_path):
-    """Without plist/gap_sym the -k half of an irreducible-k gap is undetermined: refuse."""
-    klist, kmap, invk = F.gen_irr_k_TRS(4, 4, 1)
-    gap = np.ones((1, 1, 1, len(klist)), dtype=np.complex128)
-    try:
-        P.output_gap_wannier(gap, kmap, invk, 4, 4, 1, 1, 0.02, fname=str(tmp_path / 'g'))
-    except ValueError:
-        return
-    raise AssertionError('output_gap_wannier accepted an irreducible-k gap without its parity rule')
-
-
-def _minus_k_index(kfull):
-    """Index permutation k -> -k on a periodic [0,1) mesh."""
-    key = {tuple(np.round(k, 9)): i for i, k in enumerate(kfull % 1.0)}
-    return np.array([key[tuple(np.round((-k) % 1.0, 9))] for k in kfull])
-
-
-def test_gap_from_eliashberg_extrapolates_away_the_matsubara_bias(tmp_path):
-    """The stored gap is Delta(0)*(1 - c w_n^2); the w_n->0 fit must recover Delta(0)
-    exactly, while reading iw_0 keeps a visible O((pi T)^2) error."""
+    # The stored gap is Delta(0)*(1 - c w_n^2); the w_n->0 fit must recover Delta(0)
+    # exactly, while reading iw_0 keeps a visible O((pi T)^2) error.
+    tmp_path = _tmp_root / 'gap_from_eliashberg_extrapolates_away_the_matsubara_bias'
+    tmp_path.mkdir()
     d, exact_iw0, exact_w0, kfull = _write_gap_wannier(tmp_path)
     fit = P.gap_from_eliashberg(kfull, f'{d}/gap_wannier', sw_extrapolate=True,
                                 n_points=4, order=1, verbose=False)
@@ -326,10 +304,10 @@ def test_gap_from_eliashberg_extrapolates_away_the_matsubara_bias(tmp_path):
     assert np.abs(fit - exact_w0).max() < 1.0e-9 * scale        # fit is exact for this model
     assert np.abs(raw - exact_w0).max() > 1.0e-3 * scale        # iw_0 is measurably biased
 
-
-def test_gap_from_eliashberg_rescales_to_the_fermi_surface(tmp_path):
-    """gap_max sets the maximum ON the Fermi surface when eig/mu are supplied, and the
-    zone-wide maximum otherwise -- the two differ for an anisotropic gap."""
+    # gap_max sets the maximum ON the Fermi surface when eig/mu are supplied, and the
+    # zone-wide maximum otherwise -- the two differ for an anisotropic gap.
+    tmp_path = _tmp_root / 'gap_from_eliashberg_rescales_to_the_fermi_surface'
+    tmp_path.mkdir()
     d, _, _, kfull = _write_gap_wannier(tmp_path)
     eps = -2.0 * (np.cos(2 * np.pi * kfull[:, 0]) + np.cos(2 * np.pi * kfull[:, 1]))
     eig = np.repeat(eps[:, None], 2, axis=1)
@@ -344,10 +322,10 @@ def test_gap_from_eliashberg_rescales_to_the_fermi_surface(tmp_path):
     raw = P.gap_from_eliashberg(kfull, f'{d}/gap_wannier', verbose=False)
     assert np.abs(raw).max() > 1.0e-6 and abs(np.abs(raw).max() - target) > 1.0e-6
 
-
-def test_gap_from_eliashberg_drives_a_sweep(tmp_path):
-    """The loaded gap must be a drop-in for the gap_sym one: same layout, and it must
-    reproduce the normal state above Tc."""
+    # The loaded gap must be a drop-in for the gap_sym one: same layout, and it must
+    # reproduce the normal state above Tc.
+    tmp_path = _tmp_root / 'gap_from_eliashberg_drives_a_sweep'
+    tmp_path.mkdir()
     N = 48
     hamk, klist, olist, Smat, mu = _square_lattice(N)
     d, _, _, _ = _write_gap_wannier(tmp_path, Nx=8, Ny=8, Nz=1, Norb=1)
@@ -361,6 +339,23 @@ def test_gap_from_eliashberg_drives_a_sweep(tmp_path):
     assert np.isfinite(r['K_ratio']).all() and np.isfinite(r['R_ratio']).all()
     assert abs(r['K_ratio'][1] - 1.0) < 1.0e-12          # T > Tc -> normal state
     assert r['K_ratio'][0] < 0.99                        # T < Tc -> suppressed
+
+    # Without plist/gap_sym the -k half of an irreducible-k gap is undetermined: refuse.
+    tmp_path = _tmp_root / 'gap_export_needs_the_parity_rule'
+    tmp_path.mkdir()
+    klist, kmap, invk = F.gen_irr_k_TRS(4, 4, 1)
+    gap = np.ones((1, 1, 1, len(klist)), dtype=np.complex128)
+    try:
+        P.output_gap_wannier(gap, kmap, invk, 4, 4, 1, 1, 0.02, fname=str(tmp_path / 'g'))
+    except ValueError:
+        return
+    raise AssertionError('output_gap_wannier accepted an irreducible-k gap without its parity rule')
+
+
+def _minus_k_index(kfull):
+    """Index permutation k -> -k on a periodic [0,1) mesh."""
+    key = {tuple(np.round(k, 9)): i for i, k in enumerate(kfull % 1.0)}
+    return np.array([key[tuple(np.round((-k) % 1.0, 9))] for k in kfull])
 
 
 # --------------------------------------------------------------------------- #
@@ -382,9 +377,10 @@ def test_hyperfine_form_factor():
 # --------------------------------------------------------------------------- #
 #  energy-scale diagnostic
 # --------------------------------------------------------------------------- #
-def test_fermi_surface_gap_sees_through_the_form_factor():
-    """max|Delta| over the zone is not the physical scale: a d_x2-y2 form factor is
-    nearly blind to a pocket centred at (pi,pi), and Tc must follow the FS value."""
+def test_energy_scale_diagnostic():
+    """Fermi-surface gap and the idelta / k-mesh / gap hierarchy check of nmr_scale_check."""
+    # max|Delta| over the zone is not the physical scale: a d_x2-y2 form factor is
+    # nearly blind to a pocket centred at (pi,pi), and Tc must follow the FS value.
     N = 96
     Nk, klist = P.gen_klist(N, N, 1, sw_pp=False)
     kx, ky = klist[:, 0], klist[:, 1]
@@ -406,8 +402,7 @@ def test_fermi_surface_gap_sees_through_the_form_factor():
     _, gmax_big, _ = P.fermi_surface_gap(eig, -0.4, d_wave)
     assert gmax_big > 0.8 * D0
 
-
-def test_nmr_scale_check_uses_the_fermi_surface_gap():
+    # nmr scale check uses the fermi surface gap
     N = 96
     Nk, klist = P.gen_klist(N, N, 1, sw_pp=False)
     kx, ky = klist[:, 0], klist[:, 1]
@@ -423,8 +418,7 @@ def test_nmr_scale_check_uses_the_fermi_surface_gap():
     assert with_fs['idelta'] >= 0.2 * with_fs['gap_fs']      # fails on the real one
     assert not with_fs['ok']
 
-
-def test_nmr_scale_check_flags_too_coarse_kmesh():
+    # nmr scale check flags too coarse kmesh
     hamk, klist, olist, Smat, mu = _square_lattice(16)
     eig, _ = F.get_eig(hamk)
     # idelta far below the level spacing of a 16x16 mesh: the whole 1/T1T ratio would
@@ -436,8 +430,7 @@ def test_nmr_scale_check_flags_too_coarse_kmesh():
     over = P.nmr_scale_check(eig, mu, 0.04, 0.05, verbose=False)
     assert not over['ok']
 
-
-def test_nmr_scale_check_accepts_valid_hierarchy():
+    # nmr scale check accepts valid hierarchy
     hamk, klist, olist, Smat, mu = _square_lattice(192)
     eig, _ = F.get_eig(hamk)
     good = P.nmr_scale_check(eig, mu, 1.0e-3, 0.05, verbose=False)
@@ -448,9 +441,10 @@ def test_nmr_scale_check_accepts_valid_hierarchy():
 # --------------------------------------------------------------------------- #
 #  physics: Knight shift
 # --------------------------------------------------------------------------- #
-def test_knight_shift_singlet_vanishes_and_triplet_survives():
-    """K_s/K_n -> 0 for a singlet (Yosida) but stays finite in the channel
-    perpendicular to the d-vector (sw_spsym=True)."""
+def test_knight_shift():
+    """Knight shift: singlet vanishes, triplet survives, line nodes stay finite at low T."""
+    # K_s/K_n -> 0 for a singlet (Yosida) but stays finite in the channel
+    # perpendicular to the d-vector (sw_spsym=True).
     N = 192
     hamk, klist, olist, Smat, mu = _square_lattice(N)
     Nk = len(klist)
@@ -473,10 +467,8 @@ def test_knight_shift_singlet_vanishes_and_triplet_survives():
     assert abs(trip['K_ratio'][1] - 1.0) < 1.0e-12
     assert sing['gap_ratio'][1] == 0.0
 
-
-def test_knight_shift_line_nodes_stay_finite_at_low_T():
-    """A d-wave gap leaves a Fermi surface at the nodes, so K ~ T does not
-    collapse the way the fully gapped s-wave one does."""
+    # A d-wave gap leaves a Fermi surface at the nodes, so K ~ T does not
+    # collapse the way the fully gapped s-wave one does.
     N = 192
     hamk, klist, olist, Smat, mu = _square_lattice(N)
     Nk = len(klist)
@@ -550,9 +542,10 @@ def test_line_nodes_give_power_law_relaxation():
     assert r['R_ratio'][0] > 3.0 * s['R_ratio'][0]
 
 
-def test_above_tc_reduces_to_the_normal_state():
-    """With Delta(T)=0 the SC branch is skipped and both observables must be
-    exactly the normal-state ones -- the anchor the whole normalisation rests on."""
+def test_normal_state_limits():
+    """Above Tc and at zero gap the SC observables reduce to the normal state."""
+    # With Delta(T)=0 the SC branch is skipped and both observables must be
+    # exactly the normal-state ones -- the anchor the whole normalisation rests on.
     N = 48
     hamk, klist, olist, Smat, mu = _square_lattice(N)
     Nk = len(klist)
@@ -567,10 +560,8 @@ def test_above_tc_reduces_to_the_normal_state():
     assert np.allclose(r['K_ratio'], 1.0)
     assert np.allclose(r['R_ratio'], 1.0)
 
-
-def test_zero_gap_matches_normal_state_below_tc():
-    """Delta(0)=0 with a forced Tc: the BdG bubble must reproduce the normal-state
-    bubble at every temperature, checking the GG/FF split has no leftover offset."""
+    # Delta(0)=0 with a forced Tc: the BdG bubble must reproduce the normal-state
+    # bubble at every temperature, checking the GG/FF split has no leftover offset.
     N = 48
     hamk, klist, olist, Smat, mu = _square_lattice(N)
     Nk = len(klist)

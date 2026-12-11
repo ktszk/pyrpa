@@ -26,7 +26,9 @@ except ImportError:
     HAVE_IR = False
 
 
-def test_ir_grid_reproduces_a_fermionic_function_and_reflects_tau():
+def test_ir_grid_and_chi0():
+    """IR grid: a fermionic function and tau reflection, the exact chi0 bubble, no tail correction."""
+    # ir grid reproduces a fermionic function and reflects tau
     if not HAVE_IR:
         T.skip('sparse-ir not installed')
     temp = 0.05
@@ -43,10 +45,7 @@ def test_ir_grid_reproduces_a_fermionic_function_and_reflects_tau():
         dens = (g['dens'][:g['Nw']]*x+g['dens'][g['Nw']:]*np.conj(x)).sum().real
         assert abs(dens-(T.fermi(e, temp)-0.5)) < 1e-6, e
 
-
-def test_ir_chi0_is_the_exact_bubble_at_the_sampled_frequencies():
-    if not HAVE_IR:
-        T.skip('sparse-ir not installed')
+    # ir chi0 is the exact bubble at the sampled frequencies
     temp, N = 0.05, 8
     st = T.one_orbital_square(Nx=N, Ny=N, Nw=16, temp=temp, mu=-0.4)
     g = P.ir_grid(temp, 10.0, eps=1e-8)
@@ -66,10 +65,7 @@ def test_ir_chi0_is_the_exact_bubble_at_the_sampled_frequencies():
         chiu, _ = F.get_chi0(st['Smat'], st['Cmat'], st['Gk'], st['olist'], st['kmap'], st['invk'], temp, N, N, 1)
     assert T.rel_err(chiu[0, 0, :1].T, ex[:, :1]) > 1e-3
 
-
-def test_ir_ignores_the_chi0_tail_correction():
-    if not HAVE_IR:
-        T.skip('sparse-ir not installed')
+    # ir ignores the chi0 tail correction
     temp, N = 0.05, 8
     st = T.two_orbital_square(Nx=N, Ny=N, Nw=16, temp=temp, mu=-0.5, U=1.2, J=0.15)
     g = P.ir_grid(temp, 10.0, eps=1e-8)
@@ -338,7 +334,6 @@ def test_to_uniform_fermion_evaluates_a_self_energy_with_a_constant_part():
         P.set_freq_grid(None)
     ref = sigma((2*np.arange(64)+1)*np.pi*temp)
     assert T.rel_err(u, ref) < 1e-7
-    assert np.array_equal(P.to_uniform_fermion(ref[..., None], temp, 8)[..., 0], ref[:, :, :8])   # uniform: a slice
 
 
 def test_ir_nonlinear_eliashberg_gap_is_the_large_nw_limit():

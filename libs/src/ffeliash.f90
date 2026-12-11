@@ -152,6 +152,7 @@ subroutine eliashberg(delta,sigmak,Gk,hamk,Smat,Cmat,olist,prt,iprm,kmap,invk,mu
   Gk0(:,:,:,:)=Gk(:,:,:,:) ! Gk0 starts as bare G_0, may be updated with Σ if sw_sigma
   delta0_max=maxval(abs(delta))+1.0d-30 ! seed |Δ|max, reference for gap-collapse (T>=Tc) check
   call get_chi_map(chi_map,irr_chi,olist,Nchi)                          ! chi-index symmetry table for FFT loops
+  if (ferr_on()) return
   if(sw_Vconst)then
      ! With constant pairing interaction, we only need to compute χ_0_S, χ_0_C once at the very beginning.
      fk(:,:,:,:)=0.0d0

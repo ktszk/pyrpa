@@ -1249,11 +1249,11 @@ def gen_3d_surf_points(mesh: int, rvec: np.ndarray, ham_r: np.ndarray,
                 # Cartesian k = sum_i k_frac_i * b_i, so that the sheet and libs.plots.BZedge share a frame
                 tris = kfrac.dot(bvec)[faces]
                 if sw_fold and np.allclose(ks, 1.):
-                    tris = _lattice.fold_to_bz(tris, bvec)
+                    tris, centers = _lattice.fold_to_bz_with_centers(tris, bvec)
                     # H(k+G) = H(k) exactly in the Wannier convention, so the colors do not
                     # care which image a polygon was folded to -- take the folded center so
                     # that the scatter overlay lands on the sheet that is actually drawn
-                    fscenters.append(np.array([p.mean(axis=0) for p in tris]).dot(sclin.inv(bvec)))
+                    fscenters.append(centers.dot(sclin.inv(bvec)))
                 else:
                     fscenters.append(kfrac[faces].mean(axis=1))
                 fspolys.append(tris)

@@ -12,13 +12,11 @@ __all__ = [
 
 # --- ctypes signatures: set once at import.
 # All Fortran entry points are subroutines, so restype is always None.
-_loader._lib.get_chi0_conv_.argtypes = [
+_loader._lib.get_chi0_conv_mapped.argtypes = [
     _loader.c_array(np.complex128),  # chi
     _loader.c_array(np.complex128),  # Gk
     _loader.c_array(np.int64),       # kmap
     _loader.c_array(np.int64),       # invk
-    _loader.c_array(np.int32),       # irr_chi
-    _loader.c_array(np.int32),       # chi_map
     _loader.f_array(np.int64),       # olist
     ctypes.POINTER(ctypes.c_double), ctypes.POINTER(ctypes.c_int64),          # temp, Nx
     ctypes.POINTER(ctypes.c_int64), ctypes.POINTER(ctypes.c_int64),           # Ny, Nz
@@ -26,7 +24,7 @@ _loader._lib.get_chi0_conv_.argtypes = [
     ctypes.POINTER(ctypes.c_int64), ctypes.POINTER(ctypes.c_int64),           # Nkall, Norb
     ctypes.POINTER(ctypes.c_int64)                              # Nchi
 ]
-_loader._lib.get_chi0_conv_.restype = None
+_loader._lib.get_chi0_conv_mapped.restype = None
 _loader._lib.get_chi_irr.argtypes = [
     _loader.c_array(np.complex128),  # chi (out)
     _loader.c_array(np.complex128),  # uni
@@ -225,45 +223,6 @@ _loader._lib.get_eig_or_tr_chi.argtypes = [
 _loader._lib.get_eig_or_tr_chi.restype = None
 
 
-def _get_chi_map(olist: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Python port of fchi.f90 get_chi_map (not bind(C), so not callable directly):
-    index map for the exchange symmetry chi_{1234}(q,iw) = chi*_{4321}(q,iw).
-    Returns (chi_map, irr_chi) as int32 arrays whose C memory layout matches the
-    Fortran dummies chi_map(Nchi,Nchi,2) and irr_chi(Nchi*(Nchi+1)/2,2),
-    with 1-based index values as the Fortran side expects.
-    """
-    ol = np.asarray(olist, dtype=np.int64)
-    Nchi = len(ol)
-    chi_map = np.zeros((2, Nchi, Nchi), dtype=np.int32)   # [c,l1,m1] == Fortran chi_map(m1,l1,c)
-    chi_irr = np.zeros((Nchi, Nchi), dtype=np.int32)
-    for l1 in range(Nchi):
-        for m1 in range(Nchi):
-            t1 = (ol[l1, 0], ol[l1, 1], ol[m1, 0], ol[m1, 1])
-            found = False
-            for l2 in range(Nchi):
-                for m2 in range(Nchi):
-                    t2 = (ol[m2, 1], ol[m2, 0], ol[l2, 1], ol[l2, 0])
-                    if t1 == t2:
-                        chi_map[0, l1, m1] = m2 + 1
-                        chi_map[1, l1, m1] = l2 + 1
-                        if chi_irr[l2, m2] == 0:
-                            chi_irr[l1, m1] = 1
-                        found = True
-                        break
-                if found:
-                    break
-    irr_chi = np.zeros((2, Nchi * (Nchi + 1) // 2), dtype=np.int32)  # [c,i] == Fortran irr_chi(i,c)
-    it = 0
-    for l1 in range(Nchi):
-        for m1 in range(Nchi):
-            if chi_irr[l1, m1] == 1:
-                irr_chi[0, it] = l1 + 1
-                irr_chi[1, it] = m1 + 1
-                it += 1
-    return chi_map, irr_chi
-
-
 def get_chi0_conv(Gk: np.ndarray, kmap: np.ndarray, invk: np.ndarray, olist: np.ndarray,
                   temp: float, Nx: int, Ny: int, Nz: int) -> np.ndarray:
     """
@@ -282,12 +241,13 @@ def get_chi0_conv(Gk: np.ndarray, kmap: np.ndarray, invk: np.ndarray, olist: np.
     Nkall, Nk = len(kmap), len(Gk[0, 0, 0])
     Norb, Nchi = len(Gk), len(olist)
     Nw = Gk.shape[2]
-    chi = np.zeros((Nchi, Nchi, Nw, Nk), dtype=np.complex128)
-    chi_map, irr_chi = _get_chi_map(olist)
-    _loader._lib.get_chi0_conv_(chi, Gk, kmap, invk, irr_chi, chi_map, olist,
-                                _loader.dbl(temp), _loader.i64(Nx),
-                                _loader.i64(Ny), _loader.i64(Nz), _loader.i64(Nw), _loader.i64(Nk),
-                                _loader.i64(Nkall), _loader.i64(Norb), _loader.i64(Nchi))
+    if np.shape(olist) != (Nchi, 2):
+        raise ValueError('get_chi0_conv requires orbital pairs of shape (Nchi, 2)')
+    chi = np.empty((Nchi, Nchi, Nw, Nk), dtype=np.complex128)
+    _loader._lib.get_chi0_conv_mapped(chi, Gk, kmap, invk, olist, _loader.dbl(temp),
+                                      _loader.i64(Nx), _loader.i64(Ny), _loader.i64(Nz),
+                                      _loader.i64(Nw), _loader.i64(Nk), _loader.i64(Nkall),
+                                      _loader.i64(Norb), _loader.i64(Nchi))
     return chi
 
 

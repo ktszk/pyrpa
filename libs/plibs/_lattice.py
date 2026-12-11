@@ -7,13 +7,14 @@ import os
 import numpy as np
 import scipy.constants as scconst
 import scipy.linalg as sclin
+from libs.flibs import _bz
 
 # Public API of this submodule; keeps `from ._x import *` in __init__.py from
 # re-exporting numpy, scipy, ctypes and the sibling packages imported above.
 __all__ = [
     'RY_TO_EV', 'import_hoppings', 'import_MLO_hoppings', 'read_HamRsMLO', 'normalize_mlo_orbitals', 'get_bvec', 'gen_rlist',
     'gen_klist_with_kmap', 'gen_klist', 'mk_klist', 'mk_qlist', 'get_ptv', 'get_symm_line',
-    'bz_faces', 'bz_face_planes', 'fold_to_bz', 'c4_kmap'
+    'bz_faces', 'bz_face_planes', 'fold_to_bz', 'fold_to_bz_with_centers', 'c4_kmap'
 ]
 
 RY_TO_EV = scconst.physical_constants['Rydberg constant times hc in eV'][0]   # Rydberg -> eV (MLO / ecalj importers)
@@ -640,30 +641,6 @@ def bz_face_planes(bvec: np.ndarray, nshell: int = 2) -> tuple[np.ndarray, np.nd
     return faces/(2.*dist[:, None]), dist
 
 
-def _clip_half_space(poly: np.ndarray, nvec: np.ndarray, dist: float, eps: float) -> np.ndarray | None:
-    """
-    @brief Sutherland-Hodgman clip of a convex polygon by the half space k.n <= d.
-    @param  poly: polygon vertices [Nv,3], ordered along the polygon
-    @param  nvec: unit normal of the clipping plane
-    @param  dist: distance of the clipping plane from the origin
-    @param   eps: tolerance on the signed distance
-    @return     : the clipped polygon, or None if nothing (or only a sliver) is left
-    """
-    s = poly.dot(nvec)-dist
-    if (s <= eps).all():
-        return poly
-    if (s > eps).all():
-        return None
-    out = []
-    for i in range(len(poly)):
-        si, sj = s[i], s[(i+1) % len(poly)]
-        if si <= eps:
-            out.append(poly[i])
-        if (si < -eps and sj > eps) or (si > eps and sj < -eps):   # the edge crosses the plane
-            out.append(poly[i] + si/(si-sj)*(poly[(i+1) % len(poly)]-poly[i]))
-    return np.array(out) if len(out) >= 3 else None
-
-
 def fold_to_bz(polys: np.ndarray, bvec: np.ndarray, nshell: int = 2) -> list:
     """
     @brief Fold triangles sampled on the primitive reciprocal cell -- the parallelepiped
@@ -680,42 +657,51 @@ def fold_to_bz(polys: np.ndarray, bvec: np.ndarray, nshell: int = 2) -> list:
     @param nshell: shell of reciprocal lattice vectors scanned for zone faces
     @return      : list of convex polygons [Nv,3] (Nv>=3), all inside the zone
     """
+    polygons, _ = fold_to_bz_with_centers(polys, bvec, nshell)
+    return polygons
+
+
+def fold_to_bz_with_centers(polys: np.ndarray, bvec: np.ndarray, nshell: int = 2) -> tuple[list, np.ndarray]:
+    """
+    @brief Same fold as fold_to_bz, also returning the center of each folded polygon.
+    @param    polys: triangles [Ntri,3,3] in Cartesian k [Angstrom^-1]
+    @param     bvec: reciprocal lattice vectors as rows, shape (3,3), in Angstrom^-1
+    @param   nshell: shell of reciprocal lattice vectors scanned for zone faces
+    @return polygons: list of convex polygons [Nv,3] (Nv>=3), all inside the zone
+    @return  centers: vertex mean of each polygon [Npoly,3] in Cartesian k, in the order of polygons
+    """
     import itertools
 
-    tris = np.asarray(polys, dtype=float)
+    tris = np.ascontiguousarray(polys, dtype=np.float64)
     if tris.size == 0:
-        return list(tris)
+        return list(tris), np.empty((0, 3))
     bv = np.asarray(bvec, dtype=float)
+    if tris.shape[1:] != (3, 3) or bv.shape != (3, 3):
+        raise ValueError('fold_to_bz requires triangles of shape (N, 3, 3) and a (3, 3) reciprocal basis')
     nvec, dist = bz_face_planes(bv, nshell)
     eps = 1.e-9*dist.max()
-    if (tris.dot(nvec.T)-dist <= eps).all():
-        # Nothing sticks out, and then nothing is waiting outside to be folded in either:
-        # what would fill the part of the zone the parallelepiped misses is the translate
-        # of the sheet in the part of the parallelepiped outside the zone, which is empty.
-        return list(tris)
+    origin = _bz.classify(tris, np.zeros(3), nvec, dist, eps)
+    if (origin == 1).all():
+        return list(tris), tris.mean(axis=1)
     # a point at fractional k is covered by the translate G = rint(k_frac), and the
     # per-component extremes of the (convex) zone are reached at its corners
     corners = np.vstack(bz_faces(bv, nshell))
     nmax = max(1, int(np.ceil(np.abs(corners.dot(sclin.inv(bv))).max())))
     tlo, thi = tris.reshape(-1, 3).min(axis=0), tris.reshape(-1, 3).max(axis=0)
     zlo, zhi = corners.min(axis=0), corners.max(axis=0)
-    out = []
+    out, centers = [], []
     for gfrac in itertools.product(range(-nmax, nmax+1), repeat=3):
         g = np.array(gfrac, dtype=float).dot(bv)
         if (tlo+g > zhi+eps).any() or (thi+g < zlo-eps).any():   # this image misses the zone
             continue
-        s = (tris+g).dot(nvec.T)-dist                  # signed distances [Ntri,3,Nface]
-        keep = ~(s > eps).all(axis=1).any(axis=1)      # drop what a single face cuts off entirely
-        if not keep.any():
-            continue
-        full = (s <= eps).all(axis=(1, 2))
-        out.extend(tris[full]+g)
-        for tri in tris[keep & ~full]+g:               # only the triangles on the zone faces
-            poly = tri
-            for n, d in zip(nvec, dist):
-                poly = _clip_half_space(poly, n, d, eps)
-                if poly is None:
-                    break
-            if poly is not None:
-                out.append(poly)
-    return out
+        kind = origin if gfrac == (0, 0, 0) else _bz.classify(tris, g, nvec, dist, eps)
+        full = tris[kind == 1] + g
+        if len(full):
+            out.extend(full)
+            centers.append(full.mean(axis=1))
+        boundary = tris[kind == 0] + g
+        if len(boundary):
+            pieces, means = _bz.clip(boundary, nvec, dist, eps)
+            out.extend(pieces)
+            centers.append(means)
+    return out, np.concatenate(centers) if centers else np.empty((0, 3))

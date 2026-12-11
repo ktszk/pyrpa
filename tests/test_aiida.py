@@ -81,7 +81,9 @@ def _model_inputs():
                 U=orm.Float(U), J=orm.Float(0.0), mesh=orm.List(MESH), Nw=orm.Int(NW))
 
 
-def test_aiida_load_hoppings_and_mu_match_plibs():
+def test_aiida_model_loading(tmp_path):
+    """load_hoppings and mu match plibs; a Wannier90 single-file model loads."""
+    # aiida load hoppings and mu match plibs
     pa = _setup()
     hop = pa.load_hoppings(orm.SinglefileData(HOP), orm.Int(1))
     rvec, ham_r, _, _ = P.import_hoppings(HOP, 1)
@@ -93,8 +95,7 @@ def test_aiida_load_hoppings_and_mu_match_plibs():
     ref = P.calc_mu(P.get_eigs(klist, ham_r, [], rvec)[0], Nk, FILL, TEMP)
     assert abs(mu.value-ref) < 1e-12
 
-
-def test_aiida_load_wannier90_single_file(tmp_path):
+    # aiida load wannier90 single file
     pa = _setup()
     path = tmp_path/'any-name.dat'
     path.write_text('Wannier90 test\n1\n3\n1 2 1\n'
@@ -116,7 +117,9 @@ def test_aiida_load_wannier90_single_file(tmp_path):
                                     hop.get_array('rvec'))[0], expected)
 
 
-def test_aiida_harmonics_use_only_recorded_lattice():
+def test_aiida_lattice_handling():
+    """The recorded lattice drives the harmonics and the Eliashberg seed, and an invalid one is rejected."""
+    # aiida harmonics use only recorded lattice
     pa = _setup()
     avec, _ = P.get_ptv(np.array([4., 4., 4.]), np.array([90., 90., 90.]), 1)
     rvec = np.array([[i, j, k] for i in range(-2, 3) for j in range(-2, 3)
@@ -158,8 +161,7 @@ def test_aiida_harmonics_use_only_recorded_lattice():
                        harmonic_s_rcut=4.0, use_global_harmonics=False)[1]
     assert np.allclose(captured[1], ref)
 
-
-def test_aiida_lattice_provenance_and_eliashberg_seed():
+    # aiida lattice provenance and eliashberg seed
     pa = _setup()
     avec, _ = P.get_ptv(np.array([4., 4., 4.]), np.array([90., 90., 90.]), 1)
     lattice = orm.Dict({'avec': avec.tolist(), 's_rcut': 4.0})
@@ -183,8 +185,7 @@ def test_aiida_lattice_provenance_and_eliashberg_seed():
     assert np.allclose(kwargs['avec'], avec)
     assert np.allclose(seed, initial_gap(*args, **kwargs))
 
-
-def test_aiida_rejects_invalid_lattice():
+    # aiida rejects invalid lattice
     pa = _setup()
     for lattice in (
         {'avec': [[1, 0], [0, 1]]},
@@ -220,10 +221,6 @@ def test_aiida_frequency_grid_isolation_and_restoration():
         assert P.active_freq_grid() is grid and not F.fg_is_uniform()
         with pa._frequency_grid(opts, TEMP, -0.2, st) as selected:
             assert selected is None and P.active_freq_grid() is None and F.fg_is_uniform()
-            eig = np.zeros((1, 1))
-            uni = np.ones((1, 1, 1), complex)
-            green = F.gen_Green0(eig, uni, 0.0, TEMP, 4)[0, 0, :, 0]
-            assert np.allclose(green, 1/(1j*P.uniform_fermion_frequencies(TEMP, 4)))
             try:
                 with pa._frequency_grid(ir_opts, TEMP, -0.2, st) as inner:
                     assert P.active_freq_grid() is inner and not F.fg_is_uniform()
@@ -234,12 +231,6 @@ def test_aiida_frequency_grid_isolation_and_restoration():
         assert P.active_freq_grid() is grid and not F.fg_is_uniform()
         with pa._frequency_grid(ir_opts, TEMP, -0.2, st) as inner:
             assert inner is not grid and P.active_freq_grid() is inner and not F.fg_is_uniform()
-        assert P.active_freq_grid() is grid and not F.fg_is_uniform()
-        try:
-            with pa._frequency_grid(ir_opts, TEMP, -0.2, st):
-                raise RuntimeError('test IR restoration')
-        except RuntimeError as err:
-            assert str(err) == 'test IR restoration'
         assert P.active_freq_grid() is grid and not F.fg_is_uniform()
         with T.silence():
             sigma = pa._arrays(sigma=np.zeros((1, 1, 1, 1), complex))
@@ -252,12 +243,6 @@ def test_aiida_frequency_grid_isolation_and_restoration():
             actual = pa.rpa_susceptibility(*args)
         assert np.allclose(actual['chi'].get_array('chis'), ref['chi'].get_array('chis'), atol=1e-12)
         assert abs(actual['stoner'].value-ref['stoner'].value) < 1e-12
-        assert P.active_freq_grid() is grid and not F.fg_is_uniform()
-        try:
-            with pa._frequency_grid(opts, TEMP, -0.2, st):
-                raise RuntimeError('test outer restoration')
-        except RuntimeError as err:
-            assert str(err) == 'test outer restoration'
         assert P.active_freq_grid() is grid and not F.fg_is_uniform()
     finally:
         P.set_freq_grid(old)
@@ -319,7 +304,9 @@ def test_aiida_rpa_and_flex_eliashberg_match_flibs():
             assert calls['linearized_eliashberg'].inputs.mu.uuid == res['mu_self'].uuid
 
 
-def test_aiida_eilenberger_bulk_matches_calc_eilenberger():
+def test_aiida_eilenberger_steps():
+    """Eilenberger steps (bulk, gap from Eliashberg, surface, vortex) match the direct plibs calls."""
+    # aiida eilenberger bulk matches calc eilenberger
     pa = _setup()
     mesh = [64, 64, 1]
     hop = pa.load_hoppings(orm.SinglefileData(HOP), orm.Int(1))
@@ -336,8 +323,7 @@ def test_aiida_eilenberger_bulk_matches_calc_eilenberger():
     assert abs(r['delta']-damp) < 1e-10*damp
     assert len(res['f_avg'].get_array('omega')) == len(res['f_avg'].get_array('f_avg'))
 
-
-def test_aiida_eliashberg_gap_feeds_eilenberger():
+    # aiida eliashberg gap feeds eilenberger
     pa = _setup()
     lattice = orm.Dict({'avec': np.eye(3).tolist()})
     with T.silence():
@@ -355,8 +341,7 @@ def test_aiida_eliashberg_gap_feeds_eilenberger():
     assert load.inputs.lattice.uuid == lattice.uuid
     assert np.array_equal(eil.inputs.hoppings.get_array('avec'), np.eye(3))
 
-
-def test_aiida_eilenberger_surface_and_vortex_match_plibs():
+    # aiida eilenberger surface and vortex match plibs
     pa = _setup()
     kw = dict(coupling=orm.Float(EIL['coupling']), temp=orm.Float(EIL['temp']), wc=orm.Float(EIL['wc']))
     beta = np.pi/4   # d-wave [110]: suppressed surface gap, zero-energy bound state

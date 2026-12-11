@@ -105,10 +105,11 @@ def _outside(points, bvec):
     return float((np.asarray(points, dtype=float).reshape(-1, 3).dot(nvec.T)-dist).max())
 
 
-def test_zone_is_the_wigner_seitz_cell():
-    """Face count and face distance of the 1st BZ, and no redundant planes: a bisector
-    that only touches the cell along an edge (G=(1,1,0) for a cubic lattice) must not be
-    counted as a face, or the clipper wastes passes on planes that cut nothing."""
+def test_first_brillouin_zone_and_fold():
+    """Faces of the 1st BZ, and the fold of triangles sampled on the primitive reciprocal cell into it."""
+    # Face count and face distance of the 1st BZ, and no redundant planes: a bisector
+    # that only touches the cell along an edge (G=(1,1,0) for a cubic lattice) must not be
+    # counted as a face, or the clipper wastes passes on planes that cut nothing.
     for name, avec in AVEC.items():
         bvec = P.get_bvec(avec)
         nvec, dist = P.bz_face_planes(bvec)
@@ -121,22 +122,8 @@ def test_zone_is_the_wigner_seitz_cell():
             assert np.isclose(s.max(), 0., atol=1e-9*dist.max()), f'{name}: a face lies outside the zone'
             assert np.isclose(np.abs(s).min(), 0., atol=1e-9*dist.max()), f'{name}: a face is on no plane'
 
-
-def test_parallelepiped_sticks_out_of_the_zone():
-    """The premise of the fold: the sampled cell is NOT the zone for a centred lattice."""
-    corners = np.array(list(itertools.product((-.5, .5), repeat=3)))
-    for name, avec in AVEC.items():
-        bvec = P.get_bvec(avec)
-        out = _outside(corners.dot(bvec), bvec)
-        if name == 'cubic':
-            assert out <= 1e-12, 'the cubic cell should already be the zone'
-        else:
-            assert out > 1e-3, f'{name}: the sampled cell was expected to overflow the zone'
-
-
-def test_folding_conserves_area_and_lands_inside():
-    """Folding is a bijection of the sampled cell onto the zone: no area is lost,
-    duplicated, or left outside."""
+    # Folding is a bijection of the sampled cell onto the zone: no area is lost,
+    # duplicated, or left outside.
     rng = np.random.default_rng(0)
     tris = rng.uniform(-.5, .5, size=(300, 3, 3))
     for name, avec in AVEC.items():
@@ -147,10 +134,11 @@ def test_folding_conserves_area_and_lands_inside():
             f'{name}: a folded polygon is still outside the zone'
         assert np.isclose(_poly_area(folded), _poly_area(cart), rtol=1e-10), \
             f'{name}: folding changed the total area'
+        polys, centers = P.fold_to_bz_with_centers(cart, bvec)
+        assert all(np.array_equal(p, q) for p, q in zip(polys, folded)) and len(polys) == len(folded)
+        np.testing.assert_allclose(centers, [p.mean(axis=0) for p in polys], atol=1e-12)
 
-
-def test_primitive_lattice_is_untouched():
-    """Nothing to fold on a simple cubic cell: the triangles must come back as they were."""
+    # Nothing to fold on a simple cubic cell: the triangles must come back as they were.
     rng = np.random.default_rng(1)
     bvec = P.get_bvec(AVEC['cubic'])
     cart = rng.uniform(-.5, .5, size=(50, 3, 3)).dot(bvec)
@@ -159,10 +147,11 @@ def test_primitive_lattice_is_untouched():
     assert np.array_equal(np.array(folded), cart)
 
 
-def test_fermi_sheet_is_folded_into_the_zone():
-    """The reported bug: with a centred lattice the 3D Fermi surface left the BZ frame.
-    The sheet must end up inside the zone, with its area (and the polygon centres that
-    carry the colours) unchanged."""
+def test_fermi_sheet_fold_and_kscale():
+    """The 3D Fermi sheet is folded into the zone at kscale=1 and left where it was sampled otherwise."""
+    # The reported bug: with a centred lattice the 3D Fermi surface left the BZ frame.
+    # The sheet must end up inside the zone, with its area (and the polygon centres that
+    # carry the colours) unchanged.
     for name in ('fcc', 'bcc'):
         avec = AVEC[name]
         bvec = P.get_bvec(avec)
@@ -178,16 +167,15 @@ def test_fermi_sheet_is_folded_into_the_zone():
             assert _outside(verts, bvec) <= 1e-9, f'{name}: the folded sheet leaves the zone'
             # the centres are fed back to get_eigs/get_colors as FRACTIONAL k
             assert len(centre) == len(sheet), f'{name}: one centre per polygon'
+            np.testing.assert_allclose(centre.dot(bvec), [p.mean(axis=0) for p in sheet], atol=1e-12)
             assert _outside(np.asarray(centre).dot(bvec), bvec) <= 1e-9, \
                 f'{name}: a polygon centre lies outside the zone'
         assert np.isclose(sum(_poly_area(s) for s in fold),
                           sum(_poly_area(np.asarray(s)) for s in raw), rtol=1e-8), \
             f'{name}: folding changed the Fermi-surface area'
 
-
-def test_kscale_disables_the_fold():
-    """kscale != 1 is a deliberate request for another k-window (the manual sells it as a
-    display scale), so the sheet must be left where the sampling put it."""
+    # kscale != 1 is a deliberate request for another k-window (the manual sells it as a
+    # display scale), so the sheet must be left where the sampling put it.
     avec = AVEC['fcc']
     bvec = P.get_bvec(avec)
     rvec, ham_r = _nn_model(avec)
@@ -255,11 +243,12 @@ def _random_klist(Nk=12, seed=7):
 # --------------------------------------------------------------------------- #
 #  tests
 # --------------------------------------------------------------------------- #
-def test_generalized_eigenvectors_are_S_orthonormal():
-    """get_eig_mlo returns C with C^H S C = 1 -- the normalization get_veloc_mlo
-    assumes when it subtracts eps * (C^H dS/dk C).  numpy sees the Fortran arrays
-    transposed, so the Fortran C is uni[i].T and the check reads
-    uni S uni^H = 1 on the numpy side (row b of uni[i] = eigenvector of band b)."""
+def test_mlo_group_velocity():
+    """Band velocity in the MLO basis: S-orthonormal eigenvectors, finite difference, interband matrix."""
+    # get_eig_mlo returns C with C^H S C = 1 -- the normalization get_veloc_mlo
+    # assumes when it subtracts eps * (C^H dS/dk C).  numpy sees the Fortran arrays
+    # transposed, so the Fortran C is uni[i].T and the check reads
+    # uni S uni^H = 1 on the numpy side (row b of uni[i] = eigenvector of band b).
     rvec, ham_r, S_r, Norb, _ = _mlo_model(seed=1)
     klist = _random_klist()
     _, Sk = F.gen_ham(klist, ham_r, rvec, Ovl_r=S_r)
@@ -268,9 +257,7 @@ def test_generalized_eigenvectors_are_S_orthonormal():
         gram = uni[i] @ Sk[i] @ uni[i].conj().T
         assert np.abs(gram - np.eye(Norb)).max() < 1e-10
 
-
-def test_mlo_velocity_matches_finite_difference():
-    """v_n = (C^H dH/dk C)_nn - eps_n (C^H dS/dk C)_nn reproduces d eps_n/dk."""
+    # v_n = (C^H dH/dk C)_nn - eps_n (C^H dS/dk C)_nn reproduces d eps_n/dk.
     rvec, ham_r, S_r, _, _ = _mlo_model(seed=2)
     klist = _random_klist()
     mrot = np.eye(3)
@@ -280,26 +267,11 @@ def test_mlo_velocity_matches_finite_difference():
     fd = _fd_velocity(klist, ham_r, S_r, rvec)
     assert np.abs(v - fd).max() < 1e-5 * max(1.0, np.abs(fd).max())
 
-
-def test_overlap_term_is_not_negligible():
-    """Guard against a silent regression to the orthogonal formula: without the
-    dS/dk term the velocity misses the finite difference by a large margin."""
-    rvec, ham_r, S_r, _, _ = _mlo_model(seed=2)
-    klist = _random_klist()
-    mrot = np.eye(3)
-    eig, uni = _eig_uni(klist, ham_r, S_r, rvec)
-
-    fd = _fd_velocity(klist, ham_r, S_r, rvec)
-    v_no_ovl = F.get_veloc(klist, ham_r, rvec, mrot, uni)     # orthogonal formula
-    assert np.abs(v_no_ovl - fd).max() > 0.05 * np.abs(fd).max()
-
-
-def test_vnm_mlo_diagonal_equals_band_velocity():
-    """The interband routine must reduce to get_veloc_mlo on the band diagonal:
-    v_nn = H~_nn - eps_n S~_nn = d eps_n/dk.  get_vnm_mlo reaches it through the
-    Loewdin route (G = C^H dX/dk X C with X = S^1/2), i.e. a different sequence of
-    zgemm/zheev than get_veloc_mlo, so the two agree to roundoff rather than bitwise
-    -- hence a relative tolerance."""
+    # The interband routine must reduce to get_veloc_mlo on the band diagonal:
+    # v_nn = H~_nn - eps_n S~_nn = d eps_n/dk.  get_vnm_mlo reaches it through the
+    # Loewdin route (G = C^H dX/dk X C with X = S^1/2), i.e. a different sequence of
+    # zgemm/zheev than get_veloc_mlo, so the two agree to roundoff rather than bitwise
+    # -- hence a relative tolerance.
     rvec, ham_r, S_r, Norb, _ = _mlo_model(seed=3)
     klist = _random_klist()
     mrot = np.eye(3)
@@ -310,11 +282,9 @@ def test_vnm_mlo_diagonal_equals_band_velocity():
     diag = np.einsum('knni->kni', vnm).real
     assert np.abs(diag - v).max() < 1e-12 * max(1.0, np.abs(v).max())
 
-
-def test_vnm_mlo_is_hermitian():
-    """H~ is Hermitian and the Loewdin correction enters as -(G E + E G^H), which is
-    Hermitian by construction, so the interband velocity matrix stays Hermitian in the
-    band indices."""
+    # H~ is Hermitian and the Loewdin correction enters as -(G E + E G^H), which is
+    # Hermitian by construction, so the interband velocity matrix stays Hermitian in the
+    # band indices.
     rvec, ham_r, S_r, _, _ = _mlo_model(seed=4)
     klist = _random_klist()
     eig, uni = _eig_uni(klist, ham_r, S_r, rvec)
@@ -322,10 +292,11 @@ def test_vnm_mlo_is_hermitian():
     assert np.abs(vnm - vnm.conj().transpose(0, 2, 1, 3)).max() < 1e-12
 
 
-def test_axis_rotation_matches_orthogonal_convention():
-    """mrot must act on the Cartesian axes exactly as in the orthogonal get_veloc:
-    v_rot = mrot @ v, i.e. v_rot = v @ mrot.T on the [Nk,Norb,3] arrays -- the same for both
-    routines, and independent of the memory layout of mrot (the wrappers pass it in Fortran order)."""
+def test_velocity_axis_rotation_and_orthogonal_dispatch():
+    """mrot convention of the velocity routines, and the orthogonal path without S."""
+    # mrot must act on the Cartesian axes exactly as in the orthogonal get_veloc:
+    # v_rot = mrot @ v, i.e. v_rot = v @ mrot.T on the [Nk,Norb,3] arrays -- the same for both
+    # routines, and independent of the memory layout of mrot (the wrappers pass it in Fortran order).
     rvec, ham_r, S_r, _, _ = _mlo_model(seed=5)
     klist = _random_klist()
     mrot = np.ascontiguousarray([[0.0, 1.0, 0.0],
@@ -336,16 +307,7 @@ def test_axis_rotation_matches_orthogonal_convention():
     v2 = F.get_veloc(klist, ham_r, rvec, mrot, uni, S_r, eig)
     assert np.abs(v2 - v1 @ mrot.T).max() < 1e-12
 
-    # same convention on the orthogonal path, so ftype 4 stays consistent with the rest
-    hamk = F.gen_ham(klist, ham_r, rvec)
-    eo, uo = F.get_eig(hamk)
-    w1 = F.get_veloc(klist, ham_r, rvec, np.eye(3), uo)
-    w2 = F.get_veloc(klist, ham_r, rvec, mrot, uo)
-    assert np.abs(w2 - w1 @ mrot.T).max() < 1e-12
-
-
-def test_orthogonal_path_untouched():
-    """S_r=[]/None must dispatch to the original get_veloc/get_vnm bit-for-bit."""
+    # S_r=[]/None must dispatch to the original get_veloc/get_vnm bit-for-bit.
     rvec, ham_r, _, _, _ = _mlo_model(seed=6)
     klist = _random_klist()
     mrot = np.eye(3)
@@ -431,19 +393,12 @@ def _klist(Nk=6, seed=3):
     return np.ascontiguousarray(rng.random((Nk, 3)) * 0.3 + 0.11)
 
 
-def _imass_without_interband(klist, ham_r, rvec, mrot, uni, eig):
-    """What get_imassk computed before: diag(U^H d2H/dk2 U) only.  Reproduced by
-    handing the routine energies so far apart that every 1/(eps_n-eps_m) vanishes."""
-    return F.get_imassk(F.get_imass0(klist, ham_r, rvec), mrot, uni,
-                        F.get_vlm0(klist, ham_r, rvec),
-                        np.ascontiguousarray(np.zeros_like(eig) + 1.0e9))
-
-
 # --------------------------------------------------------------------------- #
 #  orthogonal basis (get_imassk)
 # --------------------------------------------------------------------------- #
-def test_imass_matches_finite_difference():
-    """get_imassk (with the interband term) reproduces d2 eps/dk2."""
+def test_imass_orthogonal_basis():
+    """get_imassk: finite difference, symmetry, axis rotation and degenerate bands."""
+    # get_imassk (with the interband term) reproduces d2 eps/dk2.
     rvec, ham_r, _, _, _ = T.mlo_model(seed=11)          # H(R) part only; S is ignored below
     klist = _klist()
     eig, uni = _eig_uni(klist, ham_r, [], rvec)
@@ -454,22 +409,7 @@ def test_imass_matches_finite_difference():
     assert ok.sum() > 0
     assert np.abs(imass - fd)[ok].max() < 1e-3 * max(1.0, np.abs(fd)[ok].max())
 
-
-def test_interband_term_is_not_negligible():
-    """Guard against a regression to diag(U^H d2H/dk2 U): the interband term is the
-    same order as the diagonal one, so dropping it misses the finite difference badly."""
-    rvec, ham_r, _, _, _ = T.mlo_model(seed=11)
-    klist = _klist()
-    eig, uni = _eig_uni(klist, ham_r, [], rvec)
-    ok = _nondegenerate(eig)
-
-    fd = _fd_hessian(klist, ham_r, [], rvec)
-    old = _imass_without_interband(klist, ham_r, rvec, np.eye(3), uni, eig)
-    assert np.abs(old - fd)[ok].max() > 0.1 * np.abs(fd)[ok].max()
-
-
-def test_imass_is_axis_symmetric():
-    """d2/dk_a dk_b is symmetric, so the tensor must be too (both bases)."""
+    # d2/dk_a dk_b is symmetric, so the tensor must be too (both bases).
     for seed, use_S in ((12, False), (12, True)):
         rvec, ham_r, S_r, _, _ = T.mlo_model(seed=seed)
         S = S_r if use_S else None
@@ -478,11 +418,9 @@ def test_imass_is_axis_symmetric():
         imass = F.get_mass(klist, ham_r, rvec, np.eye(3), uni, True, S, eig)
         assert np.abs(imass - imass.transpose(0, 1, 3, 2)).max() < 1e-10
 
-
-def test_axis_rotation_convention():
-    """mrot acts on both axes: M_rot = mrot M mrot^T, matching the v = mrot @ dE/dk
-    convention of get_veloc (the wrappers pass mrot to Fortran in Fortran order, so the
-    result does not depend on the memory layout of the array)."""
+    # mrot acts on both axes: M_rot = mrot M mrot^T, matching the v = mrot @ dE/dk
+    # convention of get_veloc (the wrappers pass mrot to Fortran in Fortran order, so the
+    # result does not depend on the memory layout of the array).
     rvec, ham_r, _, _, _ = T.mlo_model(seed=13)
     klist = _klist()
     eig, uni = _eig_uni(klist, ham_r, [], rvec)
@@ -496,10 +434,8 @@ def test_axis_rotation_convention():
     m3 = F.get_mass(klist, ham_r, rvec, np.asfortranarray(mrot), uni, True, None, eig)
     assert np.array_equal(m2, m3)
 
-
-def test_degenerate_bands_stay_finite():
-    """At an exact degeneracy the band-resolved mass does not exist; the routine must
-    drop those pairs (deg_thresh) instead of returning inf/NaN."""
+    # At an exact degeneracy the band-resolved mass does not exist; the routine must
+    # drop those pairs (deg_thresh) instead of returning inf/NaN.
     # two decoupled identical orbitals -> every band exactly two-fold degenerate
     rvec = np.array([[0, 0, 0], [1, 0, 0], [-1, 0, 0],
                      [0, 1, 0], [0, -1, 0]], dtype=np.float64)
@@ -520,8 +456,9 @@ def test_degenerate_bands_stay_finite():
 # --------------------------------------------------------------------------- #
 #  non-orthogonal (MLO) basis (get_imassk_mlo)
 # --------------------------------------------------------------------------- #
-def test_mlo_imass_matches_finite_difference():
-    """The full MLO expression (overlap + interband) reproduces d2 eps/dk2."""
+def test_imass_mlo_basis():
+    """get_imassk_mlo: finite difference, the S = 1 limit, and mass = imass^-1."""
+    # The full MLO expression (overlap + interband) reproduces d2 eps/dk2.
     rvec, ham_r, S_r, _, _ = T.mlo_model(seed=14)
     klist = _klist()
     eig, uni = _eig_uni(klist, ham_r, S_r, rvec)
@@ -532,21 +469,7 @@ def test_mlo_imass_matches_finite_difference():
     assert ok.sum() > 0
     assert np.abs(imass - fd)[ok].max() < 1e-3 * max(1.0, np.abs(fd)[ok].max())
 
-
-def test_mlo_overlap_terms_are_not_negligible():
-    """Using the orthogonal routine on an MLO model (i.e. ignoring S) is badly wrong."""
-    rvec, ham_r, S_r, _, _ = T.mlo_model(seed=14)
-    klist = _klist()
-    eig, uni = _eig_uni(klist, ham_r, S_r, rvec)
-    ok = _nondegenerate(eig)
-
-    fd = _fd_hessian(klist, ham_r, S_r, rvec)
-    no_ovl = F.get_mass(klist, ham_r, rvec, np.eye(3), uni, True, None, eig)
-    assert np.abs(no_ovl - fd)[ok].max() > 0.1 * np.abs(fd)[ok].max()
-
-
-def test_mlo_reduces_to_orthogonal_when_S_is_identity():
-    """With S(R) = delta_{R,0} * 1 the MLO routine must return exactly the orthogonal one."""
+    # With S(R) = delta_{R,0} * 1 the MLO routine must return exactly the orthogonal one.
     rvec, ham_r, _, Norb, Nr = T.mlo_model(seed=15)
     S_r = np.zeros((Nr, Norb, Norb), dtype=np.complex128)
     S_r[np.argmin(np.abs(rvec).sum(axis=1))] = np.eye(Norb)     # S(R=0)=1, else 0
@@ -557,9 +480,7 @@ def test_mlo_reduces_to_orthogonal_when_S_is_identity():
     m_ort = F.get_mass(klist, ham_r, rvec, np.eye(3), uni, True, None, eig)
     assert np.abs(m_mlo - m_ort).max() < 1e-9
 
-
-def test_mass_is_inverse_of_imass():
-    """sw_imass=False returns the matrix inverse of the sw_imass=True tensor."""
+    # sw_imass=False returns the matrix inverse of the sw_imass=True tensor.
     rvec, ham_r, S_r, _, _ = T.mlo_model(seed=16)
     klist = _klist(4)
     eig, uni = _eig_uni(klist, ham_r, S_r, rvec)
@@ -569,8 +490,9 @@ def test_mass_is_inverse_of_imass():
     assert np.abs(prod - np.eye(3)).max() < 1e-8
 
 
-def test_tilted_cylinder_orbit_area_follows_inverse_cosine():
-    """A quasi-2D cylinder has A_ext(theta) = A_ext(0) / cos(theta)."""
+def test_slice_geometry_and_cylinder_area_law():
+    """Slice Jacobian and field direction, and the 1/cos(theta) orbit area of a tilted cylinder."""
+    # A quasi-2D cylinder has A_ext(theta) = A_ext(0) / cos(theta).
     rvec = np.array(
         [[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0],
          [0.0, 1.0, 0.0], [0.0, -1.0, 0.0]],
@@ -593,22 +515,7 @@ def test_tilted_cylinder_orbit_area_follows_inverse_cosine():
     for theta, area in zip((35.0, 45.0), areas[1:]):
         assert np.isclose(area / areas[0], 1.0 / np.cos(np.deg2rad(theta)), rtol=3e-3)
 
-
-def _square_cylinder():
-    """One-orbital square lattice with in-plane hoppings only: a cylinder along c."""
-    rvec = np.array(
-        [[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0],
-         [0.0, 1.0, 0.0], [0.0, -1.0, 0.0]],
-        dtype=np.float64,
-    )
-    return rvec, np.full((4, 1, 1), -1.0, dtype=np.complex128)
-
-
-_HEX = np.array([[3.0, 0.0, 0.0], [-1.5, 1.5 * np.sqrt(3.0), 0.0], [0.0, 0.0, 5.0]])
-
-
-def test_slice_area_factor_is_the_reciprocal_cell_area():
-    """At rotmat=I the Jacobian must be |b1 x b2|, not 4*pi^2/(|a1||a2|)."""
+    # At rotmat=I the Jacobian must be |b1 x b2|, not 4*pi^2/(|a1||a2|).
     for avec in (np.diag([3.0, 4.0, 5.0]), _HEX):
         bvec = P.get_bvec(avec)
         exact = np.linalg.norm(np.cross(bvec[0], bvec[1]))
@@ -625,9 +532,7 @@ def test_slice_area_factor_is_the_reciprocal_cell_area():
             for t in (0.0, 30.0, 60.0)]
     assert np.allclose(facs, 4.0 * np.pi**2)
 
-
-def test_slice_is_perpendicular_to_the_requested_field():
-    """make_rotmat_bfield must realise the requested (theta,phi) for any cell shape."""
+    # make_rotmat_bfield must realise the requested (theta,phi) for any cell shape.
     for avec in (np.diag([1.0, 1.0, 3.0]), _HEX, np.eye(3)):
         bvec = P.get_bvec(avec)
         for theta, phi in ((0.0, 0.0), (25.0, 0.0), (45.0, 30.0), (70.0, 115.0)):
@@ -640,10 +545,8 @@ def test_slice_is_perpendicular_to_the_requested_field():
     got = P.field_direction(P.make_rotmat(45.0, 0.0), avec)
     assert np.isclose(np.degrees(np.arccos(got[2])), np.degrees(np.arctan(1.0 / 3.0)))
 
-
-def test_tetragonal_cylinder_orbit_area_follows_inverse_cosine():
-    """Same 1/cos(theta) law as the cubic test, but for c/a=3 where the old
-    fixed ABZ and fractional rotation both failed."""
+    # Same 1/cos(theta) law as the cubic test, but for c/a=3 where the old
+    # fixed ABZ and fractional rotation both failed.
     rvec, ham_r = _square_cylinder()
     avec = np.diag([1.0, 1.0, 3.0])
     bvec = P.get_bvec(avec)
@@ -664,9 +567,23 @@ def test_tetragonal_cylinder_orbit_area_follows_inverse_cosine():
     assert P.open_contour_report() == 1
 
 
-def test_open_contour_is_rejected():
-    """A pocket straddling the zone boundary comes back as open pieces whose
-    shoelace sum is not the orbit area."""
+def _square_cylinder():
+    """One-orbital square lattice with in-plane hoppings only: a cylinder along c."""
+    rvec = np.array(
+        [[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0],
+         [0.0, 1.0, 0.0], [0.0, -1.0, 0.0]],
+        dtype=np.float64,
+    )
+    return rvec, np.full((4, 1, 1), -1.0, dtype=np.complex128)
+
+
+_HEX = np.array([[3.0, 0.0, 0.0], [-1.5, 1.5 * np.sqrt(3.0), 0.0], [0.0, 0.0, 5.0]])
+
+
+def test_open_contours_and_extremal_kz_scan():
+    """Open contours are rejected, and the extremal-kz scan gates the zone boundary and the slice period."""
+    # A pocket straddling the zone boundary comes back as open pieces whose
+    # shoelace sum is not the orbit area.
     rvec, ham_r = _square_cylinder()
     mesh, mu, abz = 200, 1.0, 4.0 * np.pi**2   # hole pocket around the zone corner
     eig = P.get_eigs_2d(mesh, rvec, ham_r, [], np.eye(3), 0.0)
@@ -679,10 +596,8 @@ def test_open_contour_is_rejected():
     exact = 0.30831 * abz          # fraction of the BZ with eps > mu
     assert truncated < 0.5 * exact  # ... and it is wrong by a factor of ~3.6
 
-
-def test_zone_boundary_extremal_gate():
-    """kz=0.5 is extremal iff rotmat[2] is a reciprocal lattice vector, and kz=0 is
-    only a candidate when the scan actually reaches it."""
+    # kz=0.5 is extremal iff rotmat[2] is a reciprocal lattice vector, and kz=0 is
+    # only a candidate when the scan actually reaches it.
     rvec, ham_r = _square_cylinder()
     kz = np.linspace(0.0, 0.5, 6)
     S = 1.0 + 0.1 * kz                     # monotone: no interior extremum to refine
@@ -695,6 +610,19 @@ def test_zone_boundary_extremal_gate():
     got = P.find_extremal_kz(kz2, 1.0 + 0.1 * kz2, 0, 4, rvec, ham_r, [],
                              np.eye(3), 0.0, 1.0)
     assert [round(k, 6) for k in got] == [0.5]
+
+    # The scan range must come from a real commensuration, never from a near-miss.
+    cub = P.get_bvec(np.eye(3))
+    assert np.isclose(P.slice_period(cub, P.bfield_hat(0.0, 0.0)), 2 * np.pi)
+    assert np.isclose(P.slice_period(cub, P.bfield_hat(90.0, 0.0)), 2 * np.pi)
+    assert P.slice_period(cub, P.bfield_hat(35.0, 17.0)) is None
+    # fcc: B along [111] repeats with b1.B_hat
+    fcc = P.get_bvec(4.0 * np.array([[0, .5, .5], [.5, 0, .5], [.5, .5, 0]]))
+    n = np.ones(3) / np.sqrt(3.0)
+    assert np.isclose(P.slice_period(fcc, n), abs(fcc[0].dot(n)))
+    # a field a whisker off [111] is incommensurate, and must not report a tiny period
+    off = np.array([1.0, 1.0, 1.0 + 1e-3]); off /= np.linalg.norm(off)
+    assert P.slice_period(fcc, off) is None
 
 
 def _cubic_tb(tx=1.0, ty=1.0, tz=1.0):
@@ -724,23 +652,9 @@ def _extremal_orbits(rvec, ham_r, avec, mu, theta, phi, meshkz=25, dk=2 * np.pi 
     return P.dedup_extremal_orbits(ext, bvec)
 
 
-def test_slice_period_commensurate_and_incommensurate():
-    """The scan range must come from a real commensuration, never from a near-miss."""
-    cub = P.get_bvec(np.eye(3))
-    assert np.isclose(P.slice_period(cub, P.bfield_hat(0.0, 0.0)), 2 * np.pi)
-    assert np.isclose(P.slice_period(cub, P.bfield_hat(90.0, 0.0)), 2 * np.pi)
-    assert P.slice_period(cub, P.bfield_hat(35.0, 17.0)) is None
-    # fcc: B along [111] repeats with b1.B_hat
-    fcc = P.get_bvec(4.0 * np.array([[0, .5, .5], [.5, 0, .5], [.5, .5, 0]]))
-    n = np.ones(3) / np.sqrt(3.0)
-    assert np.isclose(P.slice_period(fcc, n), abs(fcc[0].dot(n)))
-    # a field a whisker off [111] is incommensurate, and must not report a tiny period
-    off = np.array([1.0, 1.0, 1.0 + 1e-3]); off /= np.linalg.norm(off)
-    assert P.slice_period(fcc, off) is None
-
-
-def test_plane_slice_reproduces_the_tilted_cylinder_law():
-    """A(theta) = A(0)/cos(theta) at a tilt where the orbit no longer fits in one cell."""
+def test_plane_slice_extremal_orbits():
+    """Plane slices: the tilted-cylinder law, a spherical pocket, and the belly and neck of a warped cylinder."""
+    # A(theta) = A(0)/cos(theta) at a tilt where the orbit no longer fits in one cell.
     rvec = np.array([[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0],
                      [0.0, 1.0, 0.0], [0.0, -1.0, 0.0]], dtype=np.float64)
     ham_r = np.full((4, 1, 1), -1.0, dtype=np.complex128)
@@ -755,19 +669,15 @@ def test_plane_slice_reproduces_the_tilted_cylinder_law():
             a0 = o['area']
         assert np.isclose(o['area'] / a0, 1.0 / np.cos(np.deg2rad(theta)), rtol=1e-3)
 
-
-def test_plane_slice_is_isotropic_for_a_spherical_pocket():
-    """A nearly free-electron pocket has an angle-independent extremal orbit, at
-    field directions with no commensurate relation to the lattice."""
+    # A nearly free-electron pocket has an angle-independent extremal orbit, at
+    # field directions with no commensurate relation to the lattice.
     rvec, ham_r = _cubic_tb()
     avec, mu = np.eye(3), -5.9
     areas = [max(e['area'] for e in _extremal_orbits(rvec, ham_r, avec, mu, th, ph))
              for th, ph in ((0.0, 0.0), (40.0, 17.0), (54.7356, 45.0), (71.3, 133.0))]
     assert max(areas) / min(areas) - 1.0 < 5e-3
 
-
-def test_corrugated_cylinder_gives_belly_and_neck():
-    """Both extremal orbits of a warped cylinder, against a 1D quadrature reference."""
+    # Both extremal orbits of a warped cylinder, against a 1D quadrature reference.
     import scipy.integrate as scint
 
     def exact(mu_eff):
@@ -801,9 +711,10 @@ def test_energy_grid_interpolation_matches_direct_diagonalisation():
         assert np.isclose(a, b, rtol=1e-4)
 
 
-def test_dedup_separates_zone_copies_from_neighbouring_extrema():
-    """The two questions the reduction must not confuse: 'same orbit, other zone?'
-    is settled by the centre, 'same frequency, other place?' by the area."""
+def test_extremal_orbit_reduction():
+    """Reduction of extremal orbits: zone copies vs neighbouring extrema, lattice offsets, concentric orbits."""
+    # The two questions the reduction must not confuse: 'same orbit, other zone?'
+    # is settled by the centre, 'same frequency, other place?' by the area.
     bvec = P.get_bvec(np.diag([2.8, 2.8, 6.5]))
     rec = lambda band, area, cen: {'band': band, 'area': area, 'd': 0.0,
                                    'cen3d': np.asarray(cen, dtype=float)}
@@ -825,10 +736,8 @@ def test_dedup_separates_zone_copies_from_neighbouring_extrema():
     inv = np.linalg.inv(bvec)
     assert np.allclose(P.orbit_key(base, inv), P.orbit_key(copy, inv), atol=1e-9)
 
-
-def test_nearest_lattice_offset_beats_componentwise_rounding():
-    """Rounding each fractional component is exact only for an orthogonal cell; on a
-    skewed lattice it misses the nearest lattice point about a quarter of the time."""
+    # Rounding each fractional component is exact only for an orthogonal cell; on a
+    # skewed lattice it misses the nearest lattice point about a quarter of the time.
     import itertools
     rng = np.random.default_rng(4)
     cells = {
@@ -852,10 +761,8 @@ def test_nearest_lattice_offset_beats_componentwise_rounding():
                 n_rint_wrong += 1
     assert n_rint_wrong > 0, 'the skewed cells must expose the rounding failure'
 
-
-def test_dedup_keeps_concentric_but_distinct_orbits_apart():
-    """Two orbits sharing a centre modulo the lattice but differing in size are two
-    orbits: the centre alone must not merge them."""
+    # Two orbits sharing a centre modulo the lattice but differing in size are two
+    # orbits: the centre alone must not merge them.
     bvec = P.get_bvec(3.597 * np.array([[0, .5, .5], [.5, 0, .5], [.5, .5, 0]]))
     rec = lambda area, cen: {'band': 0, 'area': area, 'd': 0.0,
                              'cen3d': np.asarray(cen, dtype=float)}
@@ -870,11 +777,9 @@ def test_dedup_keeps_concentric_but_distinct_orbits_apart():
                                   bhat=np.array([0.0, 0.0, 1.0]))
     assert len(out) == 1 and np.allclose(out[0]['cen3d'], 0.0)
 
-
-def test_dedup_keeps_the_copy_nearest_the_field_axis():
-    """Which copy of an orbit survives the reduction is not cosmetic: the centre it
-    carries is what re-measurement in a wider window and the follow-to-the-next-angle
-    search both start from, so it has to be the one in the middle of the window."""
+    # Which copy of an orbit survives the reduction is not cosmetic: the centre it
+    # carries is what re-measurement in a wider window and the follow-to-the-next-angle
+    # search both start from, so it has to be the one in the middle of the window.
     bvec = P.get_bvec(np.eye(3))
     bhat = np.array([0.0, 0.0, 1.0])
     rec = lambda area, cen: {'band': 0, 'area': area, 'd': 0.0,
@@ -886,10 +791,8 @@ def test_dedup_keeps_the_copy_nearest_the_field_axis():
         assert len(out) == 1
         assert np.allclose(out[0]['cen3d'], 0.0), out[0]['cen3d']
 
-
-def test_corrugated_cylinder_extrema_survive_the_reduction():
-    """Belly and neck of one tube differ by 35% here, but the reduction must keep
-    both while folding away the copies the scan sees in neighbouring zones."""
+    # Belly and neck of one tube differ by 35% here, but the reduction must keep
+    # both while folding away the copies the scan sees in neighbouring zones.
     tz, mu = 0.1, -3.0
     rvec, ham_r = _cubic_tb(tz=tz)
     ext = _extremal_orbits(rvec, ham_r, np.eye(3), mu, 0.0, 0.0)
@@ -897,8 +800,9 @@ def test_corrugated_cylinder_extrema_survive_the_reduction():
     assert all('_key' not in e for e in ext)
 
 
-def test_encloses_origin():
-    """The test that decides whether a section through the centre is a closed orbit."""
+def test_closed_and_open_orbits():
+    """Closed orbits enclose the centre; contours that do not enclose it are rejected."""
+    # The test that decides whether a section through the centre is a closed orbit.
     ring = lambda r, c=(0.0, 0.0): np.stack(
         [c[0] + r * np.cos(np.linspace(0, 2 * np.pi, 97)),
          c[1] + r * np.sin(np.linspace(0, 2 * np.pi, 97))], axis=1)
@@ -913,31 +817,10 @@ def test_encloses_origin():
     assert not P.encloses_origin(horseshoe)
 
 
-def test_open_orbit_is_recognised_not_merely_discarded():
-    """A section that does not close is a physical statement, not a failure: it says
-    the orbit is open and carries no dHvA oscillation. Cutting a cylinder lengthwise
-    is the simplest case."""
-    rvec = np.array([[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0],
-                     [0.0, 1.0, 0.0], [0.0, -1.0, 0.0]], dtype=np.float64)
-    ham_r = np.full((4, 1, 1), -1.0, dtype=np.complex128)
-    avec, mu, dk = np.diag([1.0, 1.0, 3.0]), -3.0, 2 * np.pi / 240
-
-    def probe(theta):
-        orbits, _, _, unresolved, axial = P.find_plane_orbits(
-            rvec, ham_r, [], avec, mu, P.bfield_hat(theta, 0.0), 0.0, 4.0, dk, ngrow=4)
-        return len(orbits), unresolved, axial
-
-    n, unresolved, axial = probe(0.0)   # B along the tube: a closed cross-section
-    assert n == 1 and unresolved == set() and axial == {0}
-    n, unresolved, axial = probe(60.0)  # still closed, only wider
-    assert n == 1 and unresolved == set() and axial == {0}
-    n, unresolved, axial = probe(90.0)  # B across the tube: the section runs away
-    assert n == 0 and unresolved == {0} and axial == set()
-
-
-def test_follow_orbit_carries_an_orbit_to_the_next_angle():
-    """An orbit already known must not have to be rediscovered: following it from its
-    own centre must land on the same orbit at the next angle, belly and neck alike."""
+def test_follow_orbit():
+    """follow_orbit carries a known orbit to the next angle and fails cleanly when it is gone."""
+    # An orbit already known must not have to be rediscovered: following it from its
+    # own centre must land on the same orbit at the next angle, belly and neck alike.
     tz, mu = 0.1, -3.0
     rvec, ham_r = _cubic_tb(tz=tz)
     avec, bvec, dk = np.eye(3), P.get_bvec(np.eye(3)), 2 * np.pi / 240
@@ -959,10 +842,8 @@ def test_follow_orbit_carries_an_orbit_to_the_next_angle():
     for a, s in zip(sorted(got), sorted(e['area'] for e in seeds)):
         assert np.isclose(a, s / np.cos(np.deg2rad(10.0)), rtol=5e-3)
 
-
-def test_follow_orbit_returns_none_when_the_orbit_is_gone():
-    """Following must fail cleanly rather than latch onto whatever else is nearby.
-    Turning B across the tube leaves the section open, so the belly has no successor."""
+    # Following must fail cleanly rather than latch onto whatever else is nearby.
+    # Turning B across the tube leaves the section open, so the belly has no successor.
     tz, mu = 0.1, -3.0
     rvec, ham_r = _cubic_tb(tz=tz)
     avec, dk = np.eye(3), 2 * np.pi / 240

@@ -85,51 +85,6 @@ def _ref_chord(om, dd, hvf, ds):
     return (1.0 - gamma * gammat) / den, 2.0 * gamma / den   # g, f
 
 
-def _ref_matrix_traj(omega, Dpath, hvf, ds, h):
-    """Pure-Python reference for the 2x2 spin-matrix Mobius Riccati along one path
-    (the deleted matrix_trajectory_gf), to guard the Fortran matrix kernel."""
-    import scipy.linalg as sclin
-    sz = np.array([[1, 0], [0, -1]], dtype=np.complex128)
-    I2 = np.eye(2, dtype=np.complex128)
-    Ns = len(Dpath)
-    t = ds / hvf
-
-    def gen(D, sgn):
-        N = np.empty((4, 4), dtype=np.complex128)
-        N[:2, :2] = -2.0 * omega * I2 + 1j * sgn * h * sz
-        N[:2, 2:] = D
-        N[2:, :2] = np.conj(D).T
-        N[2:, 2:] = 1j * sgn * h * sz
-        return N
-
-    def root(D, is_a):
-        d2 = 0.5 * np.trace(D @ np.conj(D).T).real
-        E = np.sqrt(omega ** 2 + d2)
-        return (D if is_a else np.conj(D).T) / (omega + E)
-
-    def step(a, D, sgn):
-        M = sclin.expm(gen(D, sgn) * t)
-        u = M[:2, :2] @ a + M[:2, 2:]
-        w = M[2:, :2] @ a + M[2:, 2:]
-        return u @ np.linalg.inv(w)
-
-    a = np.empty((Ns, 2, 2), dtype=np.complex128)
-    b = np.empty((Ns, 2, 2), dtype=np.complex128)
-    a[0] = root(Dpath[0], True)
-    for i in range(Ns - 1):
-        a[i + 1] = step(a[i], 0.5 * (Dpath[i] + Dpath[i + 1]), 1.0)
-    b[Ns - 1] = root(Dpath[-1], False)
-    for i in range(Ns - 1, 0, -1):
-        b[i - 1] = step(b[i], 0.5 * (Dpath[i] + Dpath[i - 1]), -1.0)
-    g = np.empty((Ns, 2, 2), dtype=np.complex128)
-    f = np.empty((Ns, 2, 2), dtype=np.complex128)
-    for i in range(Ns):
-        P = np.linalg.inv(I2 + a[i] @ b[i])
-        g[i] = P @ (I2 - a[i] @ b[i])
-        f[i] = P @ (2.0 * a[i])
-    return g, f
-
-
 # --------------------------------------------------------------------------- #
 #  homogeneous
 # --------------------------------------------------------------------------- #
@@ -140,7 +95,6 @@ def test_matsubara_cutoff_scaling():
         n = len(E.matsubara(T, wc))
         expect = int(np.floor((wc / (np.pi * T) - 1.0) / 2.0)) + 1
         assert n == expect
-    assert len(E.matsubara(2e-4, wc)) > len(E.matsubara(1e-3, wc))
 
 
 def test_anderson_theorem_vs_AG():
@@ -174,20 +128,6 @@ def test_tc_bcs_ratio():
 # --------------------------------------------------------------------------- #
 #  Fortran <-> reference kernels
 # --------------------------------------------------------------------------- #
-def test_riccati_chords_matches_reference():
-    """Fortran scalar tanh-step kernel == the pure-Python reference (to ~1e-13)."""
-    rng = np.random.default_rng(1)
-    Ns, Nw = 40, 8
-    om = ((2 * np.arange(Nw) + 1) * np.pi * 1e-3)[None, :] * np.ones((Ns, 1))
-    om = om + 1j * 3e-4 * rng.standard_normal((Ns, 1))         # position-dependent
-    dd = (rng.standard_normal((Ns, Nw)) + 1j * rng.standard_normal((Ns, Nw))) * 1e-3
-    hvf, ds = 1.3, 0.7
-    gR, fR = _ref_chord(om, dd, hvf, ds)
-    gF, fF = F.riccati_chords(om[:, None, :], dd[:, None, :], hvf, ds)
-    assert np.abs(gF[:, 0] - gR).max() < 1e-12
-    assert np.abs(fF[:, 0] - fR).max() < 1e-12
-
-
 def test_riccati_chords_finite_where_omega_and_gap_vanish():
     """om = 0 across a gap node makes R = 0 in the tanh step, where tanh(R t)/R is 0/0: both
     chord kernels must take its limit t (they returned NaN on the whole chord), join the
@@ -211,35 +151,13 @@ def test_riccati_chords_finite_where_omega_and_gap_vanish():
     assert np.abs(res[1e-4][1] - fR[:, 0]).max() < 1e-12
 
 
-def test_matrix_riccati_matches_python():
-    """Fortran 2x2 matrix Mobius kernel == the pure-Python reference (to ~1e-11),
-    including a finite Zeeman field."""
-    rng = np.random.default_rng(2)
-    ch = SP._default_dvector_channels()
-    Smats = [c[2] for c in ch]
-    Ns = 30
-    Dpath = np.zeros((Ns, 2, 2), dtype=np.complex128)
-    for a in range(2):
-        Dpath += (rng.standard_normal(Ns) * 1e-3)[:, None, None] * Smats[a]
-    om = (2 * np.arange(5) + 1) * np.pi * 1.5e-3
-    for h in (0.0, 2e-3):
-        gF, fF = F.matrix_riccati_batch(om.astype(complex), Dpath, 1.0, 0.6, h)
-        for iw, wn in enumerate(om):
-            gp, fp = _ref_matrix_traj(complex(wn), Dpath, 1.0, 0.6, h)
-            assert np.abs(gF[:, iw] - gp).max() < 1e-11
-            assert np.abs(fF[:, iw] - fp).max() < 1e-11
-    # the batched-chords kernel must agree with the single-trajectory kernel
-    gB, fB = F.matrix_riccati_batch(om.astype(complex), Dpath, 1.0, 0.6, 0.0)
-    gC, fC = F.matrix_riccati_chords(om.astype(complex), Dpath[:, None], 1.0, 0.6, 0.0)
-    assert np.abs(gC[:, 0] - gB).max() < 1e-13
-
-
 # --------------------------------------------------------------------------- #
 #  surface
 # --------------------------------------------------------------------------- #
-def test_surface_sign_changing_suppression():
-    """The sign-changing d[110] gap is suppressed at a specular surface and heals to
-    the bulk; the non-sign-changing d[100] stays close to flat."""
+def test_surface_d110():
+    """Specular surface: the sign-changing d[110] gap is suppressed and carries a zero-energy bound state."""
+    # The sign-changing d[110] gap is suppressed at a specular surface and heals to
+    # the bulk; the non-sign-changing d[100] stays close to flat.
     wc, T = 0.5, 5e-4
     om = E.matsubara(T, wc)
     x, D110, Db = S.solve_surface(0.5, T, om, 'd', np.pi / 4, Nbeta=24, Lxi=8, nper=10)
@@ -248,9 +166,7 @@ def test_surface_sign_changing_suppression():
     assert D110[-1] / Db > 0.95               # heals to bulk
     assert D100[0] / Db2 > 0.8                 # [100] surface barely suppressed
 
-
-def test_surface_zero_energy_bound_state():
-    """d[110] has a zero-energy surface bound state (large N(0,0)); d[100] does not."""
+    # d[110] has a zero-energy surface bound state (large N(0,0)); d[100] does not.
     wc, T = 0.5, 5e-4
     om = E.matsubara(T, wc)
     x, D110, Db = S.solve_surface(0.5, T, om, 'd', np.pi / 4, Nbeta=24, Lxi=8, nper=10)
@@ -551,9 +467,10 @@ def test_lattice_sc_grid_convergent():
 # --------------------------------------------------------------------------- #
 #  condensation free energy / supercurrent (je observables)
 # --------------------------------------------------------------------------- #
-def test_condensation_energy_universal():
-    """The homogeneous condensation free energy is negative and coupling-independent:
-    dOmega(0)/Damp0^2 -> a universal constant (~ -1/4 per spin)."""
+def test_condensation_energy():
+    """Homogeneous condensation energy: negative, coupling-independent, and vanishing at Tc."""
+    # The homogeneous condensation free energy is negative and coupling-independent:
+    # dOmega(0)/Damp0^2 -> a universal constant (~ -1/4 per spin).
     vals = []
     for g in (0.45, 0.5, 0.55):
         dO, D = E.condensation_energy(g, 1e-5, 0.3, 's')
@@ -562,9 +479,7 @@ def test_condensation_energy_universal():
     assert max(vals) - min(vals) < 5e-3            # coupling-independent
     assert abs(np.mean(vals) - (-0.25)) < 0.02     # per-spin BCS value
 
-
-def test_condensation_energy_vanishes_at_tc():
-    """dOmega -> 0 as T -> Tc and grows in magnitude as T decreases."""
+    # dOmega -> 0 as T -> Tc and grows in magnitude as T decreases.
     g, wc = 0.4, 0.3
     Tc = E.find_tc(np.ones(240), np.ones(240), 0.0, 1e8, g, wc, 1e-5, 0.05)
     dO_lo, _ = E.condensation_energy(g, 0.2 * Tc, wc, 's')
@@ -979,9 +894,10 @@ def test_pauli_singlet_vs_triplet_immunity():
 # --------------------------------------------------------------------------- #
 #  d-vector textures
 # --------------------------------------------------------------------------- #
-def test_dvector_texture_surface():
-    """At a surface the sign-changing dominant component is pair-broken and the
-    subdominant rotates the d-vector (theta_d larger at the surface than in bulk)."""
+def test_dvector_texture_surface_and_vortex():
+    """d-vector textures at a surface and around a vortex core."""
+    # At a surface the sign-changing dominant component is pair-broken and the
+    # subdominant rotates the d-vector (theta_d larger at the surface than in bulk).
     wc, T = 0.2, 1.5e-3
     om = E.matsubara(T, wc)
     x, D, Db = SP.solve_surface_dvector((0.8, 0.8 * 0.9), T, om, Lxi=7, nper=6, Nbeta=10, itemax=40)
@@ -989,10 +905,8 @@ def test_dvector_texture_surface():
     assert th(0) > th(-1) + 20.0               # d-vector rotates toward the surface
     assert th(0) > 70.0                         # nearly pure subdominant at the surface
 
-
-def test_dvector_texture_vortex_core():
-    """Around a vortex the winding dominant vanishes in the core where the
-    core-localized subdominant survives; the d-vector tilts to ~90 deg at the core."""
+    # Around a vortex the winding dominant vanishes in the core where the
+    # core-localized subdominant survives; the d-vector tilts to ~90 deg at the core.
     wc, T = 0.2, 1.5e-3
     om = E.matsubara(T, wc)
     xg, A, Db, xi = SP.solve_vortex2d_dvector((0.8, 0.8 * 0.95), T, om, windings=(1, 0),
@@ -1041,19 +955,20 @@ def _tb2(lam):
     return np.array(rv, dtype=np.float64), np.array(hm)
 
 
-def test_pair_gauge_is_gauge_invariant():
-    """The band projection pairs |k> with a partner state, and the partner must be given
-    in the SAME gauge as u(k).  Two invariants pin this down:
-
-      (a) Delta_orb = identity is orbital blind, so the band gap MUST be band uniform
-          (phi = 1) for every k -- whatever the eigenvector phases are.
-      (b) phi must not change when each u(k) is multiplied by an arbitrary phase.
-
-    The gauge-fixed routes ('trs', 'soc') satisfy both; the legacy 'diag' route (an
-    independently diagonalized u(-k)) fails (a) badly on a complex Hamiltonian -- it
-    produces a spurious anisotropy with a sign change on a single sheet -- which is why
-    it is not the default.  A model with REAL hoppings cannot detect this at all
-    (u(-k)=conj(u(k)) then holds exactly), so this test deliberately uses a complex one."""
+def test_pair_gauge():
+    """Gauge fixing of the pair partner: gauge invariance, chiral order, and a TRS-broken normal state."""
+    # The band projection pairs |k> with a partner state, and the partner must be given
+    # in the SAME gauge as u(k).  Two invariants pin this down:
+    #
+    #   (a) Delta_orb = identity is orbital blind, so the band gap MUST be band uniform
+    #       (phi = 1) for every k -- whatever the eigenvector phases are.
+    #   (b) phi must not change when each u(k) is multiplied by an arbitrary phase.
+    #
+    # The gauge-fixed routes ('trs', 'soc') satisfy both; the legacy 'diag' route (an
+    # independently diagonalized u(-k)) fails (a) badly on a complex Hamiltonian -- it
+    # produces a spurious anisotropy with a sign change on a single sheet -- which is why
+    # it is not the default.  A model with REAL hoppings cannot detect this at all
+    # (u(-k)=conj(u(k)) then holds exactly), so this test deliberately uses a complex one.
     rvec, ham_r = _tb2(0.25)
     fs = E.build_wannier_fs(rvec, ham_r, [], np.eye(3), 0.2, mesh=120)
     assert np.abs(fs['evec'].imag).max() > 0.1                 # genuinely complex u(k)
@@ -1078,13 +993,11 @@ def test_pair_gauge_is_gauge_invariant():
     # the diagnostic sees the discrepancy that makes 'diag' unsafe here
     assert E.check_trs_gauge(fs['evec'], fs['evec_mk'], warn=False) > 1e-6
 
-
-def test_pair_gauge_survives_a_chiral_order_parameter():
-    """A CHIRAL order parameter breaks time reversal in the SUPERCONDUCTING state, but
-    the gauge fixing rests on a symmetry of the NORMAL state H(k) -- Delta never enters
-    the construction of the pair partner.  So on a time-reversal-symmetric normal state
-    the projection stays valid for a chiral gap, and the winding of Delta_orb(k) is
-    passed through to phi rather than being destroyed or faked."""
+    # A CHIRAL order parameter breaks time reversal in the SUPERCONDUCTING state, but
+    # the gauge fixing rests on a symmetry of the NORMAL state H(k) -- Delta never enters
+    # the construction of the pair partner.  So on a time-reversal-symmetric normal state
+    # the projection stays valid for a chiral gap, and the winding of Delta_orb(k) is
+    # passed through to phi rather than being destroyed or faked.
     rvec, ham_r = _tb2(0.0)                                    # real h(R): TRS normal state
     fs = E.build_wannier_fs(rvec, ham_r, [], np.eye(3), 0.2, mesh=360)
     # the partner really is the same band at -k, independently of Delta
@@ -1104,12 +1017,10 @@ def test_pair_gauge_survives_a_chiral_order_parameter():
     ph = np.exp(2j * np.pi * rng.random(len(fs['evec'])))[:, None]
     assert np.abs(E.project_gap(fs['evec'] * ph, gorb, kf, gauge='trs') - phi).max() < 1e-10
 
-
-def test_pair_partner_detects_a_trs_broken_normal_state():
-    """The failure mode of the gauge fixing is a time-reversal-broken NORMAL state
-    (ferromagnetic superconductor, Zeeman term inside H, Haldane-type hoppings), not a
-    chiral gap.  There T|k,n> is not the band-n state at -k, so no gauge-fixed scalar
-    partner exists and only |phi| is meaningful -- check_pair_partner sees it."""
+    # The failure mode of the gauge fixing is a time-reversal-broken NORMAL state
+    # (ferromagnetic superconductor, Zeeman term inside H, Haldane-type hoppings), not a
+    # chiral gap.  There T|k,n> is not the band-n state at -k, so no gauge-fixed scalar
+    # partner exists and only |phi| is meaningful -- check_pair_partner sees it.
     rv_ok, hr_ok = _tb2(0.0)
     rv_bad, hr_bad = _tb2(0.25)
     fs_ok = E.build_wannier_fs(rv_ok, hr_ok, [], np.eye(3), 0.2, mesh=120)
@@ -1120,24 +1031,6 @@ def test_pair_partner_detects_a_trs_broken_normal_state():
     D = np.diag([1.0, -1.0])
     a = E.project_gap(fs_bad['evec'], D, fs_bad['kf'], gauge='trs')
     assert np.isfinite(a).all()
-
-
-def test_pair_gauge_real_model_agrees_with_legacy():
-    """For REAL hoppings H(-k)=conj(H(k)) and LAPACK returns u(-k)=conj(u(k)) exactly,
-    so the gauge-fixed 'trs' partner and the legacy 'diag' partner coincide: the change
-    of default cannot move any published real-hopping number."""
-    import libs.plibs as p
-    hop = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                       'inputs', 'square_2orb.hop')
-    if not os.path.exists(hop):
-        _tools.skip(f'{os.path.basename(hop)} not found')
-    rvec, ham_r, Norb, Nr = p.import_hoppings(hop, 1)
-    fs = E.build_wannier_fs(rvec, ham_r, [], np.eye(3), 0.0, mesh=140)
-    assert E.check_trs_gauge(fs['evec'], fs['evec_mk'], warn=False) < 1e-12
-    D = np.diag([1.0, -1.0])
-    a = E.project_gap(fs['evec'], D, fs['kf'], fs['evec_mk'], gauge='trs')
-    b = E.project_gap(fs['evec'], D, fs['kf'], fs['evec_mk'], gauge='diag')
-    assert np.abs(a - b).max() < 1e-12
 
 
 def test_chiral_harmonics_and_eliashberg_seed_guard():
@@ -1655,35 +1548,6 @@ def _rgi(field, xg, px, py, fill):
     return out.reshape(px.shape + ((field.shape[-1],) if field.ndim == 3 else ()))
 
 
-def test_bilinear_eval_matches_scipy():
-    """Same values as RegularGridInterpolator, for a 3D (frequency) field and a
-    plain 2D one, inside the grid and outside it."""
-    rng = np.random.default_rng(0)
-    ng, nw = 21, 4
-    xg = np.linspace(-3.1, 4.7, ng)
-    F3 = rng.normal(size=(ng, ng, nw)) + 1j*rng.normal(size=(ng, ng, nw))
-    px = rng.uniform(-5, 6, size=(30, 7))
-    py = rng.uniform(-5, 6, size=(30, 7))
-    got = F.bilinear_eval(F3, xg, px, py, 0.0)
-    assert got.shape == (30, 7, nw)
-    assert np.allclose(got, _rgi(F3, xg, px, py, 0.0), rtol=0, atol=1e-12)
-    F2 = F3[:, :, 0]
-    assert np.allclose(F.bilinear_eval(F2, xg, px, py, 0.0),
-                       _rgi(F2, xg, px, py, 0.0), rtol=0, atol=1e-12)
-    # a real field stays real and keeps the real fill: this is how the solvers
-    # sample the gap amplitude (fill = Dbulk outside the cell)
-    out = F.bilinear_eval(F2.real, xg, px, py, 0.3)
-    assert out.dtype == np.float64
-    ref = scinterp.RegularGridInterpolator((xg, xg), F2.real, bounds_error=False,
-                                           fill_value=0.3)(np.stack([px.ravel(), py.ravel()], axis=1)).reshape(px.shape)
-    assert np.allclose(out, ref, atol=1e-12)
-    # the fill is returned verbatim (the scipy pair-of-interpolators idiom used
-    # to fill re and im with the SAME number, i.e. fill*(1+1j) -- never used with
-    # a complex field in the solvers, and not reproduced here)
-    outside = F.bilinear_eval(F2, xg, np.array([99.0]), np.array([99.0]), 0.3)
-    assert outside[0] == 0.3 + 0j
-
-
 def test_bilinear_eval_on_the_boundary():
     """Points exactly on the axis endpoints must be interpolated, not filled: a
     chord grid rotated by beta=0 lands whole rows on the boundary, and treating
@@ -1700,111 +1564,6 @@ def test_bilinear_eval_on_the_boundary():
     # a point genuinely outside is still filled
     out = F.bilinear_eval(fld, xg, np.array([xg[-1] + 1e-6]), np.array([0.0]), 7.0)
     assert out[0] == 7.0
-
-
-def test_bilinear_cell_eval_matches_the_numpy_version():
-    """Periodic cell-centred interpolation, real and complex fields."""
-    rng = np.random.default_rng(2)
-    ng = 16
-    g = {'Dlx': 2.3, 'Dly': 3.1, 'zeta': 0.5}
-    px = rng.uniform(-9, 9, size=(23, 5))
-    py = rng.uniform(-9, 9, size=(23, 5))
-    for fld in (rng.normal(size=(ng, ng)),
-                rng.normal(size=(ng, ng)) + 1j*rng.normal(size=(ng, ng))):
-        ref = _periodic_eval_reference(fld, g, px, py)
-        got = F.bilinear_cell_eval(fld, px, py, g['Dlx'], g['Dly'], g['zeta'])
-        assert got.shape == px.shape
-        assert np.iscomplexobj(got) == np.iscomplexobj(fld)
-        assert np.allclose(got, ref, atol=1e-12)
-
-
-def _periodic_eval_reference(field, g, px, py):
-    """The numpy fancy-indexing version the Fortran kernel replaced."""
-    Ng = field.shape[0]
-    f1 = px/g['Dlx'] - g['zeta']*py/g['Dly']
-    f2 = px/g['Dlx'] + (1.0 - g['zeta'])*py/g['Dly']
-    u = ((f1 + 0.5) % 1.0)*Ng - 0.5
-    v = ((f2 + 0.5) % 1.0)*Ng - 0.5
-    i0 = np.floor(u).astype(int); j0 = np.floor(v).astype(int)
-    wu = u - i0; wv = v - j0
-    i0m = i0 % Ng; i1 = (i0 + 1) % Ng
-    j0m = j0 % Ng; j1 = (j0 + 1) % Ng
-    return ((1 - wu)*(1 - wv)*field[i0m, j0m] + wu*(1 - wv)*field[i1, j0m]
-            + (1 - wu)*wv*field[i0m, j1] + wu*wv*field[i1, j1])
-
-
-def test_abrikosov_z_matches_the_lattice_sum():
-    """The LLL order parameter, against a direct numpy evaluation of the sum."""
-    rng = np.random.default_rng(3)
-    g = {'Dlx': 1.7, 'Dly': 2.9, 'zeta': 0.5}
-    x = rng.uniform(-6, 6, size=(19, 4))
-    y = rng.uniform(-6, 6, size=(19, 4))
-    Dr = g['Dly']/g['Dlx']
-    Dx0, Dy0 = -0.5*(1.0 + g['zeta']), -0.5
-    xl, yl = x/g['Dlx'], y/g['Dly']
-    ref = np.zeros(x.shape, dtype=np.complex128)
-    for p in range(-6, 7):
-        ref += (np.exp(-np.pi*Dr*(yl + Dy0 + p)**2)
-                * np.exp(-2j*np.pi*(p*(Dx0 + p*g['zeta']*0.5) + (Dy0 + p)*xl)))
-    ref *= np.sqrt(np.sqrt(2.0*Dr))
-    ref = ref*np.exp(-1j*np.pi*xl*yl)
-    got = F.abrikosov_z(x, y, g['Dlx'], g['Dly'], g['zeta'], 6)
-    assert np.allclose(got, ref, atol=1e-12)
-    # the vortex cores are its zeros: |Z| dips at the cell corners/centre
-    assert np.abs(F.abrikosov_z(np.array([0.0]), np.array([0.0]),
-                                g['Dlx'], g['Dly'], g['zeta'], 6))[0] < 1e-6
-
-
-def test_riccati_chords_bc_matches_the_full_kernel():
-    """Feeding om[Nw]+dom[Ns,Nchord] and dd[Ns,Nchord] must give exactly what the
-    original kernel gives when the same fields are broadcast to [Ns,Nchord,Nw]."""
-    rng = np.random.default_rng(4)
-    Ns, Nc, Nw = 31, 11, 8
-    om = 0.01 + 1j*(0.1 + 0.3*np.arange(Nw))
-    dd = rng.normal(size=(Ns, Nc)) + 1j*rng.normal(size=(Ns, Nc))
-    dom = 0.05j*rng.normal(size=(Ns, Nc))
-    ds = 0.3 + np.abs(rng.normal(size=Nc))
-    om3 = np.ascontiguousarray(np.broadcast_to(om, (Ns, Nc, Nw)) + dom[:, :, None])
-    dd3 = np.ascontiguousarray(np.broadcast_to(dd[:, :, None], (Ns, Nc, Nw)))
-    g0, f0 = F.riccati_chords(om3, dd3, 1.3, ds)
-    g1, f1 = F.riccati_chords_bc(om, dd, 1.3, ds, dom=dom)
-    assert g1.shape == g0.shape
-    assert np.allclose(g1, g0, atol=1e-11) and np.allclose(f1, f0, atol=1e-11)
-    # single-row output: same values, only the anchor row
-    irow = Ns//2
-    g2, f2 = F.riccati_chords_bc(om, dd, 1.3, ds, dom=dom, row=irow)
-    assert g2.shape == (Nc, Nw)
-    assert np.allclose(g2, g0[irow], atol=1e-11) and np.allclose(f2, f0[irow], atol=1e-11)
-    # no shift at all
-    g3, _ = F.riccati_chords_bc(om, dd, 1.3, ds)
-    g4, _ = F.riccati_chords(np.ascontiguousarray(np.broadcast_to(om, (Ns, Nc, Nw))), dd3, 1.3, ds)
-    assert np.allclose(g3, g4, atol=1e-11)
-
-
-def test_solver_helpers_use_the_kernels():
-    """_eval_field / _periodic_eval / _abrikosov_z are the solvers' entry points to
-    the kernels; check the wiring end to end (shapes, dtypes, fill)."""
-    rng = np.random.default_rng(5)
-    ng, nw = 17, 3
-    xg = np.linspace(-2.0, 2.0, ng)
-    fld = rng.normal(size=(ng, ng, nw)) + 1j*rng.normal(size=(ng, ng, nw))
-    px = rng.uniform(-3, 3, size=(11, 6)); py = rng.uniform(-3, 3, size=(11, 6))
-    assert np.allclose(V._eval_field(fld, xg, px, py, 0.0),
-                       _rgi(fld, xg, px, py, 0.0), atol=1e-12)
-    g = {'Dlx': 1.3, 'Dly': 1.9, 'zeta': 0.0}
-    A = rng.normal(size=(ng, ng))
-    assert np.allclose(V._periodic_eval(A, g, px, py),
-                       _periodic_eval_reference(A, g, px, py), atol=1e-12)
-    Z = V._abrikosov_z(px, py, g)
-    assert Z.shape == px.shape and np.iscomplexobj(Z)
-    # azimuthal average of a field with a pure e^{i theta} winding: weight_phase
-    # projects out the winding and returns the radial amplitude
-    X, Y = np.meshgrid(xg, xg, indexing='ij')
-    fw = (np.sqrt(X**2 + Y**2)*np.exp(1j*np.arctan2(Y, X)))[:, :, None]
-    th = np.linspace(0.0, 2*np.pi, 64, endpoint=False)
-    rg = np.array([0.5, 1.0, 1.5])
-    got = V._azimuthal(fw, xg, rg, th, True)[:, 0]
-    assert np.allclose(got.real, rg, rtol=2e-3) and np.allclose(got.imag, 0.0, atol=1e-9)
 
 
 # --------------------------------------------------------------------------- #

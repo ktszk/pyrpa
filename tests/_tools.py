@@ -11,16 +11,14 @@ Import from a test file living in tests/ as
 file is executed directly).  Contents:
 
   * output control ........ silence()
-  * distributions ......... fermi, bose, fermionic_matsubara, bosonic_matsubara
+  * distributions ......... fermi
   * model builders ........ one_orbital_square, two_orbital_square,
                             band_diagonal_model, mlo_model, cylindrical_fs,
                             full_grid_dispersion
-  * exact references ...... two_pole_poles_weights, two_pole_green,
-                            exact_chi0_1orb  (Lindhard bubble, optionally with
-                            an exactly solvable two-pole self-energy)
-  * numerics .............. rel_err, fit_power_order
+  * exact references ...... exact_chi0_1orb (Lindhard bubble)
+  * numerics .............. rel_err
   * physics assertions .... assert_hermitian, assert_positive_semidefinite,
-                            assert_green_causal, assert_raises
+                            assert_raises
   * runner ................ run_standalone (shared "no pytest needed" driver),
                             slow (marker for long-running tests, see --runslow)
 
@@ -68,7 +66,7 @@ def silence():
 
 
 # --------------------------------------------------------------------------- #
-#  distributions / Matsubara grids
+#  distributions
 # --------------------------------------------------------------------------- #
 def fermi(e, temp, mu=0.0):
     """Overflow-safe Fermi function f((e-mu)/T), element-wise."""
@@ -78,25 +76,6 @@ def fermi(e, temp, mu=0.0):
     out[pos] = np.exp(-x[pos]) / (1.0 + np.exp(-x[pos]))
     out[~pos] = 1.0 / (1.0 + np.exp(x[~pos]))
     return out.reshape(np.shape(e - mu)) if np.ndim(e - mu) else out[0]
-
-
-def bose(w, temp):
-    """Overflow-safe Bose function n_B(w/T) for w != 0, element-wise."""
-    x = np.asarray(w, dtype=np.float64) / temp
-    ax = np.abs(x)
-    n = np.exp(-ax) / (1.0 - np.exp(-ax))
-    return np.where(x > 0, n, -(1.0 + n))
-
-
-def fermionic_matsubara(temp, Nw):
-    """Positive fermionic frequencies w_n = (2n+1) pi T, n = 0..Nw-1
-    (the code stores only these; negative ones follow from TRS)."""
-    return (2.0 * np.arange(Nw) + 1.0) * np.pi * temp
-
-
-def bosonic_matsubara(temp, Nm):
-    """Bosonic frequencies nu_m = 2 m pi T, m = 0..Nm-1 (code index j = m+1)."""
-    return 2.0 * np.arange(Nm) * np.pi * temp
 
 
 # --------------------------------------------------------------------------- #
@@ -265,75 +244,31 @@ def cylindrical_fs(Nb=120, gap_sym='d'):
 # --------------------------------------------------------------------------- #
 #  exact references (single orbital)
 # --------------------------------------------------------------------------- #
-def two_pole_poles_weights(eps, a, delta):
-    """Pole decomposition of G = 1/(x - eps - a^2/(x - delta)), x = iw + mu:
-    returns E [2,...] and weights W [2,...] with G = sum_p W_p/(x - E_p).
-    a = 0 reduces to the free propagator (both half-weight poles at eps)."""
-    eps = np.asarray(eps, dtype=np.float64)
-    if a == 0.0:
-        E = np.stack([eps, eps])
-        W = np.full_like(E, 0.5)
-        return E, W
-    tr = eps + delta
-    det = eps * delta - a * a
-    disc = np.sqrt(np.maximum(tr * tr - 4.0 * det, 1e-300))
-    Ep = 0.5 * (tr + disc)
-    Em = 0.5 * (tr - disc)
-    wp = (Ep - delta) / (Ep - Em)
-    wm = (Em - delta) / (Em - Ep)
-    return np.stack([Ep, Em]), np.stack([wp, wm])
-
-
-def two_pole_green(eig, temp, mu, Nw, a=0.0, delta=0.0):
-    """Interacting single-orbital Green's function with the exactly solvable
-    self-energy Sigma = a^2/(iw + mu - delta), in the code layout
-    Gk [1,1,Nw,Nk] (positive fermionic frequencies only).  a = 0 gives the
-    non-interacting G0."""
-    wl = fermionic_matsubara(temp, Nw)
-    x = mu + 1j * wl
-    epsk = np.asarray(eig)[:, 0]
-    G = 1.0 / (x[None, :] - epsk[:, None] - (a * a / (x[None, :] - delta) if a != 0.0 else 0.0))
-    return np.ascontiguousarray(G.T[None, None, :, :])
-
-
-def exact_chi0_1orb(eps_full, qlist, mlist, temp, mu, a=0.0, delta=0.0):
+def exact_chi0_1orb(eps_full, qlist, mlist, temp, mu):
     """Exact Matsubara bubble chi0(q, i nu_m) of a single-orbital model, in
     the code sign convention chi = -T sum_w G(k+q, iw+inu) G(k, iw) > 0.
 
     eps_full : [Nx,Ny,Nz] dispersion on the full grid (full_grid_dispersion)
     qlist    : fractional q-vectors [Nq,3] (e.g. the irreducible klist)
     mlist    : bosonic indices m (nu_m = 2 pi m T); code index j = m+1
-    a, delta : optional two-pole self-energy Sigma = a^2/(iw + mu - delta)
 
     Returns chi_ex [Nq, len(mlist)] complex.  The exact frequency sum is the
-    Lindhard form sum_{p,p'} W_p(k+q) W_p'(k) (f_p - f_p')/(i nu + E_p' - E_p)
-    with the degenerate m=0 limit f(1-f)/T, so this is free of any Matsubara
-    cutoff and serves as the reference for chi0 tail-convergence tests."""
+    Lindhard form sum_k (f(e_k+q) - f(e_k))/(i nu + e_k - e_k+q) with the
+    degenerate m=0 limit f(1-f)/T, so this is free of any Matsubara cutoff."""
     eps_full = np.asarray(eps_full, dtype=np.float64)
     Nx, Ny, Nz = eps_full.shape
-    E, W = two_pole_poles_weights(eps_full, a, delta)      # [2,Nx,Ny,Nz]
+    fk = fermi(eps_full, temp, mu)
     out = np.zeros((len(qlist), len(mlist)), dtype=complex)
     for iq, q in enumerate(qlist):
         sh = tuple(-int(round(q[d] * n)) % n for d, n in enumerate((Nx, Ny, Nz)))
-        Eq = np.roll(E, shift=sh, axis=(1, 2, 3))
-        Wq = np.roll(W, shift=sh, axis=(1, 2, 3))
+        eq = np.roll(eps_full, shift=sh, axis=(0, 1, 2))     # e(k+q)
+        fq = np.roll(fk, shift=sh, axis=(0, 1, 2))
         for jm, m in enumerate(mlist):
-            nu = 2.0 * np.pi * m * temp
-            tot = 0.0 + 0.0j
-            for p in range(2):
-                for pp in range(2):
-                    aE = Eq[p]                              # E_p(k+q)
-                    bE = E[pp]                              # E_p'(k)
-                    w2 = Wq[p] * W[pp]
-                    fa = fermi(aE, temp, mu)
-                    fb = fermi(bE, temp, mu)
-                    de = 1j * nu + bE - aE
-                    deg = (m == 0) & (np.abs(aE - bE) < 1e-9)
-                    safe = np.where(np.abs(de) < 1e-30, 1.0, de)
-                    val = np.where(deg, fb * (1.0 - fb) / temp,
-                                   (fa - fb) / safe)
-                    tot += (w2 * val).sum()
-            out[iq, jm] = tot / (Nx * Ny * Nz)
+            de = 1j * 2.0 * np.pi * m * temp + eps_full - eq
+            deg = (m == 0) & (np.abs(eq - eps_full) < 1e-9)
+            safe = np.where(np.abs(de) < 1e-30, 1.0, de)
+            val = np.where(deg, fk * (1.0 - fk) / temp, (fq - fk) / safe)
+            out[iq, jm] = val.sum() / (Nx * Ny * Nz)
     return out
 
 
@@ -343,15 +278,6 @@ def exact_chi0_1orb(eps_full, qlist, mlist, temp, mu, a=0.0, delta=0.0):
 def rel_err(a, b):
     """max|a-b| / max|b| over the whole arrays."""
     return np.abs(np.asarray(a) - np.asarray(b)).max() / np.abs(b).max()
-
-
-def fit_power_order(ns, errs):
-    """Least-squares power-law order p of err ~ C/n^p from paired samples
-    (e.g. Nw values and truncation errors).  Use to lock in convergence
-    orders: sharp Matsubara cutoff ~1, tail-corrected chi0 ~2."""
-    ns = np.log(np.asarray(ns, dtype=np.float64))
-    errs = np.log(np.asarray(errs, dtype=np.float64))
-    return -np.polyfit(ns, errs, 1)[0]
 
 
 # --------------------------------------------------------------------------- #
@@ -373,17 +299,6 @@ def assert_positive_semidefinite(m, tol=1e-10, msg='matrix'):
     assert ev.min() > -tol, \
         f"{msg} is not positive semi-definite: min eigenvalue {ev.min():.3e}"
     return ev
-
-
-def assert_green_causal(Gk, tol=1e-12, msg='Green function'):
-    """Assert Im G_aa(k, iw_n) <= tol for all stored (positive) Matsubara
-    frequencies -- the causality/Herglotz property of any physical G.
-    Gk layout: [Norb, Norb, Nw, Nk]."""
-    Gk = np.asarray(Gk)
-    diag = np.einsum('aawk->awk', Gk)
-    worst = diag.imag.max()
-    assert worst <= tol, \
-        f"{msg} violates causality: max Im G_diag = {worst:.3e} > {tol:.1e}"
 
 
 def assert_raises(exc, fn, *args, **kwargs):

@@ -777,11 +777,9 @@ def print_mesh_and_lattice(s: Setup) -> None:
     for i, b in enumerate(s.bvec):
         print(f"b{i+1}: %7.4f %7.4f %7.4f"%tuple(b), flush=True)
 
-
 def print_temperature_mu(mu: float) -> None:
     print(f'Temperature = {temp:10.3e} eV ({temp/kb:.2f} K)', flush=True)
     print(f'chem. pot. = {mu:.4f} eV', flush=True)
-
 
 def set_chemical_potential(s: Setup) -> None:
     if sw_calc_mu:
@@ -790,7 +788,6 @@ def set_chemical_potential(s: Setup) -> None:
         s.mu = mu0
         print('use fixed mu')
     print_temperature_mu(s.mu)
-
 
 # ----- calculation modes: one run_* function per CalcMode (see RUNNERS) ---------------
 
@@ -805,12 +802,10 @@ def run_band(s: Setup) -> None:
     plots.plot_band(eig.T-s.mu, spa_length, xlabel, xticks, uni.transpose(1, 2, 0), olist,
                     color_option == ColorMode.ORBITAL, vel=vel)
 
-
 def run_dos(s: Setup) -> None:
     _, _, eig, uni, _ = plibs.get_emesh(Nx, Ny, Nz, s.ham_r, s.S_r, s.rvec, s.avec, sw_uni=True)
     wlist = np.linspace(Emin, Emax, Nw, True)
     plots.plot_dos(wlist, flibs.gen_dos(eig, uni, s.mu, wlist, delta), olist, color_option)
-
 
 def run_fermi_2d(s: Setup) -> None:
     eig2d = plibs.get_eigs_2d(Nx, s.rvec, s.ham_r, s.S_r, RotMat, kz)
@@ -820,7 +815,6 @@ def run_fermi_2d(s: Setup) -> None:
     kphys = [[c.dot(RotMat) for c in kk] for kk in klist]
     clist = plibs.get_colors(kphys, blist, ihbar*s.avec.T, s.rvec, s.ham_r, s.S_r, olist, color_option, True)
     plots.plot_FS(clist, klist, color_option)
-
 
 def run_fermi_3d(s: Setup) -> None:
     polys, centers, blist = plibs.gen_3d_surf_points(Nx, s.rvec, s.ham_r, s.S_r, s.mu, kscale, s.bvec)
@@ -834,14 +828,12 @@ def run_fermi_3d(s: Setup) -> None:
                                                            gauge_kw, ihbar=ihbar)
     plots.plot_3d_surf(fspolys, fscenters, fscolors, color_option, s.bvec)
 
-
 def run_spectrum(s: Setup) -> None:
     spec = plibs.spectrum_on_path(k_sets, kmesh, s.bvec, s.mu, s.ham_r, s.S_r, s.rvec, Emin, Emax, delta, Nw,
                                   temp, sw_self)
     if spec is not None:
         spa_length, xticks, wlist, Akw = spec
         plots.plot_path_map(spa_length, xticks, xlabel, wlist, Akw)
-
 
 def run_conductivity_bt(s: Setup) -> None:
     # relaxation-time model; dos_delta is the DOS broadening of tau_mode='dos'
@@ -854,20 +846,17 @@ def run_conductivity_bt(s: Setup) -> None:
     if res is not None and sw_tdf:
         plots.plot_tdf(res['tdf_e'], res['tdf'])
 
-
 def run_conductivity_pt(s: Setup) -> None:
     res = plibs.calc_conductivity_lrt(s.rvec, s.ham_r, s.S_r, s.avec, Nx, Ny, Nz, fill, temp, Nw, delta, units,
                                       Emax, color_thick=color_thick, color_scatt=color_scatt, with_spin=sw_soc)
     if res is not None:
         plots.plot_optical(res)
 
-
 def normal_state_bands(s: Setup) -> tuple:
     """(klist, eig, uni) on the full k-mesh for the normal-state chi/phi modes."""
     print("calculate electron energy", flush=True)
     _, klist, eig, uni, _ = plibs.get_emesh(Nx, Ny, Nz, s.ham_r, s.S_r, s.rvec, s.avec, sw_uni=True)
     return klist, eig, uni
-
 
 def run_path_spectrum(s: Setup) -> None:
     """option 7 (chi_s) and 10 (pairing phi) along the symmetry line."""
@@ -881,13 +870,11 @@ def run_path_spectrum(s: Setup) -> None:
     print(f"write {kind} spectrum in png file", flush=True)
     plots.plot_susceptibility_path(sp, w, sus, f'{kind}_spec.png')
 
-
 def run_chis_qpoint(s: Setup) -> None:
     klist, eig, uni = normal_state_bands(s)
     chis, chis_orb, wlist = plibs.chis_q_point(np.array(at_point), eig, uni, Emax, Nw, s.mu, temp, s.Smat,
                                                klist, s.chiolist, delta)
     plots.plot_chis_qpoint(wlist, chis, chis_orb)
-
 
 def run_chis_qmap(s: Setup) -> None:
     klist, eig, uni = normal_state_bands(s)
@@ -898,13 +885,11 @@ def run_chis_qmap(s: Setup) -> None:
     plots.plot_qmap(qx, qy, abs(part(chi0)), 'chi0map.png')
     plots.plot_qmap(qx, qy, abs(part(sus)), 'chismap.png')
 
-
 def run_phi_qmap(s: Setup) -> None:
     klist, eig, uni = normal_state_bands(s)
     sus, qx, qy = plibs.phi_qmap(Nx, Ny, Ecut, s.mu, temp, klist, s.chiolist, eig, uni, idelta=1.e-3,
                                  sw_omega=sw_omega)
     plots.plot_qmap(qx, qy, abs(sus.imag) if sw_omega else abs(sus.real), 'phimap.png')
-
 
 def sc_state(s: Setup) -> tuple:
     """Model gap Delta(k) (gap_sym form factor, delta0 amplitude) on the full [0,1) k-mesh and
@@ -912,7 +897,6 @@ def sc_state(s: Setup) -> tuple:
     klist, deltak = plibs.sc_gap_on_mesh(Nx, Ny, Nz, s.ham_r, s.S_r, s.rvec, gap_sym, delta0)
     hamk, overlap = flibs.gen_ham_overlap(klist, s.ham_r, s.rvec, s.S_r)
     return klist, deltak, hamk, gap_sym < 0, overlap
-
 
 def run_chis_spectrum_sc(s: Setup) -> None:
     klist, deltak, hamk, sw_spsym, overlap = sc_state(s)
@@ -923,7 +907,6 @@ def run_chis_spectrum_sc(s: Setup) -> None:
     w, sp = np.meshgrid(wlist, spa_length)   # [Nq,Nw], like sus
     print("write chis spectrum in png file", flush=True)
     plots.plot_susceptibility_path(sp, w, sus, 'chis_sc_spec.png')
-
 
 def run_chis_qpoint_sc(s: Setup) -> None:
     klist, deltak, hamk, sw_spsym, overlap = sc_state(s)
@@ -994,7 +977,6 @@ def run_nmr_sc(s: Setup) -> None:
     plots.plot_nmr(res)
     print('wrote nmr_sc.dat and nmr_sc.png', flush=True)
 
-
 def run_flex(s: Setup) -> None:
     common = (Nx, Ny, Nz, s.Nw_mats, s.ham_r, s.S_r, s.rvec, s.mu, temp, s.chiolist)
     if sw_soc:
@@ -1005,7 +987,6 @@ def run_flex(s: Setup) -> None:
         plibs.calc_flex(*common, s.site, orb_dep, U, J, fill, sw_out_self, sw_in_self,
                         *s.UJ_mats, m_diis=m_diis_num, sw_rescale=sw_rescale_flex, sw_tail=sw_chi0_tail,
                         sigma_scale=sigma_in_scale)
-
 
 def run_lin_eliashberg(s: Setup) -> None:
     if sw_nosym:  # symmetry-free gap equation (Zeeman / FFLO)
@@ -1032,7 +1013,6 @@ def run_lin_eliashberg(s: Setup) -> None:
                                      c4_parity=globals().get('gap_c4_parity', 0), avec=s.avec,
                                      branch_op=globals().get('gap_branch_op', 'c4'))
 
-
 def run_gap_function(s: Setup) -> None:
     """Post-process gap.npy: anomalous Green's function, Pade spectrum, gap output."""
     common = (Nx, Ny, Nz, s.Nw_mats, s.ham_r, s.S_r, s.rvec, s.plist, s.mu, temp, sw_self)
@@ -1044,14 +1024,12 @@ def run_gap_function(s: Setup) -> None:
     if sig is not None:
         plots.plot_sigma_iw(*sig)
 
-
 def run_nonlin_eliashberg(s: Setup) -> None:
     plibs.calc_eliashberg_eq(Nx, Ny, Nz, s.Nw_mats, s.ham_r, s.S_r, s.rvec, s.chiolist, s.site, s.plist,
                              s.mu, temp, gap_sym, sw_self, orb_dep, U, J, fill, sw_from_file, sw_out_self,
                              sw_in_self, *s.UJ_mats, m_diis=m_diis_num, sw_rescale=sw_rescale_flex,
                              sw_check_only=sw_check_only, sw_tail=sw_chi0_tail,
                              sigma_scale=sigma_in_scale, iperm=s.iperm)
-
 
 def run_eilenberger(s: Setup) -> None:
     """Homogeneous quasiclassical Eilenberger equation and its sub-modes (eil_fs, eil_lambda, ...).
@@ -1140,15 +1118,12 @@ def run_eilenberger_vortex(s: Setup) -> None:
                           fs_kind=fs_kind, fs_params=eil_fs_params, fs=fs,
                           Lxi=eil_vort_lxi, ngrid=eil_vort_ngrid, bdir=eil_field_dir)
 
-
 def run_band_filling(s: Setup) -> None:
     print('band, hole fraction, electron fraction:', flush=True)
     plibs.report_band_filling(Nx, s.rvec, s.ham_r, s.S_r, s.mu, s.Arot)
 
-
 def run_cyclotron_mass(s: Setup) -> None:
     plibs.get_mass(Nx, s.rvec, s.ham_r, s.S_r, s.avec, s.bvec, s.mu, RotMat, units)
-
 
 def run_dhva(s: Setup) -> None:
     theta_list = np.linspace(0., 90., 40)
@@ -1156,12 +1131,10 @@ def run_dhva(s: Setup) -> None:
     if dhva:
         plots.plot_dhva(dhva, phi=0.)
 
-
 def run_electron_mass(s: Setup) -> None:
     res = plibs.band_mass_path(k_sets, kmesh, s.rvec, s.ham_r, s.S_r, s.avec, units)
     plibs.report_band_mass(res, xlabel, s.mu)
     plots.plot_band_mass(res, xlabel)
-
 
 def run_spectrum_impurity(s: Setup) -> None:
     Nsite = int(np.prod(imp_cell))
@@ -1180,7 +1153,6 @@ def run_sigma_cpa(s: Setup) -> None:
                                                     k_sets, kmesh, s.bvec, x_cpa=0.5, VB_shift=1.0, S_r=s.S_r,
                                                     sw_out_self=sw_out_self)
     plots.plot_cpa_spectrum(spa_length, xticks, xlabel, wlist, Akw)
-
 
 RUNNERS = {
     CalcMode.BAND: run_band,
@@ -1213,7 +1185,6 @@ RUNNERS = {
     CalcMode.NMR_SC: run_nmr_sc,
 }
 assert set(RUNNERS) == set(CalcMode), "every CalcMode needs a run_* function"
-
 
 def setup() -> Setup:
     """Validate the header, read the model and derive everything the run_* functions share."""

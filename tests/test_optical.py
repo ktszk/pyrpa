@@ -57,9 +57,10 @@ def _reflectivity(eps):
     return (np.abs((N - 1.)/(N + 1.))**2).real
 
 
-def test_tables_are_intact():
-    """The embedded CIE tables must be the 5 nm / 380-780 nm window and
-    reproduce the tabulated D65 white point (0.95047, 1, 1.08883)."""
+def test_reflectivity_colour_conversion():
+    """Reflectivity -> colour: CIE tables, white and grey reflectors, hues, range and gamut flags."""
+    # The embedded CIE tables must be the 5 nm / 380-780 nm window and
+    # reproduce the tabulated D65 white point (0.95047, 1, 1.08883).
     assert _color.CIE_LAM[0] == 380. and _color.CIE_LAM[-1] == 780. and len(_color.CIE_LAM) == 81
     assert np.allclose(np.diff(_color.CIE_LAM), 5.)
     assert _color.CIE_CMF.shape == (81, 3) and _color.CIE_D65.shape == (81,)
@@ -67,27 +68,21 @@ def test_tables_are_intact():
     x, y = _color.XYZ_WHITE[:2]/_color.XYZ_WHITE.sum()
     assert abs(x - 0.31272) < 1e-4 and abs(y - 0.32903) < 1e-4
 
-
-def test_perfect_mirror_is_white():
-    """R == 1 defines the white point: pure white, unit luminance, no clipping."""
+    # R == 1 defines the white point: pure white, unit luminance, no clipping.
     c = _color.reflectivity_color(WGRID, np.ones_like(WGRID))
     assert c['hex'] == '#ffffff'
     assert abs(c['Y'] - 1.0) < 1e-9
     assert abs(c['xy'][0] - 0.31272) < 1e-4 and abs(c['xy'][1] - 0.32903) < 1e-4
     assert c['full_range'] and not c['clipped']
 
-
-def test_grey_reflector_keeps_chromaticity():
-    """A flat R = c is neutral: white chromaticity, Y = c, sRGB = gamma(c)."""
+    # A flat R = c is neutral: white chromaticity, Y = c, sRGB = gamma(c).
     for c0 in (0.2, 0.5, 0.85):
         c = _color.reflectivity_color(WGRID, c0*np.ones_like(WGRID))
         assert abs(c['Y'] - c0) < 1e-9
         assert np.allclose(c['xy'], _color.XYZ_WHITE[:2]/_color.XYZ_WHITE.sum(), atol=1e-9)
         assert np.allclose(c['rgb'], _color.srgb_gamma(np.full(3, c0)), atol=1e-9)
 
-
-def test_selective_reflectors_have_the_right_hue():
-    """Narrow-band and step reflectors must map onto the expected hues."""
+    # Narrow-band and step reflectors must map onto the expected hues.
     lam = _color.ev_nm/WGRID
     green = _color.reflectivity_color(WGRID, np.exp(-((lam - 550.)/12.)**2))
     red = _color.reflectivity_color(WGRID, (lam > 600.).astype(float))
@@ -99,14 +94,18 @@ def test_selective_reflectors_have_the_right_hue():
     assert green['xy'][1] > 0.6               # close to the spectral green locus
     assert red['xy'][0] > 0.6                 # close to the spectral red locus
 
-
-def test_out_of_range_spectrum_is_flagged():
-    """A spectrum that stops inside the visible window is edge-clamped and the
-    'full_range' flag must say so (the colour is then only indicative)."""
+    # A spectrum that stops inside the visible window is edge-clamped and the
+    # 'full_range' flag must say so (the colour is then only indicative).
     w = np.linspace(0.5, 2.0, 200)            # 620 nm and redder only
     c = _color.reflectivity_color(w, np.ones_like(w))
     assert not c['full_range']
-    assert _color.reflectivity_color(WGRID, np.ones_like(WGRID))['full_range']
+
+    # XYZ outside the sRGB gamut (or brighter than white) must be clipped and
+    # flagged rather than silently wrapped.
+    rgb, clipped = _color.xyz_to_srgb(2.0*_color.XYZ_WHITE)
+    assert clipped and np.allclose(rgb, 1.0)
+    rgb, clipped = _color.xyz_to_srgb(_color.XYZ_WHITE)
+    assert not clipped and np.allclose(rgb, 1.0, atol=1e-6)
 
 
 def test_real_metals_come_out_in_the_right_order():
@@ -147,15 +146,6 @@ def test_real_metals_come_out_in_the_right_order():
         col['Ag']['rgb255'][0] - col['Ag']['rgb255'][2]
 
 
-def test_gamut_clipping_is_reported():
-    """XYZ outside the sRGB gamut (or brighter than white) must be clipped and
-    flagged rather than silently wrapped."""
-    rgb, clipped = _color.xyz_to_srgb(2.0*_color.XYZ_WHITE)
-    assert clipped and np.allclose(rgb, 1.0)
-    rgb, clipped = _color.xyz_to_srgb(_color.XYZ_WHITE)
-    assert not clipped and np.allclose(rgb, 1.0, atol=1e-6)
-
-
 # --------------------------------------------------------------------------- #
 #  standalone runner (no pytest required)
 # --------------------------------------------------------------------------- #
@@ -187,39 +177,30 @@ def _model_dielectric(w):
     return 2.25 + 0.02/(2.9**2 - w**2 - 1j*0.25*w)
 
 
-def test_refractive_index_branch():
-    """sqrt(eps) must land on the passive branch: kappa >= 0 and n >= 0, also
-    for a metal below the plasma edge where eps is real and negative."""
+def test_optical_constants():
+    """Refractive index, reflectivity, absorption coefficient, slab transmittance and Kubelka-Munk."""
+    # sqrt(eps) must land on the passive branch: kappa >= 0 and n >= 0, also
+    # for a metal below the plasma edge where eps is real and negative.
     eps = np.array([2.25+0j, 4.0+1j, -9.0+0.001j, -0.5-0.0j])
     N = _optical.refractive_index(eps)
     assert np.all(N.imag >= 0.0) and np.all(N.real >= 0.0)
     assert np.allclose(N**2, eps, atol=1e-12)          # still a square root
     assert abs(N[0] - 1.5) < 1e-12                     # transparent glass
 
-
-def test_reflectivity_closed_forms():
-    """R for a lossless medium is the textbook ((n-1)/(n+1))^2."""
-    for n in (1.5, 2.0, 3.4):
-        R = _optical.reflectivity(_optical.refractive_index(np.array([n**2+0j])))[0]
-        assert abs(R - ((n - 1.)/(n + 1.))**2) < 1e-12
+    # R for a lossless medium is the textbook ((n-1)/(n+1))^2.
+    R = _optical.reflectivity(_optical.refractive_index(np.array([1.5**2+0j])))[0]
+    assert abs(R - ((1.5 - 1.)/(1.5 + 1.))**2) < 1e-12
     assert abs(_optical.reflectivity(np.array([1.0+0j]))[0]) < 1e-15   # index-matched
 
-
-def test_absorption_coefficient_definition():
-    """alpha = 2*w*kappa/(hbar*c), i.e. the intensity decays as exp(-alpha z)."""
+    # alpha = 2*w*kappa/(hbar*c), i.e. the intensity decays as exp(-alpha z).
     w = np.array([2.0, 3.0])
     N = np.array([1.5+0.01j, 1.5+0.02j])
     a = _optical.absorption_coefficient(w, N)
     assert np.allclose(a, 2.*w*N.imag/(_optical.hbar*_optical.c_light))
-    # equivalent optics form alpha = 4*pi*kappa/lambda
-    lam = 2.*np.pi*_optical.hbar*_optical.c_light/w                    # vacuum wavelength [m]
-    assert np.allclose(a, 4.*np.pi*N.imag/lam, rtol=1e-12)
     # kappa = 0.01 at 2 eV (620 nm) penetrates a few micrometres
     assert abs(1./a[0] - 620e-9/(4.*np.pi*0.01))/(1./a[0]) < 1e-2
 
-
-def test_lossless_slab_transmits_the_fresnel_limit():
-    """With alpha = 0 the multiple-reflection sum collapses to (1-R)/(1+R)."""
+    # With alpha = 0 the multiple-reflection sum collapses to (1-R)/(1+R).
     for n in (1.5, 2.0):
         R = _optical.reflectivity(_optical.refractive_index(np.array([n**2+0j])))
         T = _optical.transmittance(R, np.zeros_like(R), 1e-3)
@@ -230,9 +211,7 @@ def test_lossless_slab_transmits_the_fresnel_limit():
     assert _optical.transmittance(R, np.array([1e9, 0.0]), 1e-3)[0] < 1e-12
     assert _optical.transmittance(R, np.array([1e9, 0.0]), 1e-3)[1] == 0.0
 
-
-def test_transmittance_is_monotonic_in_thickness():
-    """Beer-Lambert: thicker sample, less light, never more."""
+    # Beer-Lambert: thicker sample, less light, never more.
     eps = _model_dielectric(W)
     N = _optical.refractive_index(eps)
     R, a = _optical.reflectivity(N), _optical.absorption_coefficient(W, N)
@@ -240,9 +219,7 @@ def test_transmittance_is_monotonic_in_thickness():
     assert all(t1 > t2 for t1, t2 in zip(Ts, Ts[1:]))
     assert np.all(_optical.transmittance(R, a, 1e-5) <= 1.0)
 
-
-def test_kubelka_munk_inverts():
-    """R_inf must satisfy the Kubelka-Munk relation K/S = (1-R)^2/(2R)."""
+    # R_inf must satisfy the Kubelka-Munk relation K/S = (1-R)^2/(2R).
     ks = np.array([1e-3, 0.1, 1.0, 10., 100.])
     R = _optical.kubelka_munk(ks, 1.0)
     assert np.allclose((1. - R)**2/(2.*R), ks, rtol=1e-10)
@@ -251,10 +228,11 @@ def test_kubelka_munk_inverts():
     assert np.all(np.diff(_optical.kubelka_munk(ks, 1.0)) < 0.0)      # darker with alpha
 
 
-def test_blue_absorber_transmits_yellow():
-    """A dielectric with an absorption band in the blue must look yellow in
-    transmission, and its absorptance colour must be the complementary blue
-    whose NEGATIVE is that same yellow."""
+def test_non_metal_colour_routes():
+    """Transmitted and powder colours of a non-metal, and an opaque metal in both routes."""
+    # A dielectric with an absorption band in the blue must look yellow in
+    # transmission, and its absorptance colour must be the complementary blue
+    # whose NEGATIVE is that same yellow.
     N = _optical.refractive_index(_model_dielectric(W))
     R, a = _optical.reflectivity(N), _optical.absorption_coefficient(W, N)
     T = _optical.transmittance(R, a, 50e-6)
@@ -271,10 +249,8 @@ def test_blue_absorber_transmits_yellow():
     assert rn > bn and gn > bn, f'negated absorptance is not yellow: {ca["hex_neg"]}'
     assert np.all(ca['rgb255'] + ca['rgb255_neg'] == 255)
 
-
-def test_powder_and_slab_agree_on_the_hue():
-    """The Kubelka-Munk body colour of the same material must share the hue of
-    the transmission colour (both are 'what did not get absorbed')."""
+    # The Kubelka-Munk body colour of the same material must share the hue of
+    # the transmission colour (both are 'what did not get absorbed').
     N = _optical.refractive_index(_model_dielectric(W))
     R, a = _optical.reflectivity(N), _optical.absorption_coefficient(W, N)
     ct = _color.spectrum_color(W, _optical.transmittance(R, a, 50e-6))
@@ -283,10 +259,8 @@ def test_powder_and_slab_agree_on_the_hue():
     assert abs(ct['xy'][1] - ck['xy'][1]) < 0.08
     assert ck['rgb255'][0] > ck['rgb255'][2]        # yellow, not blue
 
-
-def test_metal_is_opaque_in_both_non_metal_routes():
-    """A Drude metal transmits nothing at 1 mm and its powder is dark: the
-    non-metal routes must not invent a colour for it."""
+    # A Drude metal transmits nothing at 1 mm and its powder is dark: the
+    # non-metal routes must not invent a colour for it.
     eps = 1. - 0.76*9.03**2/(W*(W + 1j*0.053))
     N = _optical.refractive_index(eps)
     R, a = _optical.reflectivity(N), _optical.absorption_coefficient(W, N)

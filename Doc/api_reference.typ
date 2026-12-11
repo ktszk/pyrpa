@@ -63,7 +63,7 @@
 #fn("output_gap_function(invk, kmap, gap, uni, plist, gap_sym, Nx, soc, invs, slist, sw_orb, sw_extrapolate, temp, n_points, order, iperm)", "Convert the converged gap to the requested basis and write the kz=0 plane.")
 #fn("calc_flex(Nx, Ny, Nz, Nw, ham_r, S_r, rvec, mu, temp, olist, site, orb_dep, U, J, fill, sw_out_self, sw_in_self, Umat, Jmat, eps, pp, m_diis, sw_rescale, sw_tail, sigma_scale)", "Solve the FLEX self-energy loop (no SOC) and optionally export it.")
 #fn("calc_flex_soc(Nx, Ny, Nz, Nw, ham_r, S_r, rvec, mu, temp, olist, slist, invs, site, orb_dep, U, J, fill, sw_out_self, sw_in_self, Umat, Jmat, eps, pp, m_diis, sw_rescale, sigma_scale)", "Solve the FLEX self-energy loop WITH spin-orbit coupling.")
-#fn("calc_lin_eliashberg_eq(Nx, Ny, Nz, Nw, ham_r, S_r, rvec, chiolist, site, plist, mu, temp, gap_sym, sw_self, orb_dep, U, J, fill, sw_from_file, sw_out_self, sw_in_self, Umat, Jmat, eps, pp, m_diis, sw_rescale, sw_tail, sigma_scale, sw_gap_extrapolate, iperm, gap_extrap_points, gap_extrap_order, epa_pair_file, epa_pair_scale)", "Solve the linearized Eliashberg equation (no SOC) and report lambda.")
+#fn("calc_lin_eliashberg_eq(Nx, Ny, Nz, Nw, ham_r, S_r, rvec, chiolist, site, plist, mu, temp, gap_sym, sw_self, orb_dep, U, J, fill, sw_from_file, sw_out_self, sw_in_self, Umat, Jmat, eps, pp, m_diis, sw_rescale, sw_tail, sigma_scale, sw_gap_extrapolate, iperm, gap_extrap_points, gap_extrap_order, epa_pair_file, epa_pair_scale, c4_parity, avec, branch_op)", "Solve the linearized Eliashberg equation (no SOC) and report lambda.")
 #fn("calc_lin_eliash_soc(Nx, Ny, Nz, Nw, ham_r, S_r, rvec, mu, temp, chiolist, slist, plist, invs, site, orb_dep, U, J, fill, gap_sym, sw_self, sw_from_file, sw_out_self, sw_in_self, Umat, Jmat, eps, pp, m_diis, sw_rescale, sigma_scale, sw_gap_extrapolate, gap_extrap_points, gap_extrap_order)", "Solve the linearized Eliashberg equation WITH spin-orbit coupling.")
 #fn("calc_eliashberg_eq(Nx, Ny, Nz, Nw, ham_r, S_r, rvec, chiolist, site, plist, mu, temp, gap_sym, sw_self, orb_dep, U, J, fill, sw_from_file, sw_out_self, sw_in_self, Umat, Jmat, eps, pp, m_diis, sw_rescale, sw_check_only, sw_tail, sigma_scale, sw_gap_extrapolate, gap_extrap_points, gap_extrap_order, iperm)", "Solve the nonlinear Eliashberg equation (no SOC), seeded by the linearized solution.")
 #fn("spectrum_on_path(k_sets, kmesh, bvec, mu, ham_r, S_r, rvec, Emin, Emax, delta, Nw, temp, sw_self, sw_maxent, maxent_noise)", "Spectral function A(k,w) = -Im Tr[S(k) G(k,w+i delta)] along a symmetry line.")
@@ -182,7 +182,7 @@
 #fn("vortex_current_profile(jx, jy, xg, ntheta)", "Azimuthal (circulating) supercurrent j_phi(rho) from the 2D current field, averaged on circles of radius rho: j_phi = < -jx sin(phi) + jy cos(phi) >_phi.")
 #fn("calc_vortex_current(coupling, temp, wc, gap_sym, kb, Lxi, ngrid, nbeta)", "Driver: converge an isolated vortex and report its circulating charge supercurrent j_phi(rho) (arb. units), which vanishes at the core, peaks near a coherence length, and decays outward.")
 #fn("calc_vortex_maxwell(coupling, temp, wc, gap_sym, field, kappa, kb, Lxi, ngrid, nbeta, itemax_a)", "Circular-cell vortex with the SELF-CONSISTENT (finite-kappa Maxwell) vector potential A_theta(rho) -- the je 'A_renew' back-reaction.")
-#fn("solve_lattice_sc(coupling, temp, omega, gap_sym, field, lattice, Ng, nbeta, hvf, fs, kappa, Vw, Lchord, bdir, ds_xi, itemax, mix, eps, anderson, m_and, seed_profile, self_consistent_A, mixA, shape, theta0, h)", "Self-consistent complex order parameter Psi(r)=|Psi|(r) e^{i chi(r)} of a true periodic vortex lattice, je-style: formulation A (phase kept in Delta) with the analytic Abrikosov winding chi(r), closed by per-grid-point …")
+#fn("solve_lattice_sc(coupling, temp, omega, gap_sym, field, lattice, Ng, nbeta, hvf, fs, kappa, Vw, Lchord, bdir, ds_xi, itemax, mix, eps, anderson, m_and, seed_profile, self_consistent_A, mixA, shape, theta0, h, uniform_A)", "Self-consistent complex order parameter Psi(r)=|Psi|(r) e^{i chi(r)} of a true periodic vortex lattice, je-style: formulation A (phase kept in Delta) with the analytic Abrikosov winding chi(r), closed by per-grid-point …")
 #fn("lattice_dos_sc(state, gap_sym, wlist, delta, nbeta, hvf, fs, bdir, Lchord, ds_xi, theta0, h)", "Spatially-averaged DOS N(w)/N0 of the je-style self-consistent periodic vortex lattice (formulation A): the same per-grid-point anchored trajectories as solve_lattice_sc, now on the retarded axis (z=delta-i*w).")
 #fn("lattice_free_energy(state, coupling, temp, omega, gap_sym, nbeta, hvf, fs, bdir, Lchord, ds_xi, theta0, h, method, nq)", "Electronic (condensation) free energy of the converged formulation-A vortex lattice, in the quasiclassical Eilenberger functional of Ichioka-Machida (PRB 59, 8902; cond-mat/9704147 Eq. 10-12; cond-mat/0205012 Eq. …")
 #fn("calc_vortex_lattice_symmetry(coupling, temp, wc, gap_sym, field_list, kb, Ng, nbeta, fs, n_ratio, n_theta, ratio_range, h)", "Vortex-lattice SYMMETRY by minimizing the Eilenberger free energy (Ichioka-Machida functional) over the lattice geometry, the proper full-quasiclassical route (Nakai-Miranovic-Ichioka-Machida, PRL 89, 237004): for each …")
@@ -243,6 +243,7 @@
 #fn("get_bvec(avec)", "This function generates reciprocal lattice vector from primitive translation vector")
 #fn("gen_rlist(Nx, Ny, Nz)", "This function generates the list of r-vectors")
 #fn("gen_klist_with_kmap(Nx, Ny, Nz)", "This function generates the list of k-vectors")
+#fn("c4_kmap(kmap, Nx, Ny, Nz, avec, op)", "Full-BZ index of C4 k (rotation by +90 deg about the Cartesian z axis) for every point of the uniform k-mesh, for the C4 branch test of flibs.linearized_eliashberg (c4_parity).")
 #fn("gen_klist(Nx, Ny, Nz, sw_pp, kz)", "This function generates a k-point list meshed in Nx,Ny,Nz")
 #fn("mk_klist(k_list, N, bvec)", "This function generates k-point list for symmetry line")
 #fn("mk_qlist(k_set, Nx, Ny, Nz, bvec)", "This function generates q-point list for symmetry line")
@@ -251,6 +252,7 @@
 #fn("bz_faces(bvec, nshell)", "Faces of the 1st Brillouin zone, i.e. of the Wigner-Seitz cell of the reciprocal lattice, from the Voronoi cell of the origin.")
 #fn("bz_face_planes(bvec, nshell)", "Half-space representation of the 1st BZ: k is inside iff k.n_i <= d_i for every face i.")
 #fn("fold_to_bz(polys, bvec, nshell)", "Fold triangles sampled on the primitive reciprocal cell -- the parallelepiped k_frac in [-1/2,1/2]^3 -- into the 1st BZ, the Wigner-Seitz cell drawn by libs.plots.BZedge.")
+#fn("fold_to_bz_with_centers(polys, bvec, nshell)", "Same fold as fold_to_bz, also returning the center of each folded polygon.")
 
 === `plibs._maxent`
 
@@ -303,6 +305,7 @@
 #fn("phi_spectrum(mu, temp, klist, qlist, olist, eig, uni, Nw, Emax, idelta)", "Compute the pairing susceptibility phi spectrum along a q-path (anomalous susceptibility).")
 #fn("phi_q_point(q, eig, uni, Emax, Nw, mu, temp, klist, olist, idelta)", "Compute the pairing susceptibility phi at a single q-point across a frequency mesh.")
 #fn("phi_qmap(Nx, Ny, Ecut, mu, temp, klist, olist, eig, uni, idelta, sw_omega)", "Compute the pairing susceptibility phi map on the qx-qy plane at a fixed energy cutoff.")
+#fn("spin_lists(norb, slist, invs)", "Resolve SOC spin labels and their 1-based partners.")
 #fn("get_chi_orb_list(Norb, site_prof)", "Generate the orbital index pair list for susceptibility calculation from site profile.")
 #fn("expand_UJ_sites(Umat, Jmat, Norb, site_prof)", "Bring an orbital-dependent U/J pair into the Norb x Norb form the vertex routines index with the GLOBAL orbital number, replicating a per-site matrix on every site when one site worth of orbitals is given.")
 #fn("site_block_mask(Norb, site_prof)", "Boolean [Norb,Norb] mask of the orbital pairs living on one site, i.e. exactly the elements of Umat/Jmat the on-site interaction vertices read.")
@@ -341,6 +344,13 @@
 
 == `libs.flibs`
 
+=== `flibs._bz`
+
+#text(size: 9.5pt)[#"Native triangle classification and clipping for the Brillouin-zone fold."]
+
+#fn("classify(tris, shift, normals, dist, eps)", "Return -1 for rejected triangles, 0 for boundary candidates and 1 for interior triangles.")
+#fn("clip(tris, normals, dist, eps)", "Clip translated boundary triangles, retaining polygon order and their vertex means.")
+
 === `flibs._eilenberger`
 
 #fn("matrix_riccati_batch(om, Dpath, hvf, ds, h)", "2x2 spin-matrix quasiclassical g, f along one inhomogeneous trajectory, batched over frequencies (Fortran).")
@@ -350,7 +360,7 @@
 
 === `flibs._eliashberg`
 
-#fn("linearized_eliashberg(chi, Gk, uni, init_delta, Smat, Cmat, olist, plist, kmap, invk, Nx, Ny, Nz, temp, gap_sym, eps, itemax, arnoldi_m, iperm, vph, overlap)", "Solve the linearized Eliashberg gap equation (without SOC) to obtain the superconducting gap function.")
+#fn("linearized_eliashberg(chi, Gk, uni, init_delta, Smat, Cmat, olist, plist, kmap, invk, Nx, Ny, Nz, temp, gap_sym, eps, itemax, arnoldi_m, iperm, vph, overlap, c4_map, c4_parity)", "Solve the linearized Eliashberg gap equation (without SOC) to obtain the superconducting gap function.")
 #fn("linearized_eliashberg_soc(chi, Gk, uni, init_delta, Vmat, sgnsig, sgnsig2, plist, slist, olist, kmap, invk, invs, invschi, Nx, Ny, Nz, temp, gap_sym, eps, itemax, arnoldi_m, overlap)", "Solve the linearized Eliashberg gap equation with spin-orbit coupling (SOC).")
 #fn("get_vdelta_nosym(chi, Vmat, olist, slist, sw_dcsub)", "Turn chi0 (from get_chi0_nosym) into the interaction IN PLACE.")
 #fn("linearized_eliashberg_nosym(Vdelta, Gk, init_delta, Vmat, olist, kmap, Nx, Ny, Nz, temp, iQ, eps, itemax, arnoldi_m)", "Solve the linearized Eliashberg equation without any symmetry (no TRS/inversion, full BZ, spin-orbital basis) for pairs (k+Q,-k) with a fixed pair momentum Q on the k-mesh.")

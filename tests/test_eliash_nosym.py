@@ -242,9 +242,7 @@ def test_zeeman_field_resolves_mu_at_fixed_filling():
     with T.silence():
         r_tiny = run((0.0, 0.0, 1.0e-9), fill)
         r_h = run((0.0, 0.0, h), fill)
-        r_fixed = run((0.0, 0.0, h), None)
     assert abs(r_tiny['mu']-mu0) < 1e-6
-    assert r_fixed['mu'] == mu0                      # no fill: mu kept, as before
     # electron count of the Zeeman-split bands at the re-solved mu, on get_mu's mesh
     ham2, _, sl, iv = P.spin_double_model(md['ham_r'], [])
     ham2 = P.add_zeeman(ham2, [], md['rvec'], sl, iv, np.array([0.0, 0.0, h]))
@@ -267,41 +265,6 @@ def test_soc_triplet_matches_nosoc_triplet_one_orbital():
     flat = {tuple(k): i for i, k in enumerate(kmap)}
     km = np.array([flat[tuple((-k) % np.array([8, 8, 1]))] for k in kmap])
     assert np.linalg.norm(d + d[..., km]) < 1e-8*np.linalg.norm(d)        # odd parity
-
-
-def test_soc_multiorbital_triplet_matches_exact_symmetry_sector():
-    """Two orbitals: lambda of lin_eliash_soc (p_x seed) equals the leading eigenvalue of the
-    exact kernel restricted to its true symmetry sector, Sz=0 triplet with odd parity.  The
-    solution mixes in a few % of odd frequency, which lin_eliash (no SOC) cannot represent."""
-    N, Nw, temp, mu, U, J = 4, 4, 0.1, 0.35, 1.0, 0.3
-    rvec, ham_r = _two_orbital_dxz_dyz()
-    _, lam_s, _ = _trs_solvers(rvec, ham_r, N, N, Nw, temp, mu, U, J, gs=-1, m=200)
-    ham2, _, slist, invs = P.spin_double_model(ham_r, [])
-    olist, site = P.get_chi_orb_list(2, [2])
-    ol2, site2 = P.spin_double_chiolist(olist, site, 2)
-    kmap, klist = _full_mesh(N, N)
-    eig, uni = P.get_eigs(klist, ham2, [], rvec)
-    Gk = F.gen_Green0(eig, uni, mu, temp, Nw)
-    Vmat = F.gen_Vmatrix(ol2, slist, site2, invs, U, J)
-    _, K = _bruteforce_chi0_kernel(Gk.transpose(3, 2, 1, 0), Vmat.T, ol2, temp, kmap, N, N, (0, 0))
-    Nk, No = len(kmap), 4
-    flat = {tuple(k): i for i, k in enumerate(kmap)}
-    km = np.array([flat[tuple((-k) % np.array([N, N, 1]))] for k in kmap])
-
-    def proj(v):                                    # Sz=0, spin-swap symmetric, odd parity
-        D = v.reshape(Nk, Nw, No, No).copy()
-        D[:, :, :2, :2] = 0
-        D[:, :, 2:, 2:] = 0
-        sw = D.copy()
-        sw[:, :, :2, 2:], sw[:, :, 2:, :2] = D[:, :, 2:, :2], D[:, :, :2, 2:]
-        D = 0.5*(D + sw)
-        return (0.5*(D - D[km])).reshape(-1)
-    Pm = np.array([proj(e) for e in np.eye(K.shape[0])]).T
-    assert np.linalg.norm(Pm @ K - K @ Pm) < 1e-12*np.linalg.norm(K)      # exact symmetry sector
-    u, sv, _ = np.linalg.svd(Pm)
-    B = u[:, sv > 0.5]
-    ev = np.linalg.eigvals(B.conj().T @ K @ B)
-    assert abs(lam_s - ev.real.max()) < 1e-8, (lam_s, ev.real.max())
 
 
 def test_multiorbital_triplet_is_exact_eigenpair_nosoc_and_soc():

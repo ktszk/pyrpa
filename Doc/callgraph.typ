@@ -55,10 +55,10 @@ digraph {
   "plibs._bands" -> "plibs._lattice" [penwidth=2.50];
   "plibs._calc" -> "plibs._bands" [penwidth=2.00];
   "plibs._calc" -> "plibs._freq_grid" [penwidth=3.00];
-  "plibs._calc" -> "plibs._lattice" [penwidth=1.25];
+  "plibs._calc" -> "plibs._lattice" [penwidth=1.50];
   "plibs._calc" -> "plibs._maxent" [penwidth=1.00];
   "plibs._calc" -> "plibs._phonon_pairing" [penwidth=0.75];
-  "plibs._calc" -> "plibs._response" [penwidth=1.75];
+  "plibs._calc" -> "plibs._response" [penwidth=2.00];
   "plibs._calc" -> "plibs._wannier_io" [penwidth=2.00];
   "plibs._conductivity" -> "plibs._bands" [penwidth=2.25];
   "plibs._conductivity" -> "plibs._calc" [penwidth=1.25];
@@ -112,12 +112,14 @@ digraph {
     "plibs._eliash_nosym" [label="_eliash_nosym", shape=box, fillcolor="#dbe9f7"];
     "plibs._fermiology" [label="_fermiology", shape=box, fillcolor="#dbe9f7"];
     "plibs._freq_grid" [label="_freq_grid", shape=box, fillcolor="#dbe9f7"];
+    "plibs._lattice" [label="_lattice", shape=box, fillcolor="#dbe9f7"];
     "plibs._nmr" [label="_nmr", shape=box, fillcolor="#dbe9f7"];
     "plibs._phonon_pairing" [label="_phonon_pairing", shape=box, fillcolor="#dbe9f7"];
     "plibs._response" [label="_response", shape=box, fillcolor="#dbe9f7"];
     "plibs._wannier_io" [label="_wannier_io", shape=box, fillcolor="#dbe9f7"];
   }
   subgraph cluster_flibs { label="flibs"; fontname="Helvetica"; fontsize=10; color="#bbbbbb";
+    "flibs._bz" [label="_bz", shape=box, fillcolor="#dcf0dc"];
     "flibs._eilenberger" [label="_eilenberger", shape=box, fillcolor="#dcf0dc"];
     "flibs._eliashberg" [label="_eliashberg", shape=box, fillcolor="#dcf0dc"];
     "flibs._freq" [label="_freq", shape=box, fillcolor="#dcf0dc"];
@@ -133,6 +135,7 @@ digraph {
   subgraph cluster_fortran { label="libs/src (Fortran)"; fontname="Helvetica"; fontsize=10; color="#bbbbbb";
     "fortran.fUJ.f90" [label="fUJ.f90", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
     "fortran.f_eliash_nosym.f90" [label="f_eliash_nosym.f90", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
+    "fortran.fbz.f90" [label="fbz.f90", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
     "fortran.fchi.f90" [label="fchi.f90", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
     "fortran.fchi0withsoc.f90" [label="fchi0withsoc.f90", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
     "fortran.fchisc.f90" [label="fchisc.f90", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
@@ -150,6 +153,7 @@ digraph {
     "fortran.fself.f90" [label="fself.f90", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
     "fortran.fselfwithsoc.f90" [label="fselfwithsoc.f90", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
   }
+  "flibs._bz" -> "fortran.fbz.f90" [penwidth=1.00];
   "flibs._eilenberger" -> "fortran.feilenberger.f90" [penwidth=1.50];
   "flibs._eliashberg" -> "flibs._green" [penwidth=1.25];
   "flibs._eliashberg" -> "fortran.f_eliash_nosym.f90" [penwidth=1.25];
@@ -204,6 +208,7 @@ digraph {
   "plibs._eliash_nosym" -> "flibs._susceptibility" [penwidth=0.75];
   "plibs._fermiology" -> "flibs._hamiltonian" [penwidth=0.75];
   "plibs._freq_grid" -> "flibs._freq" [penwidth=1.00];
+  "plibs._lattice" -> "flibs._bz" [penwidth=1.00];
   "plibs._nmr" -> "flibs._hamiltonian" [penwidth=1.25];
   "plibs._nmr" -> "flibs._susceptibility" [penwidth=0.75];
   "plibs._phonon_pairing" -> "flibs._interaction" [penwidth=0.75];
@@ -225,20 +230,37 @@ digraph {
   "main.main.run_band" [label="run_band\nmain.py", shape=box, style=filled, fillcolor="#e8e8e8"];
   "plibs._lattice.mk_klist" [label="mk_klist\nplibs._lattice", shape=box, style=filled, fillcolor="#dbe9f7"];
   "plibs._bands.get_eigs" [label="get_eigs\nplibs._bands", shape=box, style=filled, fillcolor="#dbe9f7"];
+  "flibs._hamiltonian.get_veloc" [label="get_veloc\nflibs._hamiltonian", shape=box, style=filled, fillcolor="#dcf0dc"];
   "flibs._hamiltonian.gen_ham_overlap" [label="gen_ham_overlap\nflibs._hamiltonian", shape=box, style=filled, fillcolor="#dcf0dc"];
   "flibs._hamiltonian.get_eig" [label="get_eig\nflibs._hamiltonian", shape=box, style=filled, fillcolor="#dcf0dc"];
+  "flibs._hamiltonian.get_vlm0" [label="get_vlm0\nflibs._hamiltonian", shape=box, style=filled, fillcolor="#dcf0dc"];
+  "flibs._hamiltonian.get_vk" [label="get_vk\nflibs._hamiltonian", shape=box, style=filled, fillcolor="#dcf0dc"];
+  "flibs._hamiltonian._get_sk0" [label="_get_sk0\nflibs._hamiltonian", shape=box, style=filled, fillcolor="#dcf0dc"];
   "flibs._hamiltonian.gen_ham" [label="gen_ham\nflibs._hamiltonian", shape=box, style=filled, fillcolor="#dcf0dc"];
   "fortran.get_eig" [label="get_eig\n[fmod.f90]", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
   "fortran.get_eig_mlo" [label="get_eig_mlo\n[fmod.f90]", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
+  "fortran.get_vlm0" [label="get_vlm0\n[fmod.f90]", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
+  "flibs._hamiltonian._fortran_mrot" [label="_fortran_mrot\nflibs._hamiltonian", shape=box, style=filled, fillcolor="#dcf0dc"];
+  "fortran.get_veloc" [label="get_veloc\n[fmod.f90]", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
+  "fortran.get_veloc_mlo" [label="get_veloc_mlo\n[fmod.f90]", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
   "fortran.gen_ham" [label="gen_ham\n[fmod.f90]", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
   "main.option=0 BAND" -> "main.main.run_band";
   "main.main.run_band" -> "plibs._lattice.mk_klist";
   "main.main.run_band" -> "plibs._bands.get_eigs";
+  "main.main.run_band" -> "flibs._hamiltonian.get_veloc";
   "plibs._bands.get_eigs" -> "flibs._hamiltonian.gen_ham_overlap";
   "plibs._bands.get_eigs" -> "flibs._hamiltonian.get_eig";
+  "flibs._hamiltonian.get_veloc" -> "flibs._hamiltonian.get_vlm0";
+  "flibs._hamiltonian.get_veloc" -> "flibs._hamiltonian.get_vk";
+  "flibs._hamiltonian.get_veloc" -> "flibs._hamiltonian._get_sk0";
   "flibs._hamiltonian.gen_ham_overlap" -> "flibs._hamiltonian.gen_ham";
   "flibs._hamiltonian.get_eig" -> "fortran.get_eig";
   "flibs._hamiltonian.get_eig" -> "fortran.get_eig_mlo";
+  "flibs._hamiltonian.get_vlm0" -> "fortran.get_vlm0";
+  "flibs._hamiltonian.get_vk" -> "flibs._hamiltonian._fortran_mrot";
+  "flibs._hamiltonian.get_vk" -> "fortran.get_veloc";
+  "flibs._hamiltonian.get_vk" -> "fortran.get_veloc_mlo";
+  "flibs._hamiltonian._get_sk0" -> "flibs._hamiltonian.get_vlm0";
   "flibs._hamiltonian.gen_ham" -> "fortran.gen_ham";
 }
 ``````))
@@ -382,19 +404,22 @@ digraph {
   "main.main.set_eil_gauge" [label="set_eil_gauge\nmain.py", shape=box, style=filled, fillcolor="#e8e8e8"];
   "plibs._lattice.gen_klist" [label="gen_klist\nplibs._lattice", shape=box, style=filled, fillcolor="#dbe9f7"];
   "plibs._bands.get_eigs" [label="get_eigs\nplibs._bands", shape=box, style=filled, fillcolor="#dbe9f7"];
-  "plibs._lattice.fold_to_bz" [label="fold_to_bz\nplibs._lattice", shape=box, style=filled, fillcolor="#dbe9f7"];
+  "plibs._lattice.fold_to_bz_with_centers" [label="fold_to_bz_with_centers\nplibs._lattice", shape=box, style=filled, fillcolor="#dbe9f7"];
   "plibs._eilenberger.gap_orbital_from_wannier" [label="gap_orbital_from_wannier\nplibs._eilenberger", shape=box, style=filled, fillcolor="#dbe9f7"];
   "plibs._eilenberger.spin_pair_map" [label="spin_pair_map\nplibs._eilenberger", shape=box, style=filled, fillcolor="#dbe9f7"];
   "flibs._hamiltonian.gen_ham_overlap" [label="gen_ham_overlap\nflibs._hamiltonian", shape=box, style=filled, fillcolor="#dcf0dc"];
   "flibs._hamiltonian.get_eig" [label="get_eig\nflibs._hamiltonian", shape=box, style=filled, fillcolor="#dcf0dc"];
   "plibs._lattice.bz_face_planes" [label="bz_face_planes\nplibs._lattice", shape=box, style=filled, fillcolor="#dbe9f7"];
+  "flibs._bz.classify" [label="classify\nflibs._bz", shape=box, style=filled, fillcolor="#dcf0dc"];
   "plibs._lattice.bz_faces" [label="bz_faces\nplibs._lattice", shape=box, style=filled, fillcolor="#dbe9f7"];
-  "plibs._lattice._clip_half_space" [label="_clip_half_space\nplibs._lattice", shape=box, style=filled, fillcolor="#dbe9f7"];
+  "flibs._bz.clip" [label="clip\nflibs._bz", shape=box, style=filled, fillcolor="#dcf0dc"];
   "plibs._wannier_io.gap_orb_ab" [label="gap_orb_ab\nplibs._wannier_io", shape=box, style=filled, fillcolor="#dbe9f7"];
   "flibs._hamiltonian.gen_ham" [label="gen_ham\nflibs._hamiltonian", shape=box, style=filled, fillcolor="#dcf0dc"];
   "fortran.get_eig" [label="get_eig\n[fmod.f90]", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
   "fortran.get_eig_mlo" [label="get_eig_mlo\n[fmod.f90]", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
+  "fortran.bz_classify" [label="bz_classify\n[fbz.f90]", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
   "plibs._lattice._order_bz_polygon" [label="_order_bz_polygon\nplibs._lattice", shape=box, style=filled, fillcolor="#dbe9f7"];
+  "fortran.bz_clip" [label="bz_clip\n[fbz.f90]", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
   "flibs._hamiltonian.gen_ham__more" [label="…", shape=plaintext];
   "flibs._hamiltonian.gen_ham" -> "flibs._hamiltonian.gen_ham__more" [style=dashed];
   "main.option=3 FERMI_3D" -> "main.main.run_fermi_3d";
@@ -403,19 +428,22 @@ digraph {
   "main.main.run_fermi_3d" -> "main.main.set_eil_gauge";
   "plibs._bands.gen_3d_surf_points" -> "plibs._lattice.gen_klist";
   "plibs._bands.gen_3d_surf_points" -> "plibs._bands.get_eigs";
-  "plibs._bands.gen_3d_surf_points" -> "plibs._lattice.fold_to_bz";
+  "plibs._bands.gen_3d_surf_points" -> "plibs._lattice.fold_to_bz_with_centers";
   "main.main.eil_gap_orbital_matrix" -> "plibs._eilenberger.gap_orbital_from_wannier";
   "main.main.set_eil_gauge" -> "plibs._eilenberger.spin_pair_map";
   "plibs._bands.get_eigs" -> "flibs._hamiltonian.gen_ham_overlap";
   "plibs._bands.get_eigs" -> "flibs._hamiltonian.get_eig";
-  "plibs._lattice.fold_to_bz" -> "plibs._lattice.bz_face_planes";
-  "plibs._lattice.fold_to_bz" -> "plibs._lattice.bz_faces";
-  "plibs._lattice.fold_to_bz" -> "plibs._lattice._clip_half_space";
+  "plibs._lattice.fold_to_bz_with_centers" -> "plibs._lattice.bz_face_planes";
+  "plibs._lattice.fold_to_bz_with_centers" -> "flibs._bz.classify";
+  "plibs._lattice.fold_to_bz_with_centers" -> "plibs._lattice.bz_faces";
+  "plibs._lattice.fold_to_bz_with_centers" -> "flibs._bz.clip";
   "plibs._eilenberger.gap_orbital_from_wannier" -> "plibs._wannier_io.gap_orb_ab";
   "flibs._hamiltonian.gen_ham_overlap" -> "flibs._hamiltonian.gen_ham";
   "flibs._hamiltonian.get_eig" -> "fortran.get_eig";
   "flibs._hamiltonian.get_eig" -> "fortran.get_eig_mlo";
+  "flibs._bz.classify" -> "fortran.bz_classify";
   "plibs._lattice.bz_faces" -> "plibs._lattice._order_bz_polygon";
+  "flibs._bz.clip" -> "fortran.bz_clip";
 }
 ``````))
 
@@ -439,6 +467,7 @@ digraph {
   "flibs._hamiltonian.get_eig" [label="get_eig\nflibs._hamiltonian", shape=box, style=filled, fillcolor="#dcf0dc"];
   "flibs._hamiltonian.gen_ham" [label="gen_ham\nflibs._hamiltonian", shape=box, style=filled, fillcolor="#dcf0dc"];
   "fortran.gen_tr_greenw_0" [label="gen_tr_greenw_0\n[fmod.f90]", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
+  "flibs._green._sigma_nw" [label="_sigma_nw\nflibs._green", shape=box, style=filled, fillcolor="#dcf0dc"];
   "fortran.getinv_" [label="getinv_\n[fself.f90]", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
   "fortran.gen_green_inv_" [label="gen_green_inv_\n[fself.f90]", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
   "flibs._green._overlap_arg" [label="_overlap_arg\nflibs._green", shape=box, style=filled, fillcolor="#dcf0dc"];
@@ -463,6 +492,7 @@ digraph {
   "plibs._bands.get_eigs" -> "flibs._hamiltonian.get_eig";
   "flibs._hamiltonian.gen_ham_overlap" -> "flibs._hamiltonian.gen_ham";
   "flibs._green.gen_tr_Greenw_0" -> "fortran.gen_tr_greenw_0";
+  "flibs._green.gen_green" -> "flibs._green._sigma_nw";
   "flibs._green.gen_green" -> "fortran.getinv_";
   "flibs._green.gen_green" -> "fortran.gen_green_inv_";
   "flibs._green.gen_green" -> "flibs._green._overlap_arg";
@@ -1338,6 +1368,7 @@ digraph {
   "main.main.get_spin_lists" [label="get_spin_lists\nmain.py", shape=box, style=filled, fillcolor="#e8e8e8"];
   "plibs._calc.calc_flex_soc" [label="calc_flex_soc\nplibs._calc", shape=box, style=filled, fillcolor="#dbe9f7"];
   "plibs._calc.calc_flex" [label="calc_flex\nplibs._calc", shape=box, style=filled, fillcolor="#dbe9f7"];
+  "plibs._response.spin_lists" [label="spin_lists\nplibs._response", shape=box, style=filled, fillcolor="#dbe9f7"];
   "plibs._calc._prepare_kspace_state" [label="_prepare_kspace_state\nplibs._calc", shape=box, style=filled, fillcolor="#dbe9f7"];
   "plibs._calc._prepare_soc_interaction" [label="_prepare_soc_interaction\nplibs._calc", shape=box, style=filled, fillcolor="#dbe9f7"];
   "plibs._calc._sigma_bin_flags" [label="_sigma_bin_flags\nplibs._calc", shape=box, style=filled, fillcolor="#dbe9f7"];
@@ -1372,7 +1403,6 @@ digraph {
   "fortran.get_vmat_soc_orb" [label="get_vmat_soc_orb\n[fUJ.f90]", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
   "plibs._calc._auto_regrid_sigma_seed" [label="_auto_regrid_sigma_seed\nplibs._calc", shape=box, style=filled, fillcolor="#dbe9f7"];
   "plibs._calc._sigma_bin_records" [label="_sigma_bin_records\nplibs._calc", shape=box, style=filled, fillcolor="#dbe9f7"];
-  "plibs._freq_grid._stored" [label="_stored\nplibs._freq_grid", shape=box, style=filled, fillcolor="#dbe9f7"];
   "flibs._hamiltonian.gen_ham__more" [label="…", shape=plaintext];
   "flibs._hamiltonian.gen_ham" -> "flibs._hamiltonian.gen_ham__more" [style=dashed];
   "flibs._hamiltonian.get_eig__more" [label="…", shape=plaintext];
@@ -1383,12 +1413,15 @@ digraph {
   "flibs._interaction.gen_SCmatrix_orb" -> "flibs._interaction.gen_SCmatrix_orb__more" [style=dashed];
   "plibs._calc._auto_regrid_sigma_seed__more" [label="…", shape=plaintext];
   "plibs._calc._auto_regrid_sigma_seed" -> "plibs._calc._auto_regrid_sigma_seed__more" [style=dashed];
+  "plibs._freq_grid.fermion_frequencies__more" [label="…", shape=plaintext];
+  "plibs._freq_grid.fermion_frequencies" -> "plibs._freq_grid.fermion_frequencies__more" [style=dashed];
   "plibs._freq_grid.to_uniform_fermion__more" [label="…", shape=plaintext];
   "plibs._freq_grid.to_uniform_fermion" -> "plibs._freq_grid.to_uniform_fermion__more" [style=dashed];
   "main.option=14 FLEX" -> "main.main.run_flex";
   "main.main.run_flex" -> "main.main.get_spin_lists";
   "main.main.run_flex" -> "plibs._calc.calc_flex_soc";
   "main.main.run_flex" -> "plibs._calc.calc_flex";
+  "main.main.get_spin_lists" -> "plibs._response.spin_lists";
   "plibs._calc.calc_flex_soc" -> "plibs._calc._prepare_kspace_state";
   "plibs._calc.calc_flex_soc" -> "plibs._calc._prepare_soc_interaction";
   "plibs._calc.calc_flex_soc" -> "plibs._calc._sigma_bin_flags";
@@ -1430,9 +1463,7 @@ digraph {
   "flibs._interaction.gen_Vmatrix_orb" -> "fortran.get_vmat_soc_orb";
   "plibs._calc._check_sigma_seed" -> "plibs._calc._auto_regrid_sigma_seed";
   "plibs._calc._check_sigma_seed" -> "plibs._calc._sigma_bin_records";
-  "plibs._freq_grid.fermion_frequencies" -> "plibs._freq_grid._stored";
   "plibs._freq_grid.fermion_frequencies" -> "plibs._freq_grid.uniform_fermion_frequencies";
-  "plibs._freq_grid.to_uniform_fermion" -> "plibs._freq_grid._stored";
 }
 ``````))
 
@@ -1464,6 +1495,7 @@ digraph {
   "plibs._eliash_nosym._output_gap_nosym" [label="_output_gap_nosym\nplibs._eliash_nosym", shape=box, style=filled, fillcolor="#dbe9f7"];
   "plibs._bands.get_emesh" [label="get_emesh\nplibs._bands", shape=box, style=filled, fillcolor="#dbe9f7"];
   "plibs._bands.calc_mu" [label="calc_mu\nplibs._bands", shape=box, style=filled, fillcolor="#dbe9f7"];
+  "plibs._response.spin_lists" [label="spin_lists\nplibs._response", shape=box, style=filled, fillcolor="#dbe9f7"];
   "plibs._calc._prepare_kspace_state" [label="_prepare_kspace_state\nplibs._calc", shape=box, style=filled, fillcolor="#dbe9f7"];
   "plibs._calc._prepare_soc_interaction" [label="_prepare_soc_interaction\nplibs._calc", shape=box, style=filled, fillcolor="#dbe9f7"];
   "plibs._calc._prepare_green_state_soc" [label="_prepare_green_state_soc\nplibs._calc", shape=box, style=filled, fillcolor="#dbe9f7"];
@@ -1475,16 +1507,13 @@ digraph {
   "plibs._calc.output_gap_function" [label="output_gap_function\nplibs._calc", shape=box, style=filled, fillcolor="#dbe9f7"];
   "plibs._calc._save_gap" [label="_save_gap\nplibs._calc", shape=box, style=filled, fillcolor="#dbe9f7"];
   "plibs._wannier_io.output_gap_wannier" [label="output_gap_wannier\nplibs._wannier_io", shape=box, style=filled, fillcolor="#dbe9f7"];
+  "plibs._calc._save_sigma" [label="_save_sigma\nplibs._calc", shape=box, style=filled, fillcolor="#dbe9f7"];
   "plibs._calc._prepare_normal_interaction" [label="_prepare_normal_interaction\nplibs._calc", shape=box, style=filled, fillcolor="#dbe9f7"];
   "plibs._calc._prepare_green_state_normal" [label="_prepare_green_state_normal\nplibs._calc", shape=box, style=filled, fillcolor="#dbe9f7"];
   "plibs._calc._get_chi0_normal" [label="_get_chi0_normal\nplibs._calc", shape=box, style=filled, fillcolor="#dbe9f7"];
   "flibs._susceptibility.get_chis_chic" [label="get_chis_chic\nflibs._susceptibility", shape=box, style=filled, fillcolor="#dcf0dc"];
-  "flibs._eliashberg.linearized_eliashberg" [label="linearized_eliashberg\nflibs._eliashberg", shape=box, style=filled, fillcolor="#dcf0dc"];
-  "plibs._phonon_pairing.epa_pairing_vertex" [label="epa_pairing_vertex\nplibs._phonon_pairing", shape=box, style=filled, fillcolor="#dbe9f7"];
   "flibs._eliashberg.get_vdelta_nosym__more" [label="…", shape=plaintext];
   "flibs._eliashberg.get_vdelta_nosym" -> "flibs._eliashberg.get_vdelta_nosym__more" [style=dashed];
-  "flibs._eliashberg.linearized_eliashberg__more" [label="…", shape=plaintext];
-  "flibs._eliashberg.linearized_eliashberg" -> "flibs._eliashberg.linearized_eliashberg__more" [style=dashed];
   "flibs._eliashberg.linearized_eliashberg_nosym__more" [label="…", shape=plaintext];
   "flibs._eliashberg.linearized_eliashberg_nosym" -> "flibs._eliashberg.linearized_eliashberg_nosym__more" [style=dashed];
   "flibs._eliashberg.linearized_eliashberg_soc__more" [label="…", shape=plaintext];
@@ -1525,12 +1554,14 @@ digraph {
   "plibs._calc._prepare_normal_interaction" -> "plibs._calc._prepare_normal_interaction__more" [style=dashed];
   "plibs._calc._save_gap__more" [label="…", shape=plaintext];
   "plibs._calc._save_gap" -> "plibs._calc._save_gap__more" [style=dashed];
+  "plibs._calc._save_sigma__more" [label="…", shape=plaintext];
+  "plibs._calc._save_sigma" -> "plibs._calc._save_sigma__more" [style=dashed];
+  "plibs._calc.calc_lin_eliashberg_eq__more" [label="…", shape=plaintext];
+  "plibs._calc.calc_lin_eliashberg_eq" -> "plibs._calc.calc_lin_eliashberg_eq__more" [style=dashed];
   "plibs._calc.output_gap_function__more" [label="…", shape=plaintext];
   "plibs._calc.output_gap_function" -> "plibs._calc.output_gap_function__more" [style=dashed];
   "plibs._eliash_nosym._output_gap_nosym__more" [label="…", shape=plaintext];
   "plibs._eliash_nosym._output_gap_nosym" -> "plibs._eliash_nosym._output_gap_nosym__more" [style=dashed];
-  "plibs._phonon_pairing.epa_pairing_vertex__more" [label="…", shape=plaintext];
-  "plibs._phonon_pairing.epa_pairing_vertex" -> "plibs._phonon_pairing.epa_pairing_vertex__more" [style=dashed];
   "plibs._response.get_initial_gap__more" [label="…", shape=plaintext];
   "plibs._response.get_initial_gap" -> "plibs._response.get_initial_gap__more" [style=dashed];
   "plibs._wannier_io.output_gap_wannier__more" [label="…", shape=plaintext];
@@ -1557,6 +1588,7 @@ digraph {
   "plibs._eliash_nosym.calc_lin_eliash_nosym" -> "plibs._eliash_nosym._output_gap_nosym";
   "plibs._eliash_nosym.calc_lin_eliash_nosym" -> "plibs._bands.get_emesh";
   "plibs._eliash_nosym.calc_lin_eliash_nosym" -> "plibs._bands.calc_mu";
+  "main.main.get_spin_lists" -> "plibs._response.spin_lists";
   "plibs._calc.calc_lin_eliash_soc" -> "plibs._calc._prepare_kspace_state";
   "plibs._calc.calc_lin_eliash_soc" -> "plibs._calc._prepare_soc_interaction";
   "plibs._calc.calc_lin_eliash_soc" -> "plibs._calc._prepare_green_state_soc";
@@ -1568,6 +1600,7 @@ digraph {
   "plibs._calc.calc_lin_eliash_soc" -> "plibs._calc.output_gap_function";
   "plibs._calc.calc_lin_eliash_soc" -> "plibs._calc._save_gap";
   "plibs._calc.calc_lin_eliash_soc" -> "plibs._wannier_io.output_gap_wannier";
+  "plibs._calc.calc_lin_eliash_soc" -> "plibs._calc._save_sigma";
   "plibs._calc.calc_lin_eliashberg_eq" -> "plibs._calc._prepare_kspace_state";
   "plibs._calc.calc_lin_eliashberg_eq" -> "plibs._calc._prepare_normal_interaction";
   "plibs._calc.calc_lin_eliashberg_eq" -> "plibs._calc._prepare_green_state_normal";
@@ -1575,11 +1608,10 @@ digraph {
   "plibs._calc.calc_lin_eliashberg_eq" -> "plibs._calc._get_chi0_normal";
   "plibs._calc.calc_lin_eliashberg_eq" -> "flibs._susceptibility.get_chis_chic";
   "plibs._calc.calc_lin_eliashberg_eq" -> "flibs._susceptibility.get_eig_or_tr_chi";
-  "plibs._calc.calc_lin_eliashberg_eq" -> "flibs._eliashberg.linearized_eliashberg";
   "plibs._calc.calc_lin_eliashberg_eq" -> "plibs._calc.output_gap_function";
-  "plibs._calc.calc_lin_eliashberg_eq" -> "plibs._phonon_pairing.epa_pairing_vertex";
   "plibs._calc.calc_lin_eliashberg_eq" -> "plibs._calc._save_gap";
   "plibs._calc.calc_lin_eliashberg_eq" -> "plibs._wannier_io.output_gap_wannier";
+  "plibs._calc.calc_lin_eliashberg_eq" -> "plibs._calc._save_sigma";
   "plibs._eliash_nosym.nosym_initial_gap" -> "plibs._response.get_initial_gap";
   "plibs._bands.get_emesh" -> "plibs._bands.get_eigs";
   "plibs._calc._prepare_kspace_state" -> "flibs._hamiltonian.gen_irr_k_TRS";
@@ -1588,7 +1620,6 @@ digraph {
   "plibs._calc._prepare_soc_interaction" -> "flibs._interaction.gen_Vmatrix_orb";
   "plibs._calc._prepare_green_state_soc" -> "flibs._green.gen_Green0";
   "plibs._calc._prepare_green_state_normal" -> "flibs._green.gen_Green0";
-  "plibs._phonon_pairing.epa_pairing_vertex" -> "plibs._bands.get_emesh";
 }
 ``````))
 
@@ -1601,9 +1632,11 @@ digraph {
   "main.main.run_gap_function" [label="run_gap_function\nmain.py", shape=box, style=filled, fillcolor="#e8e8e8"];
   "main.main.get_spin_lists" [label="get_spin_lists\nmain.py", shape=box, style=filled, fillcolor="#e8e8e8"];
   "plibs._calc.output_Fk" [label="output_Fk\nplibs._calc", shape=box, style=filled, fillcolor="#dbe9f7"];
+  "plibs._response.spin_lists" [label="spin_lists\nplibs._response", shape=box, style=filled, fillcolor="#dbe9f7"];
   "flibs._hamiltonian.gen_irr_k_TRS" [label="gen_irr_k_TRS\nflibs._hamiltonian", shape=box, style=filled, fillcolor="#dcf0dc"];
   "plibs._bands.get_eigs" [label="get_eigs\nplibs._bands", shape=box, style=filled, fillcolor="#dbe9f7"];
   "flibs._hamiltonian.gen_ham_overlap" [label="gen_ham_overlap\nflibs._hamiltonian", shape=box, style=filled, fillcolor="#dcf0dc"];
+  "plibs._calc._load_gap" [label="_load_gap\nplibs._calc", shape=box, style=filled, fillcolor="#dbe9f7"];
   "plibs._freq_grid.fermion_frequencies" [label="fermion_frequencies\nplibs._freq_grid", shape=box, style=filled, fillcolor="#dbe9f7"];
   "plibs._calc._metric_green" [label="_metric_green\nplibs._calc", shape=box, style=filled, fillcolor="#dbe9f7"];
   "plibs._calc.output_gap_function" [label="output_gap_function\nplibs._calc", shape=box, style=filled, fillcolor="#dbe9f7"];
@@ -1613,19 +1646,20 @@ digraph {
   "flibs._eliashberg.gen_Fk_soc" [label="gen_Fk_soc\nflibs._eliashberg", shape=box, style=filled, fillcolor="#dcf0dc"];
   "flibs._eliashberg.gen_Fk" [label="gen_Fk\nflibs._eliashberg", shape=box, style=filled, fillcolor="#dcf0dc"];
   "plibs._freq_grid.active_freq_grid" [label="active_freq_grid\nplibs._freq_grid", shape=box, style=filled, fillcolor="#dbe9f7"];
-  "plibs._freq_grid.uniform_fermion_frequencies" [label="uniform_fermion_frequencies\nplibs._freq_grid", shape=box, style=filled, fillcolor="#dbe9f7"];
-  "plibs._calc._on_active_grid" [label="_on_active_grid\nplibs._calc", shape=box, style=filled, fillcolor="#dbe9f7"];
   "flibs._eliashberg.remap_gap" [label="remap_gap\nflibs._eliashberg", shape=box, style=filled, fillcolor="#dcf0dc"];
   "plibs._freq_grid.to_uniform_fermion" [label="to_uniform_fermion\nplibs._freq_grid", shape=box, style=filled, fillcolor="#dbe9f7"];
+  "plibs._freq_grid.uniform_fermion_frequencies" [label="uniform_fermion_frequencies\nplibs._freq_grid", shape=box, style=filled, fillcolor="#dbe9f7"];
   "plibs._maxent.maxent_trace_spectrum" [label="maxent_trace_spectrum\nplibs._maxent", shape=box, style=filled, fillcolor="#dbe9f7"];
   "flibs._green.pade_with_trace" [label="pade_with_trace\nflibs._green", shape=box, style=filled, fillcolor="#dcf0dc"];
   "fortran.generate_irr_kpoint_inv" [label="generate_irr_kpoint_inv\n[finv.f90]", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
   "flibs._hamiltonian.get_eig" [label="get_eig\nflibs._hamiltonian", shape=box, style=filled, fillcolor="#dcf0dc"];
   "flibs._hamiltonian.gen_ham" [label="gen_ham\nflibs._hamiltonian", shape=box, style=filled, fillcolor="#dcf0dc"];
+  "plibs._calc._on_active_grid" [label="_on_active_grid\nplibs._calc", shape=box, style=filled, fillcolor="#dbe9f7"];
   "plibs._freq_grid._stored" [label="_stored\nplibs._freq_grid", shape=box, style=filled, fillcolor="#dbe9f7"];
   "plibs._calc.gap_extrapolate_w0" [label="gap_extrapolate_w0\nplibs._calc", shape=box, style=filled, fillcolor="#dbe9f7"];
   "flibs._eliashberg.conv_delta_orb_to_band_soc" [label="conv_delta_orb_to_band_soc\nflibs._eliashberg", shape=box, style=filled, fillcolor="#dcf0dc"];
   "flibs._eliashberg.conv_delta_orb_to_band" [label="conv_delta_orb_to_band\nflibs._eliashberg", shape=box, style=filled, fillcolor="#dcf0dc"];
+  "flibs._green._sigma_nw" [label="_sigma_nw\nflibs._green", shape=box, style=filled, fillcolor="#dcf0dc"];
   "fortran.getinv_" [label="getinv_\n[fself.f90]", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
   "fortran.gen_green_inv_" [label="gen_green_inv_\n[fself.f90]", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
   "flibs._green._overlap_arg" [label="_overlap_arg\nflibs._green", shape=box, style=filled, fillcolor="#dcf0dc"];
@@ -1634,9 +1668,6 @@ digraph {
   "fortran.mkfk_trs_soc_" [label="mkfk_trs_soc_\n[feliashwithsoc.f90]", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
   "fortran.mkfk_trs_nsoc_" [label="mkfk_trs_nsoc_\n[feliash.f90]", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
   "fortran.remap_delta" [label="remap_delta\n[feliash.f90]", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
-  "plibs._freq_grid.ir_fit_fermion" [label="ir_fit_fermion\nplibs._freq_grid", shape=box, style=filled, fillcolor="#dbe9f7"];
-  "plibs._freq_grid.ir_eval_fermion" [label="ir_eval_fermion\nplibs._freq_grid", shape=box, style=filled, fillcolor="#dbe9f7"];
-  "plibs._maxent._ensure_np_trapz" [label="_ensure_np_trapz\nplibs._maxent", shape=box, style=filled, fillcolor="#dbe9f7"];
   "flibs._eliashberg.conv_delta_orb_to_band__more" [label="…", shape=plaintext];
   "flibs._eliashberg.conv_delta_orb_to_band" -> "flibs._eliashberg.conv_delta_orb_to_band__more" [style=dashed];
   "flibs._eliashberg.conv_delta_orb_to_band_soc__more" [label="…", shape=plaintext];
@@ -1647,31 +1678,39 @@ digraph {
   "flibs._hamiltonian.gen_ham" -> "flibs._hamiltonian.gen_ham__more" [style=dashed];
   "flibs._hamiltonian.get_eig__more" [label="…", shape=plaintext];
   "flibs._hamiltonian.get_eig" -> "flibs._hamiltonian.get_eig__more" [style=dashed];
+  "plibs._freq_grid.to_uniform_fermion__more" [label="…", shape=plaintext];
+  "plibs._freq_grid.to_uniform_fermion" -> "plibs._freq_grid.to_uniform_fermion__more" [style=dashed];
+  "plibs._maxent.maxent_trace_spectrum__more" [label="…", shape=plaintext];
+  "plibs._maxent.maxent_trace_spectrum" -> "plibs._maxent.maxent_trace_spectrum__more" [style=dashed];
   "main.option=16 GAP_FUNCTION" -> "main.main.run_gap_function";
   "main.main.run_gap_function" -> "main.main.get_spin_lists";
   "main.main.run_gap_function" -> "plibs._calc.output_Fk";
+  "main.main.get_spin_lists" -> "plibs._response.spin_lists";
   "plibs._calc.output_Fk" -> "flibs._hamiltonian.gen_irr_k_TRS";
   "plibs._calc.output_Fk" -> "plibs._bands.get_eigs";
   "plibs._calc.output_Fk" -> "flibs._hamiltonian.gen_ham_overlap";
+  "plibs._calc.output_Fk" -> "plibs._calc._load_gap";
   "plibs._calc.output_Fk" -> "plibs._freq_grid.fermion_frequencies";
   "plibs._calc.output_Fk" -> "plibs._calc._metric_green";
   "plibs._calc.output_Fk" -> "plibs._calc.output_gap_function";
   "plibs._calc.output_Fk" -> "plibs._calc._load_sigma_from_file";
   "plibs._calc.output_Fk" -> "flibs._green.gen_green";
   "plibs._calc.output_Fk" -> "flibs._green.gen_Green0";
+  "plibs._calc.output_Fk" -> "plibs._response.spin_lists";
   "plibs._calc.output_Fk" -> "flibs._eliashberg.gen_Fk_soc";
   "plibs._calc.output_Fk" -> "flibs._eliashberg.gen_Fk";
   "plibs._calc.output_Fk" -> "plibs._freq_grid.active_freq_grid";
-  "plibs._calc.output_Fk" -> "plibs._freq_grid.uniform_fermion_frequencies";
-  "plibs._calc.output_Fk" -> "plibs._calc._on_active_grid";
   "plibs._calc.output_Fk" -> "flibs._eliashberg.remap_gap";
   "plibs._calc.output_Fk" -> "plibs._freq_grid.to_uniform_fermion";
+  "plibs._calc.output_Fk" -> "plibs._freq_grid.uniform_fermion_frequencies";
   "plibs._calc.output_Fk" -> "plibs._maxent.maxent_trace_spectrum";
   "plibs._calc.output_Fk" -> "flibs._green.pade_with_trace";
   "flibs._hamiltonian.gen_irr_k_TRS" -> "fortran.generate_irr_kpoint_inv";
   "plibs._bands.get_eigs" -> "flibs._hamiltonian.gen_ham_overlap";
   "plibs._bands.get_eigs" -> "flibs._hamiltonian.get_eig";
   "flibs._hamiltonian.gen_ham_overlap" -> "flibs._hamiltonian.gen_ham";
+  "plibs._calc._load_gap" -> "plibs._calc._on_active_grid";
+  "plibs._calc._load_gap" -> "plibs._freq_grid.uniform_fermion_frequencies";
   "plibs._freq_grid.fermion_frequencies" -> "plibs._freq_grid._stored";
   "plibs._freq_grid.fermion_frequencies" -> "plibs._freq_grid.uniform_fermion_frequencies";
   "plibs._calc.output_gap_function" -> "plibs._calc.gap_extrapolate_w0";
@@ -1681,6 +1720,7 @@ digraph {
   "plibs._calc.output_gap_function" -> "flibs._eliashberg.remap_gap";
   "plibs._calc._load_sigma_from_file" -> "plibs._freq_grid.uniform_fermion_frequencies";
   "plibs._calc._load_sigma_from_file" -> "plibs._calc._on_active_grid";
+  "flibs._green.gen_green" -> "flibs._green._sigma_nw";
   "flibs._green.gen_green" -> "fortran.getinv_";
   "flibs._green.gen_green" -> "fortran.gen_green_inv_";
   "flibs._green.gen_green" -> "flibs._green._overlap_arg";
@@ -1688,12 +1728,9 @@ digraph {
   "flibs._green.gen_Green0" -> "fortran.gen_green0_";
   "flibs._eliashberg.gen_Fk_soc" -> "fortran.mkfk_trs_soc_";
   "flibs._eliashberg.gen_Fk" -> "fortran.mkfk_trs_nsoc_";
-  "plibs._calc._on_active_grid" -> "plibs._freq_grid.fermion_frequencies";
   "flibs._eliashberg.remap_gap" -> "fortran.remap_delta";
   "plibs._freq_grid.to_uniform_fermion" -> "plibs._freq_grid._stored";
-  "plibs._freq_grid.to_uniform_fermion" -> "plibs._freq_grid.ir_fit_fermion";
-  "plibs._freq_grid.to_uniform_fermion" -> "plibs._freq_grid.ir_eval_fermion";
-  "plibs._maxent.maxent_trace_spectrum" -> "plibs._maxent._ensure_np_trapz";
+  "plibs._calc._on_active_grid" -> "plibs._freq_grid.fermion_frequencies";
   "plibs._calc.gap_extrapolate_w0" -> "plibs._freq_grid.uniform_fermion_frequencies";
 }
 ``````))
@@ -2087,7 +2124,7 @@ digraph {
   "plibs._response.gap_symms" [label="gap_symms\nplibs._response", shape=box, style=filled, fillcolor="#dbe9f7"];
   "flibs._susceptibility.get_chi0" [label="get_chi0\nflibs._susceptibility", shape=box, style=filled, fillcolor="#dcf0dc"];
   "flibs._susceptibility.get_chi0_tail" [label="get_chi0_tail\nflibs._susceptibility", shape=box, style=filled, fillcolor="#dcf0dc"];
-  "fortran.lin_eliash" [label="lin_eliash\n[feliash.f90]", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
+  "fortran.lin_eliash_v2" [label="lin_eliash_v2\n[feliash.f90]", shape=box, style="rounded,filled", fillcolor="#fbe3c8"];
   "flibs._green._overlap_arg" [label="_overlap_arg\nflibs._green", shape=box, style=filled, fillcolor="#dcf0dc"];
   "plibs._calc.gap_extrapolate_w0" [label="gap_extrapolate_w0\nplibs._calc", shape=box, style=filled, fillcolor="#dbe9f7"];
   "flibs._eliashberg.conv_delta_orb_to_band_soc" [label="conv_delta_orb_to_band_soc\nflibs._eliashberg", shape=box, style=filled, fillcolor="#dcf0dc"];
@@ -2164,7 +2201,7 @@ digraph {
   "plibs._response.get_initial_gap" -> "plibs._response.gap_symms";
   "plibs._calc._get_chi0_normal" -> "flibs._susceptibility.get_chi0";
   "plibs._calc._get_chi0_normal" -> "flibs._susceptibility.get_chi0_tail";
-  "flibs._eliashberg.linearized_eliashberg" -> "fortran.lin_eliash";
+  "flibs._eliashberg.linearized_eliashberg" -> "fortran.lin_eliash_v2";
   "flibs._eliashberg.linearized_eliashberg" -> "flibs._green._overlap_arg";
   "plibs._calc.output_gap_function" -> "plibs._calc.gap_extrapolate_w0";
   "plibs._calc.output_gap_function" -> "flibs._eliashberg.conv_delta_orb_to_band_soc";

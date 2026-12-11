@@ -91,30 +91,10 @@ def _kubo_reference(eig, vk, ff, mu, w, idelta, temp):
 # --------------------------------------------------------------------------- #
 #  Kubo (dc) <-> Boltzmann equivalence
 # --------------------------------------------------------------------------- #
-def test_kubo_dc_equals_boltzmann_single_band():
-    """Single band: in the dc limit Re L_n(0) must equal the Boltzmann K_n
-    when tau = 1/delta (constant) and the k-weight is uniform 1/Nk."""
-    Nk, Norb = 64, 1
-    temp, mu, delta = 0.025, 0.05, 1.0e-3
-    eig, vk, veloc = _band_diagonal_model(Nk, Norb, seed=1)
-    ff = F.get_ffermi(eig, mu, temp)
-
-    L11, L12, L22 = F.calc_Lij(eig, vk, ff, mu, 0.0, delta, temp)
-
-    kweight = np.full(Nk, 1.0 / Nk, dtype=np.float64)
-    tau = np.full((Nk, Norb), 1.0 / delta, dtype=np.float64)
-    K0, K1, K2 = F.calc_Kn(eig, veloc, kweight, temp, mu, tau)
-
-    assert np.allclose(L11.real, K0, rtol=1e-6, atol=1e-9)
-    assert np.allclose(L12.real, K1, rtol=1e-6, atol=1e-9)
-    assert np.allclose(L22.real, K2, rtol=1e-6, atol=1e-9)
-    # dc intraband response is purely real (no dissipative imaginary part at w=0)
-    assert np.allclose(L11.imag, 0.0, atol=1e-9)
-
-
-def test_kubo_dc_equals_boltzmann_multiband():
-    """Multi-band but band-diagonal velocity (no interband channel): the band loop
-    in both routines must still reproduce the term-by-term equivalence."""
+def test_kubo_kernels():
+    """calc_Lij: dc limit = Boltzmann, k-point weights, and the batched frequency version."""
+    # Band-diagonal velocity (no interband channel): in the dc limit Re L_n(0) must equal the
+    # Boltzmann K_n band by band when tau = 1/delta (constant) and the k-weight is uniform 1/Nk.
     Nk, Norb = 48, 3
     temp, mu, delta = 0.03, -0.02, 1.0e-3
     eig, vk, veloc = _band_diagonal_model(Nk, Norb, seed=2)
@@ -129,12 +109,12 @@ def test_kubo_dc_equals_boltzmann_multiband():
     assert np.allclose(L11.real, K0, rtol=1e-6, atol=1e-9)
     assert np.allclose(L12.real, K1, rtol=1e-6, atol=1e-9)
     assert np.allclose(L22.real, K2, rtol=1e-6, atol=1e-9)
+    # dc intraband response is purely real (no dissipative imaginary part at w=0)
+    assert np.allclose(L11.imag, 0.0, atol=1e-9)
 
-
-def test_kweight_duplicated_mesh_matches_uniform():
-    """k-point weights: splitting every k-point into two copies of weight 1/2 must give the
-    uniform-mesh result exactly -- for the Kubo kernels (calc_Lij, calc_Lij_wl) and for the
-    chemical potential (calc_mu), which are all normalized by sum(kweight), not by Nk."""
+    # k-point weights: splitting every k-point into two copies of weight 1/2 must give the
+    # uniform-mesh result exactly -- for the Kubo kernels (calc_Lij, calc_Lij_wl) and for the
+    # chemical potential (calc_mu), which are all normalized by sum(kweight), not by Nk.
     Nk, Norb = 32, 2
     temp, mu, delta = 0.02, 0.0, 2.0e-3
     eig, vk, _ = _band_diagonal_model(Nk, Norb, seed=5)
@@ -158,6 +138,21 @@ def test_kweight_duplicated_mesh_matches_uniform():
     m2 = P.calc_mu(eig2, 2*Nk, fill, temp, kweight=w2)
     assert abs(m1-m2) < 1e-10
 
+    # The batched calc_Lij_wl must reproduce the single-frequency calc_Lij at
+    # each frequency on the mesh.
+    Nk, Norb = 32, 2
+    temp, mu, delta = 0.02, 0.0, 2.0e-3
+    eig, vk, _ = _band_diagonal_model(Nk, Norb, seed=3)
+    ff = F.get_ffermi(eig, mu, temp)
+    wl = np.linspace(0.0, 0.4, 6)
+
+    L11w, L12w, L22w = F.calc_Lij_wl(eig, vk, ff, mu, wl, delta, temp)
+    for iw, w in enumerate(wl):
+        a, b, c = F.calc_Lij(eig, vk, ff, mu, float(w), delta, temp)
+        assert np.allclose(a, L11w[iw], atol=1e-10)
+        assert np.allclose(b, L12w[iw], atol=1e-10)
+        assert np.allclose(c, L22w[iw], atol=1e-10)
+
 
 def test_chemical_potential_outside_flat_band():
     import libs.plibs as P
@@ -171,23 +166,6 @@ def test_chemical_potential_outside_flat_band():
         assert abs(P.calc_mu_imp(eig.ravel(), len(eig), fill, temp)-expected) < 1e-11
     with np.testing.assert_raises(ValueError):
         P.calc_mu(eig, len(eig), 1.1, temp)
-
-
-def test_calc_lij_wl_matches_scalar():
-    """The batched calc_Lij_wl must reproduce the single-frequency calc_Lij at
-    each frequency on the mesh."""
-    Nk, Norb = 32, 2
-    temp, mu, delta = 0.02, 0.0, 2.0e-3
-    eig, vk, _ = _band_diagonal_model(Nk, Norb, seed=3)
-    ff = F.get_ffermi(eig, mu, temp)
-    wl = np.linspace(0.0, 0.4, 6)
-
-    L11w, L12w, L22w = F.calc_Lij_wl(eig, vk, ff, mu, wl, delta, temp)
-    for iw, w in enumerate(wl):
-        a, b, c = F.calc_Lij(eig, vk, ff, mu, float(w), delta, temp)
-        assert np.allclose(a, L11w[iw], atol=1e-10)
-        assert np.allclose(b, L12w[iw], atol=1e-10)
-        assert np.allclose(c, L22w[iw], atol=1e-10)
 
 
 # --------------------------------------------------------------------------- #
@@ -223,9 +201,10 @@ def test_sommerfeld_wiedemann_franz():
 # --------------------------------------------------------------------------- #
 #  symmetrized interband heat-current vertex (the fcond.f90 fix)
 # --------------------------------------------------------------------------- #
-def test_interband_vertex_matches_reference():
-    """A genuine multi-band model with full (Hermitian) interband velocity matrices:
-    the Fortran L11/L12/L22 must reproduce the symmetrized-vertex Python reference."""
+def test_interband_heat_vertex():
+    """Symmetrized interband heat-current vertex: reference values and a non-negative L22."""
+    # A genuine multi-band model with full (Hermitian) interband velocity matrices:
+    # the Fortran L11/L12/L22 must reproduce the symmetrized-vertex Python reference.
     Nk, Norb = 20, 2
     temp, mu, delta = 0.03, 0.0, 5.0e-3
     rng = np.random.default_rng(7)
@@ -243,11 +222,9 @@ def test_interband_vertex_matches_reference():
     assert np.allclose(L12, R12, rtol=1e-8, atol=1e-10)
     assert np.allclose(L22, R22, rtol=1e-8, atol=1e-10)
 
-
-def test_interband_L22_nonnegative():
-    """The symmetrized vertex (e_l+e_m)/2 - mu keeps the L22 diagonal >= 0.
-    With mu pinned between two well-separated bands the OLD asymmetric weight
-    (e_m-mu)(e_l-mu) was negative there; the fixed vertex gives ebar=0 -> >=0."""
+    # The symmetrized vertex (e_l+e_m)/2 - mu keeps the L22 diagonal >= 0.
+    # With mu pinned between two well-separated bands the OLD asymmetric weight
+    # (e_m-mu)(e_l-mu) was negative there; the fixed vertex gives ebar=0 -> >=0.
     Nk, Norb = 16, 2
     temp, mu, delta = 2.0e-3, 0.0, 1.0e-3
     eig = np.zeros((Nk, Norb), dtype=np.float64)
@@ -266,12 +243,13 @@ def test_interband_L22_nonnegative():
 # --------------------------------------------------------------------------- #
 #  band degeneracies: the intra/inter-band crossover must be smooth
 # --------------------------------------------------------------------------- #
-def test_lij_continuous_through_band_degeneracy():
-    """Two bands split by 2*d: L11, L12, L22 must be continuous as d -> 0.
-
-    The old kernel had a hard |e_m-e_l| < 1e-9 switch plus a |f_l-f_m| > eps
-    skip, so a pair split between those two scales lost its whole -df/de weight.
-    Sweeping d straight through that window locks the fix in."""
+def test_lij_at_band_degeneracy():
+    """L_ij stays continuous through a band degeneracy and uses the pair vertex at an exact one."""
+    # Two bands split by 2*d: L11, L12, L22 must be continuous as d -> 0.
+    #
+    # The old kernel had a hard |e_m-e_l| < 1e-9 switch plus a |f_l-f_m| > eps
+    # skip, so a pair split between those two scales lost its whole -df/de weight.
+    # Sweeping d straight through that window locks the fix in.
     Nk, Norb = 64, 2
     temp, mu, delta = 0.02, 0.0, 1.0e-2
     rng = np.random.default_rng(11)
@@ -290,12 +268,10 @@ def test_lij_continuous_through_band_degeneracy():
             assert abs(ref[0]) > 0.0
         assert np.abs(got - ref).max() < 1e-4 * np.abs(ref).max()
 
-
-def test_lij_uses_the_pair_vertex_at_an_exact_degeneracy():
-    """At an exact degeneracy the l/=m pair must still use the INTERBAND vertex
-    v_ml v_lm.  The old code routed every |e_m-e_l| < 1e-9 pair (including
-    l/=m) into the intra-band branch with the diagonal vertex v_mm v_mm, which
-    double-counted the Drude weight on band-crossing k-points."""
+    # At an exact degeneracy the l/=m pair must still use the INTERBAND vertex
+    # v_ml v_lm.  The old code routed every |e_m-e_l| < 1e-9 pair (including
+    # l/=m) into the intra-band branch with the diagonal vertex v_mm v_mm, which
+    # double-counted the Drude weight on band-crossing k-points.
     Nk, Norb = 8, 2
     temp, mu, delta = 0.02, 0.0, 1.0e-2
     eig = np.zeros((Nk, Norb), dtype=np.float64)           # both bands exactly at mu
@@ -443,15 +419,15 @@ def _sigma_hall_scalar_reference(eig, veloc, imass, kweight, tau, temp, mu):
     return (w*integ).sum(axis=0)                              # [Norb]
 
 
-def test_sigma_hall_matches_the_scalar_reference():
-    """calc_sigma_hall's (x,y,z) component must equal minus the textbook scalar,
-    band by band, for a k- and band-dependent tau on a non-orthogonal cell.
-
-    Contracting the Levi-Civita form at (a,b,g)=(x,y,z) gives
-    -0.5 w (vx^2 M_yy + vy^2 M_xx - 2 vx vy M_xy) term by term, so the two agree
-    exactly -- PROVIDED the inverse mass tensor is symmetric.  That makes this a
-    live check on get_imassk (and on H(k) hermiticity) as much as on the kernel.
-    """
+def test_hall_coefficient():
+    """Weak-field Hall response: scalar reference, lattice-angle independence, carrier density."""
+    # calc_sigma_hall's (x,y,z) component must equal minus the textbook scalar,
+    # band by band, for a k- and band-dependent tau on a non-orthogonal cell.
+    #
+    # Contracting the Levi-Civita form at (a,b,g)=(x,y,z) gives
+    # -0.5 w (vx^2 M_yy + vy^2 M_xx - 2 vx vy M_xy) term by term, so the two agree
+    # exactly -- PROVIDED the inverse mass tensor is symmetric.  That makes this a
+    # live check on get_imassk (and on H(k) hermiticity) as much as on the kernel.
     import libs.plibs as P
     hbar, eC, kb = 6.582119569e-16, 1.602176634e-19, 8.617333262e-5
     Norb = 3
@@ -477,17 +453,14 @@ def test_sigma_hall_matches_the_scalar_reference():
         assert np.all(np.abs(S) <= Sabs + 1e-30)
         assert np.abs(Stot).max() > 0.0
 
-
-def test_hall_coefficient_is_lattice_angle_independent():
-    """A nearly empty band is free-electron-like, at every lattice angle.
-
-    R_H must be -1/(n e) with n = gsp*fill/Vuc (the dilute limit), and it cannot
-    depend on the angle between the a,b axes, since that is the same electron gas
-    described in skewed coordinates.  The old sigma-is-diagonal formula drifted by
-    -9/-22/-35% at gamma = 105/120/135 deg because it ignored sigma_xy(B=0); the
-    rho^(1) = -sigma^-1 sigma^(1) sigma^-1 form is flat to the non-parabolicity
-    residue, which is what the second assertion pins.
-    """
+    # A nearly empty band is free-electron-like, at every lattice angle.
+    #
+    # R_H must be -1/(n e) with n = gsp*fill/Vuc (the dilute limit), and it cannot
+    # depend on the angle between the a,b axes, since that is the same electron gas
+    # described in skewed coordinates.  The old sigma-is-diagonal formula drifted by
+    # -9/-22/-35% at gamma = 105/120/135 deg because it ignored sigma_xy(B=0); the
+    # rho^(1) = -sigma^-1 sigma^(1) sigma^-1 form is flat to the non-parabolicity
+    # residue, which is what the second assertion pins.
     gsp, err = 2.0, []
     for gamma in (90., 105., 120., 135.):
         s = _hall_setup(gamma, N=60, fill=0.005)
@@ -504,9 +477,7 @@ def test_hall_coefficient_is_lattice_angle_independent():
     assert np.abs(err).max() < 0.05                           # each angle accurate
     assert np.abs(err - err[0]).max() < 5e-3                  # and the SAME error at every angle
 
-
-def test_hall_carrier_density_sign_and_magnitude():
-    """n_H must be positive for both carrier types, with the type read off sign(R_H)."""
+    # n_H must be positive for both carrier types, with the type read off sign(R_H).
     import libs.plibs as P
     eC = 1.602176634e-19
     n_H, kind = P.hall_carrier_density(np.array([-2.0e-8, +2.0e-8, -1.0e-9]), eC)
@@ -535,13 +506,13 @@ def _two_pocket_model(a=4.0, t=0.5, tp=0.25, delta=0.4):
     return avec, rvec, ham_r
 
 
-def test_luttinger_volume_finds_both_pocket_types():
-    """fill=1 of the two-pocket model is exactly compensated: n_e must equal n_h.
-
-    Both pockets must also be found as ONE closed pocket each -- a pocket sitting
-    on Gamma is split across all eight corners of the [0,1) mesh, so this only
-    works if the components are merged across the periodic faces.
-    """
+def test_luttinger_volume():
+    """Luttinger volumes: compensated pockets, an open sheet, and a dilute pocket."""
+    # fill=1 of the two-pocket model is exactly compensated: n_e must equal n_h.
+    #
+    # Both pockets must also be found as ONE closed pocket each -- a pocket sitting
+    # on Gamma is split across all eight corners of the [0,1) mesh, so this only
+    # works if the components are merged across the periodic faces.
     import libs.plibs as P
     kb = 8.617333262e-5
     avec, rvec, ham_r = _two_pocket_model()
@@ -562,9 +533,7 @@ def test_luttinger_volume_finds_both_pocket_types():
     car2 = P.fs_carrier_density(eig, mu2, Vuc, 2.0, mesh=(N, N, N))
     assert car2['n_h'] == 0.0 and car2['n_e'] > car['n_e']
 
-
-def test_luttinger_volume_flags_an_open_sheet():
-    """A band dispersing along kx only has a percolating sheet, not a pocket."""
+    # A band dispersing along kx only has a percolating sheet, not a pocket.
     import libs.plibs as P
     N = 24
     kx = np.linspace(0, 1, N, endpoint=False)
@@ -575,9 +544,7 @@ def test_luttinger_volume_flags_an_open_sheet():
     assert car['open_sheet'][0]
     assert car['n_e'] == 0.0 and car['n_h'] == 0.0
 
-
-def test_luttinger_volume_of_a_dilute_pocket_matches_the_filling():
-    """One nearly empty band: the pocket volume IS the electron count gsp*fill/Vuc."""
+    # One nearly empty band: the pocket volume IS the electron count gsp*fill/Vuc.
     import libs.plibs as P
     kb, gsp, fill = 8.617333262e-5, 2.0, 0.005
     avec, rvec, ham_r = _free_electron_cell(90.)
@@ -729,9 +696,10 @@ def test_flex_impurity_limit_equals_constant_tau(tmp_path):
         assert np.abs(res[key]-ref[key]).max() < 1e-9*np.abs(ref[key]).max(), key
 
 
-def test_inverse_on_the_conducting_directions():
-    """Regular tensor: the plain inverse.  sigma_zz = 0: the inverse of the in-plane block,
-    zero along z, and z reported as the dead direction."""
+def test_singular_conductivity_tensor():
+    """sigma_zz = 0: inverse on the conducting directions and the in-plane thermoelectric tensors."""
+    # Regular tensor: the plain inverse.  sigma_zz = 0: the inverse of the in-plane block,
+    # zero along z, and z reported as the dead direction.
     import libs.plibs._conductivity as C
     rng = np.random.default_rng(4)
     a = rng.standard_normal((3, 3))
@@ -745,10 +713,8 @@ def test_inverse_on_the_conducting_directions():
     assert np.abs(inv-ref).max() < 1e-12*np.abs(ref).max() and dead == 'z'
     assert C._inv_conducting(M*1e-8)[1] == 'z'                     # the cut is relative
 
-
-def test_strictly_2d_model_keeps_the_in_plane_thermoelectric_tensors():
-    """No z hopping and Nz = 1: sigma_zz = 0 exactly.  Seebeck and kappa(full) used to be
-    discarded altogether; in plane they must equal the 2x2-block formulas, 0 along z."""
+    # No z hopping and Nz = 1: sigma_zz = 0 exactly.  Seebeck and kappa(full) used to be
+    # discarded altogether; in plane they must equal the 2x2-block formulas, 0 along z.
     import libs.plibs as P
     units = P.unit_constants(True)
     rvec, ham_r = _multiorbital_model(Norb=2, seed=7, t=0.3)
@@ -849,16 +815,22 @@ def _check_flex_mesh_continuation(tmp_path, stamp):
     assert np.abs(qp['gamma']-g).max() < 1e-8
 
 
-def test_flex_continues_on_the_self_energy_mesh_then_interpolates(tmp_path):
+def test_flex_self_energy_mesh(tmp_path):
+    """tau_mode=flex: continuation on the self-energy mesh (stamped or not) and the temperature check."""
+    _tmp_root = tmp_path
+    # flex continues on the self energy mesh then interpolates
+    tmp_path = _tmp_root / 'flex_continues_on_the_self_energy_mesh_then_interpolates'
+    tmp_path.mkdir()
     _check_flex_mesh_continuation(tmp_path, stamp=True)
 
-
-def test_flex_infers_the_self_energy_mesh_of_an_unstamped_file(tmp_path):
+    # flex infers the self energy mesh of an unstamped file
+    tmp_path = _tmp_root / 'flex_infers_the_self_energy_mesh_of_an_unstamped_file'
+    tmp_path.mkdir()
     _check_flex_mesh_continuation(tmp_path, stamp=False)
 
-
-def test_flex_rejects_a_self_energy_at_another_temperature(tmp_path):
-    """Sigma(iw_n) belongs to the Matsubara mesh of its own T."""
+    # Sigma(iw_n) belongs to the Matsubara mesh of its own T.
+    tmp_path = _tmp_root / 'flex_rejects_a_self_energy_at_another_temperature'
+    tmp_path.mkdir()
     import libs.plibs as P
     units = P.unit_constants(True)
     rvec, ham_r = _multiorbital_model(Norb=2, seed=7)
@@ -944,7 +916,12 @@ def _tau_epa_reference(eig, g, wavg, edge, step, nbin, mu, temp, dos_e, dos):
     return 1/np.maximum(2*np.pi*inv, 6.582119569e-7)
 
 
-def test_epa_reader_keeps_the_initial_final_order_of_epa_x(tmp_path):
+def test_epa_relaxation_time(tmp_path):
+    """EPA input order and the EPA relaxation rate in both bands."""
+    _tmp_root = tmp_path
+    # epa reader keeps the initial final order of epa x
+    tmp_path = _tmp_root / 'epa_reader_keeps_the_initial_final_order_of_epa_x'
+    tmp_path.mkdir()
     import libs.plibs._wannier_io as W
     g = _write_epa_file(str(tmp_path/'x.epa.e'))
     ngrid, nm, edge, step, nbin, wavg, gavg = W.read_epa_output(str(tmp_path/'x.epa.e'))
@@ -952,12 +929,12 @@ def test_epa_reader_keeps_the_initial_final_order_of_epa_x(tmp_path):
     assert np.abs(gavg-g).max() < 1e-7*np.abs(g).max()                           # 8-digit text
     assert np.abs(wavg-np.array([150.0, 250.0, 400.0])*1.23981e-4).max() < 1e-12
 
-
-def test_epa_tau_matches_the_reference_rate_in_both_bands(tmp_path):
-    """Valence (negative step) and conduction states, including ones beyond the tabulated
-    grids, against the reference rate with the same DOS.  The valence DOS used to come out
-    negative (divided by the signed step), which dropped every valence term and returned
-    tau = 1e15 hbar/eV for the whole valence band."""
+    # Valence (negative step) and conduction states, including ones beyond the tabulated
+    # grids, against the reference rate with the same DOS.  The valence DOS used to come out
+    # negative (divided by the signed step), which dropped every valence term and returned
+    # tau = 1e15 hbar/eV for the whole valence band.
+    tmp_path = _tmp_root / 'epa_tau_matches_the_reference_rate_in_both_bands'
+    tmp_path.mkdir()
     import libs.plibs._wannier_io as W
     _write_epa_file(str(tmp_path/'x.epa.e'))
     ngrid, nm, edge, step, nbin, wavg, gavg = W.read_epa_output(str(tmp_path/'x.epa.e'))

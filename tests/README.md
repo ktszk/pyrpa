@@ -23,18 +23,18 @@ python tests/run_all.py --runslow       # everything, slow tests included
 
 | File | Covers |
 |---|---|
-| `test_bands.py` | Bands and Fermi-surface geometry: reading Wannier90 `_hr.dat` and the phase of `gen_ham`, the first Brillouin zone of the 3D Fermi surface, group velocity and inverse effective mass (orthogonal and MLO bases), cyclotron and dHvA extremal orbits |
+| `test_bands.py` | Bands and Fermi-surface geometry: reading Wannier90 `_hr.dat` and the phase of `gen_ham`, the first Brillouin zone of the 3D Fermi surface and the fold into it, group velocity and inverse effective mass (orthogonal and MLO bases), cyclotron and dHvA extremal orbits |
 | `test_transport.py` | Transport coefficients (Boltzmann / Kubo, Wiedemann-Franz, k-point weights, Hall response, relaxation-time models) |
 | `test_optical.py` | Optical constants, reflectivity-to-colour conversion (CIE XYZ, D65, sRGB), the colour of non-metals (transmission, Kubelka-Munk) |
 | `test_impurity.py` | Impurity supercell and the unfolded spectrum (phase sign, sum rule), CPA (also in a non-orthogonal basis) |
-| `test_rpa_flex.py` | RPA / FLEX / Eliashberg (χ0, vertices, tail correction, mkself, mkself_soc and the double-counting cancellation), Green function, FLEX and Eliashberg in the non-orthogonal (MLO) basis, phonon-mediated pairing from EPA |
+| `test_rpa_flex.py` | RPA / FLEX / Eliashberg (χ0, vertices, tail correction, mkself, mkself_soc and the double-counting cancellation, rejecting an invalid chiolist), Green function, FLEX and Eliashberg in the non-orthogonal (MLO) basis, phonon-mediated pairing from EPA |
 | `test_eliash_nosym.py` | Symmetry-free linearized Eliashberg (Zeeman, FFLO), consistency with the SOC version (bare term -V/2, triplet seed and parity projection, band-basis output), exact-kernel check of multi-orbital triplets, branch tracking under SOC |
 | `test_freq_grid.py` | IR-basis frequency grid: FLEX, linearized / nonlinear Eliashberg, SOC and `sw_nosym` agree with the Nw→∞ limit of the uniform grid (SKIP without sparse-ir) |
 | `test_nmr.py` | SC-state dynamic susceptibility (including the non-orthogonal BdG) and NMR (Knight shift, 1/T1T) |
 | `test_eilenberger.py` | Quasiclassical Eilenberger (homogeneous, surface, vortex, vortex lattice) and the Fortran grid / chord kernels of the vortex solvers |
 | `test_main.py` | Chemical potential of the Eilenberger modes in `main.py` |
 | `test_aiida.py` | AiiDA sample (examples/aiida): the RPA/FLEX (μ, Σ, χ, linearized Eliashberg) and Eilenberger (bulk, surface, vortex) calcfunctions agree with direct plibs/flibs calls, and the provenance of the Eliashberg gap fed to Eilenberger is recorded (SKIP without aiida-core) |
-| `test_tools.py` | Self-checks of the shared tools `_tools.py` (doubling as usage examples), CPU-based library selection, runtime settings of the gfortran build |
+| `test_tools.py` | CPU-based library selection and skipping stale libraries, runtime settings of the gfortran build |
 | `_tools.py` | Shared utilities (below) |
 | `conftest.py` | pytest configuration (sys.path, `slow` marker, `silence` fixture) |
 | `run_all.py` | Batch runner that needs no pytest |
@@ -49,17 +49,14 @@ Used from the test files (directly in tests/) as `import _tools as T`.
   - `band_diagonal_model(Nk, Norb, seed)` — random band-diagonal model for the transport tests
   - `cylindrical_fs(Nb, gap_sym)` — cylindrical FS for Eilenberger (normalized to `<φ²>=1`)
 - **Exact references** — analytic results free of the Matsubara cutoff error
-  - `exact_chi0_1orb(eps_full, qlist, mlist, temp, mu, a, delta)` — Lindhard bubble (the code's sign convention, χ>0); with `a≠0` also with the exactly solvable two-pole self-energy Σ = a²/(iω+μ−δ) → the reference of the Nw convergence-order tests of χ0
-  - `two_pole_green(eig, temp, mu, Nw, a, delta)` — the corresponding G (code layout [1,1,Nw,Nk])
+  - `exact_chi0_1orb(eps_full, qlist, mlist, temp, mu)` — Lindhard bubble (the code's sign convention, χ>0)
 - **Numerical helpers**
-  - `fit_power_order(ns, errs)` — log fit of p in err ∼ C/n^p (pins sharp cutoff ≈1, tail correction ≈2)
   - `rel_err(a, b)`
 - **Physical assertions** — one-line checks of properties the physics must satisfy
   - `assert_hermitian(m)` / `assert_positive_semidefinite(m)` — e.g. the static χs/χc matrices
-  - `assert_green_causal(Gk)` — Im G_aa(iω_n>0) ≤ 0 (causality)
   - `assert_raises(exc, fn, ...)` — a pytest.raises replacement that works without pytest
 - **Other**
-  - `fermi / bose / fermionic_matsubara / bosonic_matsubara` — overflow-safe distribution functions
+  - `fermi` — overflow-safe Fermi function
   - `silence()` — context manager that suppresses the progress output of the Fortran wrappers
   - `run_standalone(globals())` — the shared `__main__` runner at the end of every file (tmp_path support, name filter from the arguments, `--runslow`)
   - `slow` — decorator for long tests (below)
@@ -87,5 +84,5 @@ if __name__ == '__main__':
 
 Mark long tests with `@T.slow` (`_tools.slow`). Under pytest, standalone and `run_all.py` alike they are
 skipped by default and run only with `--runslow` (this works without pytest too).
-At present the four marked tests of `test_eilenberger.py`; they alone take about 70% of that file's run
-time, so the default run takes roughly half or less (measured: all 57 tests 854 s → the default 53 in 394 s).
+At present 4 of the 54 tests in `test_eilenberger.py` are marked `@T.slow`; they alone take about 70% of that file's run
+time, so the default run takes roughly half or less (prior benchmark at 57 tests: 854 s → 53 default tests in 394 s).

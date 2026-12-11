@@ -441,8 +441,33 @@ subroutine ckchi_impl(chi,Smat,Cmat,kmap,invk,Nk,Nkall,Nchi,Nw,maxchi0s_out)
   maxchi0s_out=maxchi0s2
 end subroutine ckchi_impl
 
+module chi0_bubble
+contains
+  subroutine get_chi0_conv_mapped(chi,Gk,kmap,invk,olist,temp,Nx,Ny,Nz,Nw,Nk,Nkall,Norb,Nchi) bind(C)
+    use, intrinsic :: iso_c_binding, only: c_int32_t,c_int64_t,c_double
+    use ferror
+    implicit none
+    integer(c_int64_t), intent(in) :: Nx,Ny,Nz,Nw,Nk,Nkall,Norb,Nchi
+    integer(c_int64_t), intent(in) :: kmap(3,Nkall),invk(3,Nkall),olist(Nchi,2)
+    real(c_double), intent(in) :: temp
+    complex(c_double), intent(in) :: Gk(Nk,Nw,Norb,Norb)
+    complex(c_double), intent(out) :: chi(Nk,Nw,Nchi,Nchi)
+    integer(c_int32_t) :: chi_map(Nchi,Nchi,2),irr_chi(Nchi*(Nchi+1)/2,2)
+
+    if (any(olist < 1) .or. any(olist > Norb)) then
+       call ferr_set('get_chi0_conv: orbital index outside 1..Norb')
+       return
+    end if
+    call get_chi_map(chi_map,irr_chi,olist,Nchi)
+    if (ferr_on()) return
+    call get_chi0_conv(chi,Gk,kmap,invk,irr_chi,chi_map,olist,temp,Nx,Ny,Nz,Nw,Nk,Nkall,Norb,Nchi)
+  end subroutine get_chi0_conv_mapped
+end module chi0_bubble
+
 subroutine get_chi0(chi,Smat,Cmat,Gk,kmap,invk,olist,temp,Nx,Ny,Nz,Nw,Nk,Nkall,Norb,Nchi,maxchi0s_out) bind(C)
   use,intrinsic:: iso_c_binding, only:c_int64_t,c_double,c_int32_t
+  use chi0_bubble, only: get_chi0_conv_mapped
+  use ferror, only: ferr_on
   implicit none
   integer(c_int64_t),intent(in):: Nkall,Nk,Nw,Nchi,Norb,Nx,Ny,Nz
   integer(c_int64_t),intent(in),dimension(Nchi,2):: olist
@@ -453,11 +478,8 @@ subroutine get_chi0(chi,Smat,Cmat,Gk,kmap,invk,olist,temp,Nx,Ny,Nz,Nw,Nk,Nkall,N
   complex(c_double),intent(out),dimension(Nk,Nw,Nchi,Nchi):: chi
   real(c_double),intent(out):: maxchi0s_out
 
-  integer(c_int32_t),dimension(Nchi,Nchi,2)::chi_map
-  integer(c_int32_t),dimension(Nchi*(Nchi+1)/2,2)::irr_chi
-
-  call get_chi_map(chi_map,irr_chi,olist,Nchi)
-  call get_chi0_conv(chi,Gk,kmap,invk,irr_chi,chi_map,olist,temp,Nx,Ny,Nz,Nw,Nk,Nkall,Norb,Nchi)
+  call get_chi0_conv_mapped(chi,Gk,kmap,invk,olist,temp,Nx,Ny,Nz,Nw,Nk,Nkall,Norb,Nchi)
+  if (ferr_on()) return
   call ckchi_impl(chi,Smat,Cmat,kmap,invk,Nk,Nkall,Nchi,Nw,maxchi0s_out)
 end subroutine get_chi0
 
@@ -469,55 +491,43 @@ subroutine get_chi_map(chi_map,irr_chi,olist,Nchi)
   !!@param    olist,in: orbital index list of chi index
   !!@param     Nchi,in: Number of chi index
   use,intrinsic:: iso_c_binding, only:c_int64_t,c_double,c_int32_t
+  use ferror, only: ferr_set
   implicit none
   integer(c_int64_t),intent(in):: Nchi
   integer(c_int64_t),intent(in),dimension(Nchi,2):: olist
   integer(c_int32_t),intent(out),dimension(Nchi,Nchi,2):: chi_map
   integer(c_int32_t),intent(out),dimension(Nchi*(Nchi+1)/2,2):: irr_chi
 
-  integer(c_int32_t) l1,m1,l2,m2,iter
-  integer(c_int32_t),dimension(Nchi,Nchi):: chi_irr
-  integer(c_int32_t),dimension(4):: tmp1,tmp2
-  logical ck
+  integer(c_int32_t) :: partner(Nchi), l, m
+  integer(c_int64_t) :: iter
 
-  chi_irr(:,:)=0
-  chi_map(:,:,:)=0
-  do l1=1,Nchi
-     tmp1(1)=olist(l1,1) !1 of 1234
-     tmp1(2)=olist(l1,2) !2 of 1234
-     do m1=1,Nchi
-        tmp1(3)=olist(m1,1) !3 of 1234
-        tmp1(4)=olist(m1,2) !4 of 1234
-        ck=.false.
-        do l2=1,Nchi
-           tmp2(3)=olist(l2,2) !2 of 4321
-           tmp2(4)=olist(l2,1) !1 of 4321
-           do m2=1,Nchi
-              tmp2(1)=olist(m2,2) !4 of 4321
-              tmp2(2)=olist(m2,1) !3 of 4321
-              if(sum(abs(tmp1(:)-tmp2(:)))==0)then !4321 correspond to 1234
-                 chi_map(m1,l1,1)=m2
-                 chi_map(m1,l1,2)=l2
-                 if(chi_irr(m2,l2)==0)then !4321 is not irreducible
-                    chi_irr(m1,l1)=1 !1 is irreducible index
-                 end if
-                 ck=.true.
-                 exit
-              end if
-           end do
-           if(ck)exit
-        end do
+  ! (l,m) maps to (partner(m),partner(l)), where partner reverses one orbital pair.
+  do l = 1, Nchi
+     partner(l) = 0
+     do m = 1, Nchi
+        if (olist(m,1) /= olist(l,2) .or. olist(m,2) /= olist(l,1)) cycle
+        if (partner(l) /= 0) then
+           call ferr_set('get_chi_map: duplicate orbital pair')
+           return
+        end if
+        partner(l) = m
      end do
+     if (partner(l) == 0) then
+        call ferr_set('get_chi_map: missing reversed orbital pair')
+        return
+     end if
   end do
 
-  !get list of irreducible chi index
-  iter=1
-  do l1=1,Nchi
-     do m1=1,Nchi
-        if(chi_irr(m1,l1)==1)then
-           irr_chi(iter,1)=l1
-           irr_chi(iter,2)=m1
-           iter=iter+1
+  iter = 0
+  do l = 1, Nchi
+     do m = 1, Nchi
+        chi_map(m,l,1) = partner(l)
+        chi_map(m,l,2) = partner(m)
+        ! Keep the first in (l,m) traversal order. Equality is a self-partner.
+        if (l <= partner(m)) then
+           iter = iter + 1
+           irr_chi(iter,1) = l
+           irr_chi(iter,2) = m
         end if
      end do
   end do
@@ -932,6 +942,7 @@ subroutine get_chi0_tail(chi,Smat,Cmat,Gk,eig,uni,kmap,invk,olist,mu,temp,&
   !> Tail-corrected variant of get_chi0 (see chi0_tail_impl); needs the band
   !> data (eig, uni) and the chemical potential of Gk in addition.
   use,intrinsic:: iso_c_binding, only:c_int64_t,c_double,c_int32_t
+  use ferror, only: ferr_on
   implicit none
   integer(c_int64_t),intent(in):: Nkall,Nk,Nw,Nchi,Norb,Nx,Ny,Nz
   integer(c_int64_t),intent(in),dimension(Nchi,2):: olist
@@ -948,6 +959,7 @@ subroutine get_chi0_tail(chi,Smat,Cmat,Gk,eig,uni,kmap,invk,olist,mu,temp,&
   integer(c_int32_t),dimension(Nchi*(Nchi+1)/2,2)::irr_chi
 
   call get_chi_map(chi_map,irr_chi,olist,Nchi)
+  if (ferr_on()) return
   call chi0_tail_impl(chi,Gk,eig,uni,mu,kmap,invk,irr_chi,chi_map,olist,temp,&
        Nx,Ny,Nz,Nw,Nk,Nkall,Norb,Nchi)
   call ckchi_impl(chi,Smat,Cmat,kmap,invk,Nk,Nkall,Nchi,Nw,maxchi0s_out)

@@ -64,6 +64,7 @@
   [`flibs._selfenergy`, `_eliashberg`], [FLEX の自己エネルギー, 線形・非線形 Eliashberg],
   [`flibs._transport`], [伝導のカーネル],
   [`flibs._freq`, `_grid`, `_impurity`, `_eilenberger`], [周波数変換, 渦のグリッド, 不純物, Riccati のカーネル],
+  [`flibs._bz`], [3 次元フェルミ面を第一 BZ に折り畳むときの三角形の分類と切断（`fbz.f90`; `plibs.fold_to_bz`, `fold_to_bz_with_centers` から呼ぶ）],
 )
 
 = `main.py` の `option` と呼び出す関数
@@ -241,18 +242,18 @@ plibs.regrid_sigma_bin(temp_new=..., Nw_new=..., w_scale=...)
   columns: (auto, 1fr),
   align: (left, left),
   table.header([*ファイル*], [*確認している内容*]),
-  [`test_bands.py`], [バンドとフェルミ面の幾何: Wannier90 `_hr.dat` の読み込みと `gen_ham` の位相, 3 次元フェルミ面のための第一ブリルアンゾーン（面, 折り畳み）, 非直交（MLO）基底の群速度（overlap 項, エルミート性）, 直交・MLO 基底での逆有効質量（バンド間項, overlap 項, 縮退）, サイクロトロン軌道と dHvA 極値軌道（断面の幾何, 開軌道の棄却, ゾーン還元）],
+  [`test_bands.py`], [バンドとフェルミ面の幾何: Wannier90 `_hr.dat` の読み込みと `gen_ham` の位相, 3 次元フェルミ面のための第一ブリルアンゾーン（面, 折り畳み, 折り畳んだ多角形の中心）, 非直交（MLO）基底の群速度（overlap 項, エルミート性）, 直交・MLO 基底での逆有効質量（バンド間項, overlap 項, 縮退）, サイクロトロン軌道と dHvA 極値軌道（断面の幾何, 開軌道の棄却, ゾーン還元）],
   [`test_transport.py`], [直流極限での Kubo$arrow.l.r$ボルツマン一致, Wiedemann--Franz 則, 対称化されたバンド間熱流頂点, バンド縮退, $bold(k)$ 点の重み, 弱磁場ホール応答, 緩和時間モデル（EPA, FLEX）],
   [`test_optical.py`], [光学定数と色: 反射率から色への変換（CIE XYZ, D65, sRGB）, 屈折率, 反射率, 吸収係数, 透過, Kubelka--Munk],
   [`test_impurity.py`], [不純物スーパーセルと unfold したスペクトル（位相の符号, 総和則）, 非直交基底での unfold と CPA],
-  [`test_rpa_flex.py`], [RPA / FLEX / Eliashberg の構成要素: 相互作用頂点, RPA 行列代数, 厳密 Lindhard 和・対バブルとの照合による $chi_0$ と $phi_0$, tail 補正 $chi_0$, `mkself` / `mkself_soc` と二重計上の相殺, 非線形 Eliashberg の Nambu 解, 自己エネルギーの再グリッド, 時間反転対称性下の既約 $bold(k)$ メッシュ; 非直交（MLO）基底の Green 関数・FLEX・Eliashberg（行列の Dyson 方程式, スケールに対する共変性, 軌道の規格化）; EPA からのフォノン媒介の対相互作用],
+  [`test_rpa_flex.py`], [RPA / FLEX / Eliashberg の構成要素: 相互作用頂点, RPA 行列代数, 厳密 Lindhard 和・対バブルとの照合による $chi_0$ と $phi_0$, tail 補正 $chi_0$, `mkself` / `mkself_soc` と二重計上の相殺, 非線形 Eliashberg の Nambu 解, 自己エネルギーの再グリッド, 時間反転対称性下の既約 $bold(k)$ メッシュ, $chi_0$ の軌道対の並べ替えと不正な `chiolist`（逆順の対の欠落, 重複）の検出; 非直交（MLO）基底の Green 関数・FLEX・Eliashberg（行列の Dyson 方程式, スケールに対する共変性, 軌道の規格化）; EPA からのフォノン媒介の対相互作用],
   [`test_eliash_nosym.py`], [対称性を仮定しない線形 Eliashberg（Zeeman 場, FFLO）, SOC 版との整合（裸の項 $-V\/2$, triplet の初期値とパリティ射影, バンド基底の出力）, 多軌道 triplet の厳密カーネルとの照合, SOC 下のブランチ追跡],
   [`test_freq_grid.py`], [IR 基底: 基底の再現性, 厳密な $chi_0$, FLEX・線形 / 非線形 Eliashberg・SOC・`sw_nosym`・フォノン頂点が一様格子の $N_w -> infinity$ 極限と一致すること, IR での tail 補正の無視, サンプリング点からの Padé 接続],
   [`test_nmr.py`], [超伝導状態の動的感受率（非直交基底の BdG を含む）と NMR: BCS ギャップ内挿, $bold(q)$ メッシュの折り畳み, 自己無撞着 Eliashberg ギャップの読み込み, Knight shift（Yosida と triplet）, Hebel--Slichter ピーク, ライン節の $T^3$ 則],
   [`test_eilenberger.py`], [準古典 Eilenberger / Riccati ソルバー: 均一系の極限, Fortran カーネルと Python 参照実装の一致, 表面 Andreev 束縛状態, 渦糸および自己無撞着渦糸格子, 凝縮自由エネルギー, model / Wannier フェルミ面, Pauli 制限, triplet $d$-vector texture; 渦ソルバーの Fortran グリッドカーネルと Riccati の chord カーネル],
   [`test_main.py`], [`main.py` の Eilenberger モードでの化学ポテンシャルの扱い（Wannier フェルミ面と固定 $mu$）],
   [`test_aiida.py`], [AiiDA インターフェース（`examples/aiida`）: 各ステップと workflow が直接の `plibs` / `flibs` 呼び出しと一致すること（RPA / FLEX / Eliashberg, MLO, SOC, Eilenberger）, `options`, 格子の記録, 来歴の記録],
-  [`test_tools.py`], [他ファイルが照合先とする参照実装（Fermi / Bose 恒等式, 閉形式のモデル, 厳密 $chi_0$）, CPU に応じたライブラリの選択（AMD, Intel）, gfortran 版の実行環境（`OMP_WAIT_POLICY`, 標準出力のバッファリング）の設定],
+  [`test_tools.py`], [CPU に応じたライブラリの選択（AMD, Intel）と必要な関数が欠けた古いライブラリの読み飛ばし, gfortran 版の実行環境（`OMP_WAIT_POLICY`, 標準出力のバッファリング）の設定],
 )
 
 = 変更履歴
@@ -263,6 +264,7 @@ plibs.regrid_sigma_bin(temp_new=..., Nw_new=..., w_scale=...)
 - *MLO 軌道の規格化.* ecalj の MLO はノルムが 1 ではなく（Cu: $S_(a a)(0)$ が s で 0.016, d で 0.565）, 生の軌道に置いた U は実効的に $U\/S_(a a)(0)^2$ 程度で効いていました（Cu の RPA, U = 1 で Stoner 因子 85）。現在は読み込み時に各軌道をノルム 1 に規格化します（バンドは不変）。U, J, 軌道の重み, 軌道表示の $Sigma$ や $Delta$ の値は変わり, 規格化前に保存したファイルとは規約が合いません。バンド間の速度行列要素（Löwdin 直交化を通るもの）は数 % 変わり, 光学伝導度・反射率もそれに応じて変わります（Cu で $Delta R lt.eq 0.02$）。群速度とそれだけを使う量（Boltzmann 輸送, 有効質量, dHvA）は変わりません。
 - *MLO での `sw_chi0_tail`.* $tau = 0$ での $G_0$ の跳びを単位行列と仮定していたため, 非直交基底では打ち切り誤差が $O(1\/N_w^2)$ にならず $O(1\/N_w)$ のままでした。現在は跳び $S^(-1)(bold(k))$ と密度行列の $bold(k)$ 畳み込みで扱います。
 - *非線形 Eliashberg 方程式（option=23）.* 超伝導状態の正常グリーン関数を, 前の反復の $F$ を使った $G = G_0 (1 + Delta F^dagger)$ の部分反復ではなく, Nambu の Dyson 方程式 $G = [G_0^(-1) + Delta G_0^dagger Delta^dagger]^(-1)$ から直接求めるようにしました（旧方式は $Delta$ がおよそ $pi T$ を超えると発散）。`sw_self=True` では各反復で $Sigma$ の静的部分を差し引き（`sub_sigma`, $mu$ を固定しているため）, $Sigma$ も混合率 `pp` で混合します。$Delta$ が NaN/Inf になった場合は収束扱いにせずエラーで止まります。収束したギャップと $Sigma$ は以前と変わります。
+- *`chiolist` の検査.* 自分で与えた `chiolist` に逆順の対が欠けているか同じ対が重複していると, $chi_0$ の対称性の表（`get_chi_map`）が不完全なまま配列の範囲外を参照し, SOC なしの RPA・FLEX・Eliashberg の結果が不定になっていました。現在はエラーで止まります。既定の `chiolist`（`site_prof` から自動生成）は影響を受けません。
 - *Fortran 側の論理型.* Python から 1 バイトの `c_bool` で渡しているのに Fortran 側が既定の 4 バイトの `logical` で受けていた引数がありました（超伝導状態の $chi$ のスピンチャンネル `sw_spsym`, $chi$ の先頭固有値とトレースの切り替え `sw_eig` など）。残りの 3 バイトは不定なので, 実行環境によっては誤った値として読まれていた可能性があります。option=12, 13, 27 の結果に疑問がある場合は再計算してください。
 
 同じ時期に追加した機能（以前の結果は変えません）: IR 基底の周波数格子（`freq_grid='ir'`）, 対称性を仮定しない線形 Eliashberg（`sw_nosym`）, AiiDA インターフェース, gfortran でビルドしたライブラリの自動設定。

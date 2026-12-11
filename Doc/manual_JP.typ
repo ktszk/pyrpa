@@ -158,7 +158,7 @@ AMD 上で MKL を使う場合は `MKL_ENABLE_INSTRUCTIONS=AVX512`（Zen 4）ま
 
   *Intel のノード* は世代名（`sapphirerapids` など）ではなく, CPU フラグから決まる x86-64 のレベル（AVX-512 F/BW/CD/DQ/VL があれば `x86-64-v4`, AVX2/FMA/BMI2 なら `x86-64-v3`）で報告します。世代ごとの細かな拡張命令（AVX-VNNI, AMX など）の違いで, 古いノードに新しい世代向けのライブラリが渡るのを避けるためです。`x86-64-v3` は Zen でも動くので, AMD と Intel が混ざったクラスタはこれ 1 つで済みます。
 
-  *実行時の選択.* `_loader.py` は CPU フラグを読み, 各ターゲットに必要なフラグが全て揃っている中で最上位の `libfmod_*.so` を読み込みます（無ければ `libfmod.so`）。`make ARCH=sapphirerapids` のように世代名でビルドしたライブラリも, その世代の拡張命令（AMX, AVX512-BF16 など）があるノードでだけ選ばれます。]
+  *実行時の選択.* `_loader.py` は CPU フラグを読み, 各ターゲットに必要なフラグが全て揃っている中で最上位の `libfmod_*.so` を読み込みます（無ければ `libfmod.so`）。`make ARCH=sapphirerapids` のように世代名でビルドしたライブラリも, その世代の拡張命令（AMX, AVX512-BF16 など）があるノードでだけ選ばれます。Python 側が呼ぶ関数（`lin_eliash_v2`, `get_chi0_conv_mapped`, `bz_classify`, `bz_clip`）が欠けた古いビルドは読み込まずに次の候補へ進み, 候補が残らなければ欠けた関数名を示して止まります。]
 
 === gfortran でビルドする場合
 
@@ -300,7 +300,7 @@ Marching cubes アルゴリズムを使って, 3 次元のフェルミ面を立�
 既定値（`kscale=1`）では, フェルミ面を第一ブリルアンゾーン（BZ）の枠内に収まるように折り畳んで描画します。
 
 #detail[
-等エネルギー面を切り出す領域は分数座標で $k_("frac") in [-1\/2, 1\/2]^3$ の平行六面体, すなわち逆格子の*primitive cell*です。単純格子ではこれが第一ブリルアンゾーン（BZ 枠として描かれる Wigner–Seitz 胞）と一致しますが, 体心・面心・底心など複合格子や斜交格子では一致せず, そのままではフェルミ面が BZ からはみ出します。そのため `kscale=1`（既定値）のときは, ゾーンの外に出た部分を逆格子ベクトルで平行移動し, ゾーン面で切断して第一 BZ 内に折り畳みます（平行六面体の並進コピーは $bold(k)$ 空間を隙間なく埋めるので, 面積の重複も欠落も生じません）。`kscale` を 1 以外にした場合は意図的に別の $bold(k)$ 領域を見ていることになるので折り畳みは行いません。
+等エネルギー面を切り出す領域は分数座標で $k_("frac") in [-1\/2, 1\/2]^3$ の平行六面体, すなわち逆格子の*primitive cell*です。単純格子ではこれが第一ブリルアンゾーン（BZ 枠として描かれる Wigner–Seitz 胞）と一致しますが, 体心・面心・底心など複合格子や斜交格子では一致せず, そのままではフェルミ面が BZ からはみ出します。そのため `kscale=1`（既定値）のときは, ゾーンの外に出た部分を逆格子ベクトルで平行移動し, ゾーン面で切断して第一 BZ 内に折り畳みます（平行六面体の並進コピーは $bold(k)$ 空間を隙間なく埋めるので, 面積の重複も欠落も生じません）。`kscale` を 1 以外にした場合は意図的に別の $bold(k)$ 領域を見ていることになるので折り畳みは行いません。三角形がゾーンの内側・面上・外側のどれにあるかの判定と面での切断は, OpenMP 並列の Fortran カーネル（`libs/src/fbz.f90`）で行います。
 ]
 
 `color_option=ColorMode.GAP`（3）に設定すると, Eilenberger 計算で使われるペアリング形状因子 $"Re"[phi(bold(k))]$（`gap_sym`/`delta0`, または設定されていれば `eil_gap_orbital`/`eil_gap_file`）でフェルミ面の表面を色分けします。渦や表面の計算で使う固定 $k_z$ 断面ではなく, 実際の 3 次元 Wannier フェルミ面全体の上で, ギャップの符号反転やノード（ゼロになる線）, 異方性を手早く確認できます。
@@ -378,7 +378,7 @@ $sigma$ も $sigma^((1))$ も各バンドの寄与の単純な和になってい
 - 垂直入射の反射率 $R(omega) = |(N - 1) \/ (N + 1)|^2$（$N = sqrt(epsilon)$ は複素屈折率です）
 - *金属光沢の色*: 反射率 $R(omega)$ を標準的な色計算（CIE 1931 2° 標準観測者と標準光源 D65）で変換し, sRGB 値（16 進表記・RGB 8bit・色度座標 $x y$・輝度 $Y$）を出力します。`poly` 行は 3 方向の平均による多結晶相当の色です。
 
-非金属は鏡面反射率が小さく（$n approx 1.5$ なら $R approx 0.04$）ほぼ無彩色に見えるため, 実際の色は物質を *通過した* 光で決まります。そこで吸収係数 $alpha = 2 omega kappa \/ (planck.reduce c)$ から次の 2 つの色も出力します。
+非金属は鏡面反射率が小さく（$n approx 1.5$ なら $R approx 0.04$）ほぼ無彩色に見えるため, 実際の色は物質を *通過した* 光で決まります。そこで吸収係数 $alpha = 2 omega kappa \/ (ℏ c)$ から次の 2 つの色も出力します。
 
 - *透過色*: 厚さ $d$ の板を通り抜けた光の透過率 $T = (1-R)^2 e^(-alpha d) \/ (1 - R^2 e^(-2 alpha d))$ から計算した色です。*この色は厚さ $d$ に依存する量* であり, 金属光沢のような物質固有の定数ではありません。
 - *体色（粉体・顔料）*: 粉体や顔料の拡散反射率（Kubelka--Munk 模型）から計算した色です。散乱の目安となる実効散乱長 $l$ で調整します。
@@ -697,7 +697,7 @@ $T_c$ 以下の超伝導状態で, ギャップ $Delta$ が有限の大きさま
 
 `option=12, 13` と同じ超伝導スピン感受率から, NMR（核磁気共鳴）実験で測られる代表的な 2 つの量, Knight shift $K$ とスピン格子緩和率 $1\/(T_1 T)$ を計算します。
 
-$ K(T) prop chi'_s (bold(q)=0, omega -> 0), quad 1\/(T_1 T) prop angle.l |A(bold(q))|^2 chi''_s (bold(q), omega_0) angle.r_bold(q) \/ omega_0 . $
+$ K(T) prop chi'_s (bold(q)=0, omega -> 0), quad 1\/(T_1 T) prop ⟨ |A(bold(q))|^2 chi''_s (bold(q), omega_0) ⟩_bold(q) \/ omega_0 . $
 
 同じ温度・$bold(k)$ メッシュ・$bold(q)$ メッシュ・`delta` で *正常状態* の値も同時に計算されます。実験と比較するときは, 生の値そのものではなく, 正常状態に対する *比*（$K_s\/K_n$ や $(1\/T_1T)_s\/(1\/T_1T)_n$）を使ってください（`nmr_sc.dat` の生の列は確認用です）。
 
@@ -788,71 +788,88 @@ olist = [[0, 3], [1, 4], [2, 5]]
 
 == 伝導計算パラメータ
 
-- `tau_const` （実数, 単位: fs）: `tau_mode='const'` のときに使う定数緩和時間 $tau$（`'e2'`, `'dos'` ではフェルミ準位での $tau$）。`'epa'`, `'flex'` では使われないので正の値である必要はなく, ライブラリ関数に直接渡す場合は `None` でも構いません。定数近似では自由パラメータであり, 実験値との比較から決めます（例: 金属では 1〜100 fs 程度）。なお $R_H$ は $tau^2\/tau^2$ を持つため定数 $tau$ には *依存しません*。`tau_mode='const'` では, ホール係数はフェルミ窓の広がり以外に温度依存性を持たない純粋なバンド構造由来の量になります。
+ボルツマン輸送計算（`option=5`）や光学伝導計算（`option=6`）で使う緩和時間・メッシュ収束のパラメータです。
 
-- `tau_mode` （文字列, 既定 `'const'`）: option=5 の緩和時間モデル。
-  - `'const'`: 定数 `tau_const`（$bold(k)$・バンドに依らない）。
-  - `'epa'`: 電子フォノン平均結合（Samsonidze--Kozinsky の EPA）による $tau(bold(k))$。`epa_file` が必要です。$R_H (T)$ やシートごとの移動度差が意味を持つのはこのモードです。
-  - `'e2'`: フェルミ液体型 $tau$。$1\/tau prop (epsilon-mu)^2 + (pi k_B T)^2$（電子間散乱）で, フェルミ準位で `tau_const` になるよう規格化。
-  - `'dos'`: $tau prop 1\/D(epsilon)$（散乱率が終状態の DOS に比例するフェルミの黄金律）。フェルミ準位との比として使い, $tau(epsilon) = tau_"const" D(mu)\/D(epsilon)$。
-  - `'flex'`: FLEX 自己エネルギーによる準粒子 Boltzmann。同じ温度で `sw_out_self=True` として FLEX を解いた `self_en_wannier.npz` が必要です。化学ポテンシャルは FLEX のもの（`fill` は使わない）で, `tau_const` は無視されます。電流バーテックス補正は含みません（バブル近似）。
-    #detail[軌道表示の行列 $Sigma(bold(k), i omega_n)$ を *FLEX を解いた k メッシュ上で* Padé により実軸へ接続し（補間した値ではなくソルバーのデータそのものなので, 補間ノイズによる偽の極が出ません）, 実エネルギー格子上の $Sigma^R (bold(k), epsilon)$ を輸送の k メッシュへ多重線形補間してバンドに射影します（凸結合なので因果性が保たれます）。そこから $Z = [1 - partial "Re" Sigma^R \/ partial epsilon]^(-1)$, $epsilon^* = Z(xi + "Re" Sigma^R (0))$, $Gamma = -"Im" Sigma^R (epsilon^*)$ から, エネルギー $epsilon^*$, 速度 $Z v$, 寿命 $tau^* = hbar \/ (2 Z Gamma)$ を使います。$Gamma$ を $epsilon^*$ で評価するので, ゼーベック係数に効く散乱の粒子--正孔非対称性が入ります。]
-  実行時にフェルミ面平均 $angle.l tau angle.r$, フェルミ窓での範囲, および $angle.l tau^2 angle.r \/ angle.l tau angle.r^2$ が出力されます。最後の量は定数 $tau$ でちょうど 1 になり, $tau(bold(k))$ が $R_H$ を定数 $tau$ の値からどれだけずらすかを表します。
+- *`tau_mode`* （文字列, 既定値 `'const'`）: `option=5` で使う緩和時間 $tau$ のモデルを選びます。
+  #table(
+    columns: (auto, 1fr),
+    [*値*], [*モデルの内容*],
+    [`'const'`], [定数 `tau_const` を使います（$bold(k)$ やバンドに依存しません）。],
+    [`'epa'`], [電子フォノン平均結合（Samsonidze–Kozinsky の EPA）から $tau(bold(k))$ を求めます（`epa_file` が必要）。$R_H(T)$ やシートごとの移動度の違いを議論したいときに使います。],
+    [`'e2'`], [フェルミ液体型の散乱率 $1\/tau prop (epsilon-mu)^2 + (pi k_B T)^2$ を使います（フェルミ準位で `tau_const` に規格化）。],
+    [`'dos'`], [終状態の状態密度に比例する散乱率 $tau(epsilon) = tau_"const" D(mu)\/D(epsilon)$ を使います。],
+    [`'flex'`], [同じ温度で事前に計算した FLEX 自己エネルギー（`self_en_wannier.npz`）から準粒子寿命を求めます（`fill` や `tau_const` は使わず, FLEX 側の $mu$ を使います）。],
+  )
+  ※ 実行時にはフェルミ面平均 $⟨ tau ⟩$, フェルミ窓での範囲, および $⟨ tau^2 ⟩ \/ ⟨ tau ⟩^2$（定数 $tau$ からのずれの目安）が出力されます。
+  #detail[
+    `'flex'` モードでは, 軌道表示の行列 $Sigma(bold(k), i omega_n)$ を FLEX を解いた $bold(k)$ メッシュ上で Padé 接続し, 実エネルギー格子上の $Sigma^R(bold(k), epsilon)$ を輸送の $bold(k)$ メッシュへ多重線形補間してバンドに射影します。そこから $Z = [1 - partial "Re" Sigma^R \/ partial epsilon]^(-1)$, $epsilon^* = Z(xi + "Re" Sigma^R(0))$, $Gamma = -"Im" Sigma^R(epsilon^*)$ を求め, 準粒子エネルギー $epsilon^*$, 速度 $Z v$, 寿命 $tau^* = hbar \/ (2 Z Gamma)$ を使います（電流バーテックス補正は含みません）。
+  ]
 
-- `epa_file` （文字列 または `None`）: `tau_mode='epa'` のときに読み込む `epa.x`（`job='egrid'`）の出力ファイルパス。ハミルトニアンのエネルギーは QE 計算と同じ基準（フェルミ準位を 0 にずらしていないもの）である必要があります。
-  #detail[散乱率は EPA の原著者による BoltzTraP 実装（`epa_calc`）と同じ形で評価します: $|g|^2$ はエネルギー区間ごとに一定, 終状態の状態密度 $rho(epsilon plus.minus omega)$ は輸送の k メッシュから作った細かい DOS を補間, ギャップ中央より下を価電子帯・上を伝導帯の格子に割り当て, 格子の外の状態は端の区間を使い, $tau lt.eq 1$ ns。区間の端 `edge` は QE 計算の絶対エネルギー（VBM/CBM）なので, Wannier ハミルトニアンのエネルギーも同じ基準である必要があります（フェルミ準位を 0 にずらしたモデルでは区間がずれます）。]
-- `epa_pair_file` （文字列 または `None`, 既定 `None`）: 線形 Eliashberg 方程式（option 15, SOC なし）に, この `epa.x`（`job='egrid'`）出力から作ったフォノン媒介の引力を, スピン・電荷揺らぎの対形成相互作用に加えて取り込みます。効くのは s 波（等方的）の成分だけです。
-  #detail[相互作用は遅延のある密度--密度型 $W(i nu) = -(1\/eta) sum_nu angle.l g_nu^2 angle.r_"FS" 2 omega_nu \/(nu^2 + omega_nu^2)$ で, 各サイト内の全軌道に等しく働く局所的なもの（Kanamori 表記で $U = U' = W$, $J = 0$）です。$eta$ はこの軌道表示の相互作用のバンド表示での振幅をフェルミ面平均したときの重なりの因子で, フェルミ面平均した等方的な結合が EPA の $lambda = 2 N_F sum_nu angle.l g_nu^2 angle.r \/ omega_nu$ に一致するよう規格化しています。$bold(q)$ に依存しないので効くのは s 波（等方的）の成分だけで, d 波などの符号反転するギャップの固有値は変わりません。フォノンの自己エネルギー（$1 + lambda$ の質量繰り込み）は含まないので, フォノンの寄与はやや過大評価になります。EPA の格子の端は絶対エネルギーなので, ハミルトニアンも同じ基準である必要があります。フェルミ面が EPA の二つの格子にまたがる場合は警告が出ます（金属では一つの格子がフェルミ準位を含むように取ってください）。]
-- `epa_pair_scale` （実数, 既定 1）: そのフォノン結合に掛ける倍率。スピン揺らぎとフォノンの競合を調べるときに使います。
+- *`tau_const`* （実数, 単位: fs）: `tau_mode='const'` で使う一定の緩和時間 $tau$ です（`'e2'`, `'dos'` ではフェルミ準位での値）。金属では 1〜100 fs 程度が目安です。`'epa'`, `'flex'` では使われません。なお, ホール係数 $R_H$ は $tau^2 \/ tau^2$ で相殺するため, `tau_mode='const'` のときは $tau$ の値に依存せず純粋なバンド構造由来の量になります。
 
-- `flex_gamma_imp` （実数, 単位: eV, 既定 0）: `tau_mode='flex'` で $-"Im" Sigma^R$ に加える不純物減衰 $Gamma_"imp"$（マティーセン則）。低温で FLEX の $Gamma prop T^2$ が小さくなりすぎるときの残留抵抗に相当します。
+- *`epa_file`* （文字列 または `None`）: `tau_mode='epa'` のときに読み込む `epa.x`（`job='egrid'`）の出力ファイルパスです。ハミルトニアンのエネルギー基準は QE 計算と同じ（フェルミ準位を 0 にずらしていないもの）にしておく必要があります。
+  #detail[散乱率は EPA の原著者による BoltzTraP 実装（`epa_calc`）と同じ形で評価します: $|g|^2$ はエネルギー区間ごとに一定, 終状態の状態密度 $rho(epsilon plus.minus omega)$ は輸送の k メッシュから作った細かい DOS を補間, ギャップ中央より下を価電子帯・上を伝導帯の格子に割り当て, 格子の外の状態は端の区間を使い, $tau lt.eq 1$ ns。区間の端 `edge` は QE 計算の絶対エネルギー（VBM/CBM）なので, Wannier ハミルトニアンのエネルギーも同じ基準である必要があります。]
 
-- `flex_npade` （整数, 既定 40）: `tau_mode='flex'` の Padé 接続に使う松原点の最大数（次数 `flex_npade/2`〜`flex_npade` の因果的な結果の中央値を使います）。どの次数も因果的にならない k 点は, 非因果なエネルギー区間を両端から補間して修復し, その数を警告として表示します。FLEX の k メッシュは `self_en_wannier.npz` に記録されます。`freq_grid='ir'` で解いた FLEX の $Sigma$ はサンプリング点の値（`sigma_ir`）から接続し, 点数が `flex_npade` より少なければ全点を使います。`ir_eps=1e-14` 程度を推奨します（option=14 の「周波数格子」の節を参照）。
+- *`epa_pair_file`* （文字列 または `None`, 既定値 `None`）: 線形 Eliashberg 方程式（`option=15`, SOC なし）に `epa.x` 出力から作ったフォノン媒介の引力を追加します（スピン・電荷揺らぎに上乗せされ, 等方的な $s$ 波成分にのみ効きます）。倍率は `epa_pair_scale`（既定値 `1.0`）で調整できます。
+  #detail[相互作用は遅延のある密度--密度型 $W(i nu) = -(1\/eta) sum_nu ⟨ g_nu^2 ⟩_"FS" 2 omega_nu \/(nu^2 + omega_nu^2)$ で, 各サイト内の全軌道に等しく働く局所的なもの（$U = U' = W, J = 0$）です。フェルミ面平均した等方的な結合が EPA の $lambda = 2 N_F sum_nu ⟨ g_nu^2 ⟩ \/ omega_nu$ に一致するよう規格化しています。フォノンの自己エネルギー（質量繰り込み $1+lambda$）は含まないため, フォノンの寄与はやや大きめに出ます。フェルミ面が EPA の 2 つの格子にまたがる場合は警告が出ます。]
 
-- `hall_mesh_list` （リスト または `None`, 既定 `None`）: option=5 のホール係数に対する $bold(k)$ メッシュ収束スイープ。例: `[20,30,40]` や `[(20,20,10),(30,30,15)]`。各要素は整数（立方メッシュ）か `(Nx,Ny,Nz)` タプルです。`None` の場合は `(Nx,Ny,Nz)` 単一メッシュのみで, 収束情報は得られません。粗いメッシュでは $sigma^((1))$ が符号ごと誤り得るため, 新しい物質では最低一度はスイープすることを強く推奨します。
+- *`flex_gamma_imp`* （実数, 単位: eV, 既定値 `0`）: `tau_mode='flex'` で $-"Im" Sigma^R$ に加える不純物散乱 $Gamma_"imp"$ です。低温で FLEX の散乱が小さくなりすぎるときの残留抵抗として使います。
 
-- `sw_tdf` （bool）: `True` にすると輸送分布関数（TDF）を先に計算し, そのエネルギー積分から輸送係数を求めます（エネルギー依存緩和時間に対応する場合に有効）。
+- *`flex_npade`* （整数, 既定値 `40`）: `tau_mode='flex'` の Padé 接続に使う松原周波数の最大点数です。既定の IR 基底で解いた $Sigma$ を使う場合は `ir_eps=1e-14` 程度をおすすめします（詳しくは `option=14` の「周波数格子」をご覧ください）。
 
-伝導モード（option=5,6）のスピン縮退因子は `sw_soc` に従います。`sw_soc=False` ではバンドがスピン縮退しているとして $g_s=2$ を, `sw_soc=True` ではハミルトニアンに両スピンが既に含まれているとして $g_s=1$ を使います。
+- *`hall_mesh_list`* （リスト または `None`, 既定値 `None`）: `option=5` でホール係数の $bold(k)$ メッシュ収束を確認するためのリストです（例: `[20, 30, 40]` や `[(20,20,10), (30,30,15)]`）。ホール伝導度 $sigma^((1))$ は粗いメッシュで符号ごと誤りやすいため, 新しい物質では一度このスイープで確認することをおすすめします。
+
+- *`sw_tdf`* （bool）: `True` にすると, 先に輸送分布関数（TDF）を計算してからエネルギー積分を行います（エネルギーに依存する緩和時間を扱う場合に有効です）。
+
+※ 伝導モード（`option=5, 6`）のスピン縮退因子 $g_s$ は `sw_soc` に従って自動設定されます（`sw_soc=False` なら $g_s=2$, `sw_soc=True` なら $g_s=1$）。
 
 == 軌道・相互作用パラメータ
 
-- `olist` （リスト）: カラープロット（color_option=1）で使用する軌道インデックスのリスト（「カラープロット設定」の節を参照）。
+- *`olist`* （リスト）: カラープロット（`color_option=1`）で RGB に割り当てる軌道番号のリストです（詳しくは「カラープロット設定」をご覧ください）。
 
-- `U` （実数, 単位: eV）: オンサイトクーロン斥力（ハバード$U$）。FLEX/RPA計算で使用。磁性・超伝導の計算には重要なパラメータです。
+- *`U`* （実数, 単位: eV）: オンサイトクーロン斥力（ハバード $U$）です。RPA や FLEX の計算で使う基本パラメータです。
 
-- `J` （実数, 単位: eV）: オンサイトフント結合定数。$U' = U - 2J$（金森遮蔽）が自動で計算されます。
+- *`J`* （実数, 単位: eV）: オンサイトフント結合定数です。軌道間クーロン相互作用は金森の関係式 $U' = U - 2J$ から自動で設定されます。
 
-- `chiolist`, `site` （整数配列, 既定は未定義）: $chi$ の軌道対の基底（1始まりの軌道番号の組 $(a, b)$ の並び）と, 各組のサイト番号。未定義なら `site_prof` から全軌道の組を作ります。d-p 模型や周期アンダーソン模型のように相互作用が一部の軌道（d, f）にしかない場合は, *相関軌道の組だけ* を並べると, $U$ をその軌道だけに入れた全軌道の計算と同じ RPA・FLEX・線形 Eliashberg の結果を, 組の数 $N_"corr"^2$ の小さな基底で得られます（$Sigma$, $Delta$ は相関軌道にだけ現れます）。SOC ありでは相関軌道の全スピンの組を含めてください（相関軌道 $n$ 個なら $4 n^2$ 組）。出力される $chi$ は相関軌道の部分だけで, 伝導電子を含む全体の感受率ではありません。また FLEX の $Sigma$ の静的部分は相関軌道にだけ入り, $epsilon_d - epsilon_p$ を実質的に動かすので, 静的部分の扱い（二重計上）に注意してください。
-- `orb_dep` （bool）: `True`にすると軌道依存の相互作用行列 `Umat`, `Jmat` を使用します。`False`（デフォルト）では `U`, `J` の一定値を全軌道に適用します。`Umat` の対角は軌道内 $U_(i i)$, 非対角は軌道間 $U'_(i j)$ そのもの（$U' = U - 2J$ の金森関係は再適用されません）, `Jmat` は $J_(i j)$ です。いずれも実数行列で, 大きさは $N_"orb" times N_"orb"$, または `site_prof` が同じ軌道数のサイトを複数並べている場合は1サイト分の大きさでも構いません（その場合は各サイトに同じ行列が複製されます。例: 5軌道のセットを2-Fe・10軌道模型へ）。頂点関数が読むのは同一サイト上の軌道対のみなので, サイト間ブロックは参照されません。
+- *`orb_dep`* （bool, 既定値 `False`）: 軌道ごとに異なる相互作用行列 `Umat`, `Jmat` を使う場合に `True` にします（`False` のときは全軌道で一定の `U`, `J` を使います）。
+  - `Umat` の対角成分が軌道内 $U_(i i)$, 非対角成分が軌道間 $U'_(i j)$ です（$U' = U - 2J$ は自動適用されません）。
+  - 同じ軌道数のサイトが複数ある模型では, 1 サイト分の行列を与えると各サイトに自動で複製されます（例: Fe-5 軌道の行列を 2-Fe・10 軌道模型へ適用）。
 
-- `UJ_material` （文字列, 任意）: `orb_dep=True` のとき, `Umat`, `Jmat` を直接書く代わりに保存済みのパラメータセット（鉄系超伝導体の cRPA $U$/$J$ など）を読み込みます。読み込み元は `UJ_dir`（デフォルト `UJ`）で, 物質ごとのファイルを置いたディレクトリ `{UJ_dir}/{UJ_material}.toml`, または複数物質をテーブル（`[FeSe]` など）で納めた単一の TOML ファイルのどちらでも構いません。各エントリの `U`, `J` はフラット（行優先で $N_"orb"^2$ 個）でも入れ子の行リストでも記述でき, `source`/`doi`（読み込み時に表示）と `orbitals`（ファイルの軌道順の名前。長さを検査）を持たせられます。同梱セット: `FeSe`, `FeTe`, `LiFeAs`, `BaFe2As2`, `LaFeAsO`, `LaFeAsOnakamura`（Fe-$d$ 5軌道の cRPA 値。出典は各ファイルの `source`/`doi` に記載しており, 使用する際はその論文を引用してください）。いずれも1サイト分のセットで, 多サイト模型では `orb_dep` の項で述べたように各サイトへ複製されます。ファイルの軌道順はハミルトニアンの軌道順と一致している必要があります。`None`（デフォルト）: ヘッダに書かれた `Umat`, `Jmat` を使用します。
+- *`UJ_material`* （文字列 または `None`, 既定値 `None`）: `orb_dep=True` のとき, `Umat`/`Jmat` を手書きする代わりに保存済みの cRPA パラメータセットを `UJ_dir`（既定 `'UJ'`）から読み込みます。
+  - 同梱セット: `'FeSe'`, `'FeTe'`, `'LiFeAs'`, `'BaFe2As2'`, `'LaFeAsO'`, `'LaFeAsOnakamura'`（Fe-$d$ 5 軌道用。ハミルトニアンの軌道順と一致している必要があります。論文等で使う際は各ファイルの `source`/`doi` を引用してください）。
 
-- `m_diis_num` （整数, 任意）: FLEX (option=14) および非線形 Eliashberg (option=23) で使う DIIS（Pulay 加速混合）の履歴長。$2$ 以上で Pulay 外挿が有効, $1$ で線形混合へフォールバック。未定義の場合は 5 になります。値を大きくするほど収束は速まりますがメモリ消費が増えます（$N_x N_y N_z dot N_w dot N_"orb"^2$ 倍）。
+- *`chiolist`, `site`* （整数配列, 既定は未定義）: 感受率 $chi$ を計算する軌道対（1 始まり）とサイト番号のリストです。未定義のときは `site_prof` から全軌道の組が自動生成されます。自分で与える場合は, 対 $(a, b)$ を入れたら逆順の $(b, a)$ も入れ, 同じ対を 2 度並べないでください。
+  #detail[
+    松原周波数の $chi_0$ は対称性 $chi_(a b, c d) = chi^*_(d c, b a)$ を使って独立な成分だけを計算するため, 逆順の対が必要です。この条件を満たさないと, SOC なしの RPA・FLEX・Eliashberg は `get_chi_map: missing reversed orbital pair`（逆順の対が無い）または `get_chi_map: duplicate orbital pair`（重複）の `FortranError` で止まります。
+
+    $d$-$p$ 模型や周期アンダーソン模型のように相互作用が一部の軌道（$d$, $f$ など）にだけある場合は, 相関軌道の組だけを並べると計算を大幅に小さくできます（$Sigma$ と $Delta$ は相関軌道にのみ現れます）。SOC ありの場合は全スピンの組（相関軌道 $n$ 個なら $4 n^2$ 組）を含めてください。また, FLEX の $Sigma$ の静的部分が $epsilon_d - epsilon_p$ を実質的に動かすため, 二重計上の扱いにご注意ください。
+  ]
+
+- *`m_diis_num`* （整数, 既定値 `5`）: FLEX（`option=14`）や非線形 Eliashberg（`option=23`）で収束を速める DIIS 混合の履歴数です（$1$ で線形混合）。大きくすると収束が速くなる一方, メモリ消費が増えます。
 
 == ギャップ関数の対称性（`gap_sym`）
 
-Eliashberg方程式（option=15,23）を解く際, または SC chi 計算（option=12,13）の初期ギャップ形状を生成する際の対称性を指定します。
+Eliashberg 方程式（`option=15, 23`）の初期ギャップや, 超伝導状態計算（`option=12, 13, 24〜27`）で使うギャップ形状を指定します。
 
 #table(
   columns: (auto, 1fr),
   [*gap_sym*], [*対称性*],
-  [0], [$s$波（全ての$bold(k)$で正）],
-  [1], [$d_(x^2-y^2)$波（$cos k_x - cos k_y$型）],
-  [2], [$s^plus.minus$波（ネスティングベクトルを挟んで符号反転）],
-  [3], [$d_(x y)$波（$sin k_x sin k_y$型）],
-  [4], [$d_(x z)$波（$sin k_x sin k_z$型）],
-  [5], [$d_(y z)$波（$sin k_y sin k_z$型）],
-  [6], [$d + i d$（カイラル, 複素: index 1 $+ i dot$ index 3）],
-  [7], [$d_(x z) + i d_(y z)$（カイラル, 複素: index 4 $+ i dot$ index 5）。$|phi|$ が $k_z=0$ 面全体で消えるため *水平* ライン節を持つ],
-  [-1], [$p_x$波],
-  [-2], [$p_y$波],
-  [-3], [$p + i p$（カイラル, 複素: $p_x + i p_y$）],
+  [0], [$s$ 波（すべての $bold(k)$ で正）],
+  [1], [$d_(x^2-y^2)$ 波（$cos k_x - cos k_y$ 型）],
+  [2], [$s^plus.minus$ 波（ネスティングベクトルを挟んで符号反転）],
+  [3], [$d_(x y)$ 波（$sin k_x sin k_y$ 型）],
+  [4], [$d_(x z)$ 波（$sin k_x sin k_z$ 型）],
+  [5], [$d_(y z)$ 波（$sin k_y sin k_z$ 型）],
+  [6], [$d + i d$（カイラル複素: index 1 $+ i dot$ index 3）],
+  [7], [$d_(x z) + i d_(y z)$（カイラル複素: index 4 $+ i dot$ index 5。$k_z=0$ 面全体に水平ライン節を持ちます）],
+  [-1], [$p_x$ 波],
+  [-2], [$p_y$ 波],
+  [-3], [$p + i p$（カイラル複素: $p_x + i p_y$）],
 )
 
-カイラルな指定（$6, 7, -3$）は複素であり, カーネルもシードも実数である*線形 Eliashberg 方程式（option=15）の初期値には使えません*。実数の相方を別々に計算し（$d+i d$ なら 1 と 3, $d_(x z)+i d_(y z)$ なら 4 と 5, $p+i p$ なら $-1$ と $-2$）, 縮退と直交性を確認したうえで $Delta_1 plus.minus i Delta_2$ を後から組んでください（カイラリティは線形理論では決まらず, $T_c$ 以下の凝縮エネルギーが選びます）。これらは Eilenberger の形状因子（option=24,25,26）用で, そちらではそのまま使えます。
+※ `6, 7, -3` のカイラル（複素）対称性は Eilenberger モード（`option=24〜26`）専用です。実数のカーネルを使う線形 Eliashberg（`option=15`）の初期値には直接使えないため, 対応する実数の相方（例: $p_x$ と $p_y$）を別々に解いてから組み合わせてください。
 
-形状因子は模型の格子ベクトルから自動で作られるので, fcc・bcc・六方晶などでも表の対称性を正しく持ちます。鉄系の $s^plus.minus$（`gap_sym=2`）では, 符号を反転させるボンドの長さを `gap_rcut` [Å] で指定できます（例: 結晶軸 $a$）。2-Fe セルのように反転がサイトを入れ替える多サイト模型では, 軌道基底のギャップ（`eil_gap_orbital` / `eil_gap_file`）を使ってください。
+形状因子は模型の格子ベクトルから自動で作られるため, fcc・bcc・六方晶などでも正しい結晶対称性を保ちます。鉄系の $s^plus.minus$（`gap_sym=2`）では, 符号を反転させるボンド長を `gap_rcut` [Å] で指定できます（例: 結晶軸 $a$）。2-Fe セルのように反転操作でサイトが入れ替わる多サイト模型では, 軌道基底のギャップ（`eil_gap_orbital` / `eil_gap_file`）を使ってください。
 
 #detail[
 $cos(2 pi k_x)$ などの簡約座標で書いた形では, これらの調和関数がラベル通りの対称性を持つのは正方晶・直交系の 1 サイト格子だけです。fcc・bcc・六方晶のセルでは $cos(2 pi k_x) - cos(2 pi k_y)$ は周期的ではあっても $B_(1g)$ *ではなく*, 結晶のデカルト $C_(4z)$ で符号が反転しません。そこで形状因子は, 模型の R シェル上の*デカルト格子調和関数*として構成しています。
@@ -868,124 +885,124 @@ $s^plus.minus$（`gap_sym=2`）だけは例外で, シェルを対称性から�
 注意点が 2 つあります。カイラルな組は 2 つの相方で同じシェルを共有する必要があります（そうしないと, 両者を混ぜる回転に対して $|phi|$ が不変になりません。六方晶の $E_(2g)$ は相方ごとに別シェルを使うと 77% ずれます）。これはコード側で自動的に処理します。もう一つは*多サイト*セルで, ペアリングのボンドは $bold(R)$ ではなく $bold(R) + bold(tau)_j - bold(tau)_i$ なので, サブ格子の位相が依然として欠けます。鉄系の 2-Fe セルのように反転がサイトを入れ替える模型では, 軌道基底のルート（`eil_gap_orbital` / `eil_gap_file` と Nagai–Nakamura のバンド射影）を使ってください。
 ]
 
-== $bold(k)$空間の設定
+== $bold(k)$ 空間の設定
 
-- `kz` （実数, 規格化単位）: option=2のフェルミ面プロットにおける$k_z$の値。$0 \sim 0.5$の範囲で指定します（$k_z = 0$は$Gamma$点面, $k_z = 0.5$はゾーン境界面）。
-
-- `kscale` （リスト or 実数）: option=3の3次元フェルミ面表示における各軸の表示スケール。例: `kscale=[1.0, 1.0, 0.5]`とすると$k_z$方向を半分に縮めて表示。既定値の`[1.0, 1.0, 1.0]`のときのみフェルミ面は第一 BZ（Wigner–Seitz 胞）に折り畳まれます。
-
-- `k_sets` （リストのリスト）: symmetry lineの各端点のk座標（規格化単位, $0 \sim 1$）。自動生成ではなく手動で対称線を設定したい場合に定義します。例: `k_sets=[[0,0,0],[0.5,0,0],[0.5,0.5,0]]`
-
-- `xlabel` （文字列のリスト）: `k_sets`に対応するラベル。例: `xlabel=[r'$\Gamma$','X','M']`
-
-- `at_point` （リスト）: option=8で感受率を計算する$bold(q)$点の座標（規格化単位）。
+#table(
+  columns: (auto, auto, 1fr),
+  [*変数*], [*型 / 既定値*], [*説明*],
+  [`kz`], [実数 / `0.0`], [`option=2`（2D フェルミ面）で切り出す $k_z$ 断面の位置です（$0$ が $Gamma$ 点面, $0.5$ がゾーン境界面）。],
+  [`kscale`], [リスト / `[1,1,1]`], [`option=3`（3D フェルミ面）の各軸の表示倍率です（例: `[1.0, 1.0, 0.5]` で $k_z$ を半分に圧縮）。既定値 `[1,1,1]` のときのみ第一 BZ 内に折り畳まれます。],
+  [`k_sets`], [リスト / 自動], [バンド図などの対称線の端点座標（規格化単位 $0〜1$）です。例: `[[0,0,0],[0.5,0,0],[0.5,0.5,0]]`。],
+  [`xlabel`], [リスト / 自動], [`k_sets` に対応する各点のラベルです。例: `[r'$\Gamma$', 'X', 'M']`。],
+  [`at_point`], [リスト], [`option=8, 13` で感受率を計算する特定の $bold(q)$ 点（規格化単位）です。],
+)
 
 == スイッチ類
 
-- `sw_unit` （bool）: `True`（デフォルト）で国際単位系（SI）の物理定数を使用し, 出力も実際の物理単位で得られます。`False`にすると$hbar = k_upright(B) = e = 1$の無次元系になります。
+#table(
+  columns: (auto, auto, 1fr),
+  [*変数*], [*既定値*], [*説明*],
+  [`sw_unit`], [`True`], [`True` で国際単位系（SI / eV）の物理単位を出力します。`False` にすると $hbar = k_upright(B) = e = 1$ の無次元単位系になります。],
+  [`sw_omega`], [`False`], [`option=11` の周波数軸（`True`: 実周波数, `False`: 松原周波数）, および `option=9, 11` の描画成分（`True`: 虚部, `False`: 実部の絶対値）を切り替えます。],
+  [`sw_self`], [`False`], [`option=4, 15, 23` で FLEX 自己エネルギーを取り込む場合に `True` にします。],
+  [`sw_out_self`], [`False`], [`True` にすると計算した自己エネルギー（`self_en.npz`, `self_en_wannier.npz`）やギャップ（`gap.npy`, `gap_wannier.npz`）をファイルに保存します。],
+  [`sw_in_self`], [`False`], [`True` にすると前回の `sigma.bin` を初期値として読み込みます（継続計算用）。],
+  [`sigma_in_scale`], [`1.0`], [`sw_in_self=True` で読み込んだ $Sigma$ に掛ける倍率です。$U$ アニーリングでは $(U_"new"\/U_"old")^2$ を目安にします。],
+  [`sw_from_file`], [`False`], [`sw_self=True` と併用すると, `self_en.npz` を読み込んで FLEX 計算をスキップし, 直接 Eliashberg 計算を行います。],
+  [`sw_check_only`], [`False`], [`option=23`（非線形 Eliashberg）専用です。`True` にすると線形段階（Stoner 因子と $lambda_"eliash"$）の判定だけで終了します。],
+  [`sw_rescale_flex`], [`True`], [`option=14` で反復中に Stoner 因子が 1 に達したとき, $chi_0$ を抑えて発散を防ぐ安全スイッチです（収束解にはバイアスを残しません）。],
+  [`freq_grid`], [`'ir'`], [FLEX / Eliashberg（`option=14, 15, 16, 23`）の周波数格子です。既定は高速な `'ir'`, 等間隔格子を使う場合は `'matsubara'` にします。],
+  [`ir_wmax` / `ir_eps`], [`None` / `1e-8`], [IR 基底のエネルギー上限（`None` で $2 max|epsilon_bold(k)-mu|$）と精度です。Padé 接続を使う場合は `ir_eps=1e-14` 程度を推奨します。],
+  [`sw_chi0_tail`], [`True`], [`matsubara` 格子で $chi_0$ の打ち切り誤差を $O(1\/N_w^2)$ に改善します（SOC なし経路のみ, IR 基底では無視されます）。],
+  [`sw_dec_axis`], [`False`], [バンド図（`option=0`）とフェルミ面（`option=2, 3`）専用の描画機能です。体心格子（122 セルなど）を慣用直交軸へ展開（unfold）して比較しやすくします。],
+)
 
-- `sw_omega` （bool）: option=11 でペアリング感受率を実周波数（`True`）または松原周波数（`False`）で計算するかのスイッチ。option=9, 11 の $bold(q)$ マップでは, `True` で虚部, `False` で実部の絶対値を描きます。
+※ 対称性なし Eliashberg（`sw_nosym`, `zeeman_h`, `fflo_q`, `nosym_arnoldi_m`）は `option=15` の節を, 不純物スーパーセル（`imp_cell`, `imp_sites`, `imp_conc`, `imp_seed`, `imp_V`）は `option=21` の節をご覧ください。
 
-- `sw_self` （bool）: option=4 (スペクトル) / option=15 (線形 Eliashberg) / option=23 (非線形 Eliashberg) で FLEX の自己エネルギーを使うかどうか。`True` にすると繰り込まれたグリーン関数を用います。
-
-- `sw_out_self` （bool）: `True` にすると FLEX の自己エネルギーを `self_en.npz`, `self_en_wannier.npz`（一様格子では `sigma.bin` も）に, option=15, 23 ではギャップを `gap.npy`, `gap_iw.npy`, `gap_wannier.npz` に出力します。
-
-- `sw_in_self` （bool）: `True` にすると FLEX 計算の初期自己エネルギーとして前回の `sigma.bin` を読み込みます（自己無撞着ループの収束を早める）。
-
-- `sigma_in_scale` （float, 既定 1.0）: `sw_in_self=True` で読み込んだ $Sigma$ seed に掛ける係数。$U$ アニーリング用で, $(U_"new"\/U_"old")^2$ が目安（option=14 の説明参照）。
-
-- `sw_from_file` （bool）: `True`（`sw_self=True` と併用）にすると自己エネルギーを `self_en.npz` から読み込み, FLEX 計算を実行せずに直接 Eliashberg 計算を行います。保存時と周波数格子・温度が異なる場合は読み込みを拒否します。
-
-- `sw_check_only` （bool）: option=23（非線形 Eliashberg）専用。`True` で線形化方程式の段（Stoner 因子と $lambda_"eliash"$）で止めます（option=23 の節）。
-
-- `sw_rescale_flex` （bool）: option=14 の FLEX 計算で, 反復中に Stoner 因子が 1 に達した場合に $chi_0$ 全体を一律に $(1-10^(-4))\/S$ 倍して発散を防ぎます。収束解にバイアスは残りません（option=14 の「精度と実装上の近似」）。
-
-- `freq_grid` （`'ir'` / `'matsubara'`, 既定 `'ir'`）, `ir_wmax` （float または None）, `ir_eps` （float, 既定 $10^(-8)$）: option=14, 15, 16, 23 の周波数格子。`'ir'` で IR 基底のスパースサンプリングを使います（option=14 の「周波数格子」の節を参照。Padé で実軸へ接続するなら `ir_eps=1e-14` 程度）。
-
-- `sw_chi0_tail` （bool）: option=14,15,23（SOC なし経路）で $chi_0$ を tail 補正付きで評価します（既定 True。IR 基底では無視されます）。打ち切り誤差が $O(1\/N_w)$ から $O(1\/N_w^2)$ に改善し, 同じ精度なら小さい `Nw` で済みます（option=14 の「精度と実装上の近似」）。
-
-- `sw_nosym`, `zeeman_h`, `fflo_q`, `nosym_arnoldi_m`: 対称性を仮定しない線形 Eliashberg（option=15 の節を参照）。
-
-- `imp_cell`, `imp_sites`, `imp_conc`, `imp_seed`, `imp_V`: 不純物スーパーセル（option=21 の節を参照）。
-
-- `sw_dec_axis` （bool, *フェルミ面プロット専用*）: True にすると格子ベクトルを慣用的な直交軸で表し直し, $bold(R)$ も合わせて変換します。これは*描画*のための機能で, 中心格子（とりわけ体心の 122 セル）を見慣れた箱に展開（unfold）し, 10 軌道（2-Fe）のフェルミ面を 5 軌道（1-Fe）のものと直接比較できるようにするためのものです。*物理的な* $bold(k)$ における $E(bold(k))$ は厳密に保存されます。
-
-  バンド図（option=0）とフェルミ面（option=2, 3）でのみ使えます。
-
-  #detail[
-  `brav=1,2,6,7` では変換後の $bold(R)$ が半整数成分を持ちます。これは unfold そのものですが, 同時に $H(bold(k))$ が分解後の簡約座標 $bold(k)$ について周期的でなくなることを意味します。したがって BZ 和・FFT 畳み込み・既約 wedge の折り畳み・セル体積（$det("avec")$ は化学式単位あたりの体積ではなくなります）はいずれもこのスイッチ下では無効です。そのため描画系の option=0（バンド図）, option=2, option=3（フェルミ面）でのみ受け付け, それ以外のモードはエラーで停止します。バンド図が許可されるのは経路上で $E(bold(k))$ を評価するだけだからで, DOS（option=1）は BZ 和なので対象外です。option=0 で対称線を自動生成している場合は, 分解後（単純直交）の軸に合わせた経路を生成し直します（中心格子の経路は分解後の軸では別の物理的 $bold(k)$ を指すため）。`k_sets` を自分で指定した場合はそのまま使われるので, 分解後の軸で与える必要があります。六方晶・三方晶（$sqrt(3)\/2$ 成分）は, そもそも整数の直交格子に載せられません。ギャップの対称性についても本スイッチは不要です（デカルトの $bold(R)$ シェルから構成されます。上の `gap_sym` 参照）。
+#detail[
+  *`sw_dec_axis=True` の制約*: `brav=1,2,6,7` では変換後の $bold(R)$ が半整数成分を持つため, $H(bold(k))$ が分解後の簡約座標 $bold(k)$ について周期的でなくなります。そのため BZ 和・FFT 畳み込み・既約 wedge の折り畳み・セル体積（$det("avec")$）はすべて無効になり, 描画系の `option=0, 2, 3` 以外ではエラーで停止します（`option=0` の自動対称線は単純直交軸で作り直されますが, `k_sets` を手動指定した場合は分解後の軸で与える必要があります）。六方晶・三方晶は整数の直交格子に載せられません。
 ]
 
-=== Eilenberger パラメータ（option=24,25,26）
+=== Eilenberger パラメータ（option=24, 25, 26）
 
-準古典 Eilenberger ソルバを駆動します。
+準古典 Eilenberger ソルバで使うパラメータです。
 
-*共通（3 モード）:*
+*3 モード共通:*
 
-- `eil_coupling` （float）: 無次元の可分離ペアリング結合 $lambda$（$ |phi|^2 _"FS" = 1$）。大きいほど $T_c$ 上昇。
-- `eil_wc` （float, eV）: 固定 Matsubara カットオフエネルギー。ペアリングスケール／$T_c$ を決める。
-- `eil_fs_kind` （`None`/`'iso'`/`'ellipse'`/`'tb'`/`'cyl'`/`'sphere'`/`'spheroid'`/`'wannier'`）: フェルミ面。`None`=等方シリンダー（一様侵入長計算は `'ellipse'` にフォールバック）; 面内モデル FS `'iso'`/`'ellipse'`/`'tb'` と 3D モデル FS `'cyl'`（波打ちシリンダー）/`'sphere'`/`'spheroid'` は `eil_fs_params` から生成（3D の場合は `eil_fs_nkz` $> 1$ が必要）; `'wannier'`=読み込んだバンドの実 FS ＋フェルミ速度（対称性／マルチバンドは `gap_sym`, `delta0`, `eil_gap_orbital` から）。
-- `eil_fs_params` （tuple）: モデル FS パラメータ — 楕円質量 $(m_x, m_y)$, `tb` ホッピング, `'cyl'` の $(t, t_z)$, `'spheroid'` の $(m_x, m_y, m_z)$。
-- `eil_fs_nkz` （整数, 既定 1）: フェルミ面に積む $k_z$ スライス数（`'wannier'` または 3D モデル FS）。$1$=$k_z=0$ の 1 断面（擬 2D）, $> 1$=真の 3D FS。$k_z$ 依存のギャップでは *必須*（$gt.eq 16$）: 水平ライン節は $k_z=0$ 面上にあるため, 1 断面の FS ではギャップが恒等的に 0 になります。
-- `eil_fs_traj` （`None`/整数/tuple）: 渦・格子ソルバの軌道削減。コストは FS 点数に比例し, 3D FS では $10^3$–$10^4$ 点（モデルシリンダーは 24 方向）になります。`None`=全点使用, 整数=$beta$（方向）ビン数, `(n_beta, n_v, n_phi)`=方向／$|v_parallel|$ 分位／$phi$ ビンの完全指定。目安として $(48,4,8)$ は 1920 方向の FS を 176 点に削減し $times 17.7$ 高速化, バルクギャップのずれ 0.5%, 渦芯 LDOS ピークのずれ 0.2% です。答えが動かなくなるまで増やしてください。表面ソルバでは使いません（鏡面反射の相方を求めるのに $k_parallel$ とバンド指標が要るため）。
-- `eil_pair_gauge` （`'trs'`/`'soc'`/`'diag'`）: バンドギャップ射影におけるペア相方のゲージ。`'trs'`（既定）はスピンレス／実ホッピング用で $phi = u^dagger Delta u$, ゲージ不変。`'soc'` はスピン込み基底で時間反転の相方 $(i sigma_y) u^*$ を使用。`'diag'` は旧実装（$u(-bold(k))$ を独立に対角化）で *ゲージ依存*, 比較用です。要求されるのは *正常状態* の $H(bold(k))$ の時間反転対称性であって $Delta$ のそれではありません — カイラル秩序変数は問題なく（巻きはそのまま $phi$ に渡ります）, 時間反転を破る正常状態（強磁性超伝導, $H$ 内の Zeeman, Haldane 型ホッピング）は不可で, $|angle.l u(-bold(k))| T |u(bold(k)) angle.r| < 1$ のとき警告が出ます。
-- `eil_spin_order` （`'block'`/`'interleave'`）: `eil_pair_gauge='soc'` が仮定する基底の並び — `'block'`=[$"orb"_1 dots "orb"_N$ up, $"orb"_1 dots "orb"_N$ down], `'interleave'`=[$"orb"_1$ up, $"orb"_1$ down, $dots$]。
-- `eil_imp_gamma` （float, eV）: 非磁性不純物散乱率 $Gamma$（$0$=clean）。
-- `eil_imp_c` （float）: T 行列 $cot delta_0$ — 大=Born 極限, $0$=ユニタリ極限。
-- `eil_fs_width` （float, eV）: フェルミ面のガウス幅。
-- `eil_zeeman` （float, eV）: LDOS 用 Zeeman（Maki）場（表面: $d_[110]$ ZEBS を $plus.minus h$ に分裂; 渦: コア状態をスピン分裂; 自己無撞着周期格子 `eil_vort_lattice_sc`: ギャップ方程式に入る Pauli 対破壊として自己無撞着に扱う）。
+#table(
+  columns: (auto, auto, 1fr),
+  [*変数*], [*型 / 既定値*], [*説明*],
+  [`eil_coupling`], [float / `0.3`], [無次元のペアリング結合定数 $lambda$（$⟨ |phi|^2 ⟩_"FS" = 1$）です。大きいほど $T_c$ が高くなります。],
+  [`eil_wc`], [float / `0.5`], [松原周波数のカットオフエネルギー [eV] です。$T_c$ のエネルギースケールを決めます。],
+  [`eil_fs_kind`], [str / `None`], [フェルミ面の種類です。`None`（等方シリンダー）, モデル FS（`'iso'`, `'ellipse'`, `'tb'`, 3D は `'cyl'`, `'sphere'`, `'spheroid'`）, 実バンド（`'wannier'`）から選びます。],
+  [`eil_fs_params`], [tuple], [モデル FS のパラメータです（楕円の質量 $(m_x, m_y)$, `'tb'` のホッピング, `'cyl'` の $(t, t_z)$, `'spheroid'` の $(m_x, m_y, m_z)$）。],
+  [`eil_fs_nkz`], [int / `1`], [`'wannier'` や 3D モデル FS で積む $k_z$ スライス数です。$1$ は擬 2D（$k_z=0$ のみ）, 3D や $k_z$ 依存ギャップ（水平ライン節）では $16$ 以上を指定してください。],
+  [`eil_fs_traj`], [`None`/int/tuple], [渦・格子計算で軌道を間引いて高速化します。`None` で全点, `(48, 4, 8)` などで計算量を 1/10 以下に抑えられます（表面計算では使いません）。],
+  [`eil_pair_gauge`], [`'trs'`], [バンドギャップ射影のゲージです。`'trs'`（スピンなし）, `'soc'`（スピン込み）, `'diag'`（比較用・旧実装）から選びます。],
+  [`eil_spin_order`], [`'block'`], [`eil_pair_gauge='soc'` のときの軌道配列順です（`'block'`: 全 up の後に全 down, `'interleave'`: 軌道ごとに up/down 交互）。],
+  [`eil_imp_gamma`], [float / `0.0`], [非磁性不純物の散乱率 $Gamma$ [eV] です（`0` でクリーン極限）。],
+  [`eil_imp_c`], [float / `1e8`], [T 行列の散乱パラメータ $cot delta_0$ です（大きい値で Born 極限, `0` でユニタリ極限）。],
+  [`eil_fs_width`], [float / `5e-3`], [フェルミ面のガウス幅 [eV] です。],
+  [`eil_zeeman`], [float / `0.0`], [Zeeman（Maki）磁場 [eV] です（表面 ZEBS や渦コア状態のスピン分裂, 周期格子の Pauli 対破壊に使います）。],
+)
 
-*一様（option=24）:*
+*一様（option=24）・表面（option=25）:*
 
-- `eil_method` （`'normalization'`/`'riccati'`）: $(g, f)$ ルート — `'normalization'` は高速, `'riccati'` は非一様カーネルと整合。
-- `eil_find_tc`, `eil_imp_sweep`（＋ `eil_imp_list`）, `eil_pauli`, `eil_spin`, `eil_lambda`, `eil_fs`, `eil_free_energy` （bool）: option=24 の節で述べたサブモード。
-
-*表面（option=25）:*
-
-- `eil_surf_beta` （float, rad）: 表面方位 — $0 = [100]$, $pi\/4 approx 0.785 = [110]$（$d$ 波 ZEBS）。
-- `eil_surf_dvector` （bool）: 自己無撞着トリプレット d-vector 表面テクスチャ。
-- `eil_dvec_subratio` （float）: d-vector テクスチャの副成分／主成分結合比（$tilde 0.85$ がバルク閾値）。
-- `eil_ldos` （bool）: 実周波数の表面／コア LDOS も計算。
+#table(
+  columns: (auto, auto, 1fr),
+  [*変数*], [*型 / 既定値*], [*説明*],
+  [`eil_method`], [`'normalization'`], [（option=24）$(g, f)$ の計算ルートです。高速な `'normalization'` と, 非一様版と揃えた `'riccati'` があります。],
+  [`eil_find_tc` 等], [`False`], [（option=24）`eil_find_tc`, `eil_imp_sweep`（＋ `eil_imp_list`）, `eil_pauli`, `eil_spin`, `eil_lambda`, `eil_fs`, `eil_free_energy` の各サブモードフラグです。],
+  [`eil_surf_beta`], [float / `0.7854`], [（option=25）表面の方位角 [rad] です（$0 = [100]$, $pi\/4 approx 0.785 = [110]$）。],
+  [`eil_surf_dvector`], [bool / `False`], [（option=25）自己無撞着なトリプレット d-vector の表面テクスチャを計算します。],
+  [`eil_dvec_subratio`], [float / `0.9`], [d-vector テクスチャにおける副成分と主成分の結合比です（$tilde 0.85$ がバルクの閾値）。],
+  [`eil_ldos`], [bool / `True`], [（option=25, 26）実周波数での表面または渦コアの局所状態密度（LDOS）も計算します。],
+)
 
 *渦・渦格子（option=26）:*
 
-- `eil_field` （float）: $B\/H_(c 2)$ — $0$=孤立渦, $>0$=Doppler 付き円形セル格子。
-- `eil_field_list` （list）: *真の周期*格子で走査する $B\/H_(c 2)$ 値（例 `[0.04,0.08,0.16,0.32]`）; `None`=単一磁場。
-- `eil_lattice` （`'square'`/`'triangular'`）: 周期格子の形状。
-- `eil_kappa` （float）: GL パラメータ $kappa = lambda\/xi$ — 大（$gt.eq 10^3$）=極端第 II 種（遮蔽なし）, 有限=London 遮蔽／Maxwell 反作用。
-- `eil_nvortex` （int）: 計算セルあたりの磁束量子数（スーパーセル）。
-- `eil_vort_lxi` （float）, `eil_vort_ngrid` （int）: 孤立渦セルの半幅（$xi$ 単位）と 2D グリッドサイズ。
-- `eil_vort_field`, `eil_vort_maxwell` （bool）: 自己無撞着な有限 $kappa$ 磁場 $B(rho)$ / ベクトルポテンシャル $bold(A)(bold(r))$。
-- `eil_vort_current` （bool）: 環状超流動電流 $j_phi(rho)$。
-- `eil_vort_lattice_sc` （bool）: je 流の完全自己無撞着な真の周期格子; `eil_vort_scA=True` で $bold(A)$ を準古典電流から自己無撞着化。
-- `eil_vort_scA` （bool）: `eil_vort_lattice_sc` かつ `eil_kappa` 有限のとき, 解析的な London の $bold(A)$ ではなく準古典電流 $bold(j)_s = angle.l bold(v)_F "Im" g angle.r$ から $bold(A)$ を完全に自己無撞着化（je の `A_renew` 方式）。
-- `eil_vort_dvector` （bool）: 自己無撞着トリプレット d-vector 渦／格子テクスチャ。
-- `eil_vort_chiral` （bool）: 孤立 *カイラル* 渦の自己無撞着解（`eil_chiral_ell=1` で $p+i p$, $2$ で $d+i d$）を多成分・複素振幅のスピン行列ソルバで計算します。芯が *逆* カイラリティを誘起し振幅が本質的に複素になるため, スカラー渦ソルバでは扱えない場合です。両カイラリティは同一の結合定数を共有し（同じ既約表現の縮退した相方）, バルクは等振幅（ネマティック）の重ね合わせではなく単一チャンネルの等方ギャップになります。
-- `eil_chiral_ell` （整数）: `eil_vort_chiral` のカイラリティ — $1 = p+i p$, $2 = d+i d$。
-- `eil_chiral_m` （整数）: *主成分* の巻き数（$+1$ でカイラリティと同符号, $-1$ で逆）。誘起される逆成分は $m_- = m_+ + 2 ell$ に従います。
-- `eil_chiral_dvec` （`'z'`/`'x'`）: カイラルトリプレットの equal-spin 方向（`'y'` は単位行列に比例し, ユニタリな行列 Riccati の初期値としては非対応）。
-- `eil_field_dir` （`None` または 3 成分ベクトル）: 磁場／渦糸の方向（孤立渦と有限磁場の格子の両方）。例: $(0,0,1)$=$c$ 軸（既定）, $(1,0,0)$=面内。渦糸は $bold(B)$ に沿って走るため秩序変数はそれに垂直な面内で変化し, 問題は 2D のままです。その面の 2 軸は各々の rms フェルミ速度で規格化され, 楕円的な芯でも正方グリッドに収まります（$xi_1\/xi_2$ が出力されます）。$bold(B) parallel c$ 以外では 3D フェルミ面（`eil_fs_nkz` $> 1$ または 3D の `eil_fs_kind`）が必要です。有限の `eil_field` と異方的な面の組み合わせは未対応で（円形セルの Doppler シフトが規格化前の面を仮定するため）エラーになります。
-- `eil_vort_tilt` （float, deg）: $c$ 軸からの磁場傾斜（擬 2D: 軌道 $B_z = B cos theta$, Zeeman $-> h\/cos theta$）。
-- `eil_gap_orbital` （`None` / $N_"orb" times N_"orb"$ 行列または callable）: 軌道基底ペアポテンシャルで, その FS バンドへの低エネルギー射影がギャップを決める（Nagai–Nakamura, JPSJ *85*, 074707 (2016), Eq. 43; Wannier FS が必要）, `gap_sym`/`delta0` に優先。
-- `eil_gap_file` （`None` / 文字列）: option=15/23（`LIN_ELIASHBERG`/`NONLIN_ELIASHBERG`）を `sw_out_self=True` で実行したとき `output_gap_wannier` が Wannier 実空間「ホッピング」形式で書き出した自己無撞着 RPA/FLEX ギャップの基底名（拡張子なし, 例 `'gap_wannier'`）。指定すると $Delta(bold(R), i omega_n)$ を読み込み, その逆フーリエ変換 $Delta_"orb"(bold(k)) = sum_bold(R) e^(-i 2 pi bold(k) dot bold(R)) Delta(bold(R))$ を FS バンドへ射影して `eil_gap_orbital` として用いる。*以前計算した RPA ギャップ*（例: $"KFe"_2"As"_2$, PRB *84*, 144514）を渦のペアリング形状因子に使うための経路。ギャップを書き出した RPA 計算と Eilenberger 計算は*同一*の Wannier Hamiltonian（同じ軌道基底・$bold(R)$/$bold(a)$ 規約, できれば $mu$/filling）を使う必要がある（バンド固有ベクトルと $Delta_"orb"$ が同じ基底であるため）。`eil_gap_orbital`/`gap_sym` に優先。
-- `eil_gap_iw` （int）: `eil_gap_file` の開始 Matsubara インデックス（$0$=最低 $i omega_0$）。Eilenberger の形状因子は静的で, $i omega_0$ が対称性・符号・ノード・異方性を最も鮮鋭に持ち, FS 上で通常図示されるギャップに対応。
-- `eil_gap_navg` （int）: `eil_gap_file` で平均する連続 Matsubara スライス数（$1$=単一スライス）。$> 1$ でノイズを平滑化するが異方性をわずかに希釈（$Delta(bold(k), i omega_n)$ は $n$ とともに等方化）。絶対値スケールは無関係（射影後の $phi$ は $ |phi|^2  = 1$ に規格化）。
+#table(
+  columns: (auto, auto, 1fr),
+  [*変数*], [*型 / 既定値*], [*説明*],
+  [`eil_field`], [float / `0.0`], [磁場 $B\/H_(c 2)$ です。`0` で孤立渦, `> 0` で Doppler シフト付きの円形セル渦格子になります。],
+  [`eil_field_list`], [list / `None`], [周期格子（`eil_vort_lattice_sc=True`）で走査する $B\/H_(c 2)$ のリストです（例: `[0.04, 0.08, 0.16, 0.32]`）。],
+  [`eil_lattice`], [`'square'`], [周期格子の形状を `'square'`（正方）または `'triangular'`（三角）から選びます。],
+  [`eil_kappa`], [float / `100.0`], [Ginzburg–Landau パラメータ $kappa = lambda\/xi$ です（$gt.eq 10^3$ で遮蔽なしの極端第 II 種, 有限値で遮蔽効果を含めます）。],
+  [`eil_nvortex`], [int / `1`], [周期格子の計算セルあたりの磁束量子数です。],
+  [`eil_vort_lxi` / `ngrid`], [`8.0` / `81`], [孤立渦セルの半幅（$xi$ 単位）と 2D グリッド点数です。],
+  [`eil_vort_current` 等], [`False`], [サブモードフラグ: `eil_vort_current`（超流動電流）, `eil_vort_field` / `eil_vort_maxwell`（有限 $kappa$ の磁場・ベクトルポテンシャル）, `eil_vort_dvector`（d-vector 渦）。],
+  [`eil_vort_lattice_sc`], [bool / `False`], [真の周期的磁気 Bloch 渦格子を自己無撞着に解きます（`eil_vort_scA=True` でベクトルポテンシャル $bold(A)$ も自己無撞着化）。],
+  [`eil_vort_chiral`], [bool / `False`], [孤立カイラル渦（`eil_chiral_ell=1` で $p+i p$, `2` で $d+i d$）を複素スピン行列ソルバで計算します（巻き数は `eil_chiral_m`, スピン方向は `eil_chiral_dvec`）。],
+  [`eil_field_dir`], [`None`], [磁場・渦糸の向き（例: `(0,0,1)` で $c$ 軸, `(1,0,0)` で面内）です。$c$ 軸以外では 3D フェルミ面が必要です。],
+  [`eil_vort_tilt`], [float / `0.0`], [$c$ 軸からの磁場の傾き角 [deg] です（擬 2D 模型用）。],
+  [`eil_gap_orbital` / `file`], [`None`], [軌道基底のギャップ行列, または `option=15/23` で保存したギャップファイル（例: `'gap_wannier'`）を読み込んで FS 上の形状因子にします。`eil_gap_iw`（開始インデックス）と `eil_gap_navg`（平均スライス数）で調整できます。],
+)
+
+#detail[
+  - *`eil_pair_gauge` の注意点*: 正常状態の $H(bold(k))$ に時間反転対称性が必要であり（強磁性超伝導や Haldane 型ホッピングなどは不可）, 破れている場合は警告が出ます。カイラル秩序変数は問題なく扱えます。
+  - *`eil_gap_file` の注意点*: ギャップを出力した RPA/FLEX 計算と Eilenberger 計算では, 必ず *同一の Wannier ハミルトニアン*（同じ軌道基底と $bold(R)$/$bold(a)$ 規約）を使ってください。
+]
 
 == NMR パラメータ（option=27）
 
-- `nmr_tc` （実数 または `None`）: $T_c$ [eV]。`None` はフェルミ面上のギャップからの弱結合見積り $max |Delta|_"FS" \/ 1.764$ を使用。
-- `nmr_trange` （リスト）: 掃引する換算温度の範囲 $[T\/T_c "最小", T\/T_c "最大"]$。
-- `nmr_nt` （整数）: 掃引の温度点数。
-- `nmr_qsize` （リスト）: $1\/T_1$ の BZ 和に使う $bold(q)$ メッシュ。`Nx,Ny,Nz` から間引いて作ります（各成分は約数に切り下げ）。コストは $N_q$ に比例し（全体で $tilde N_T N_q N_k$）, `nmr_qsize=[Nx,Ny,Nz]` は $O(N_k^2)$ となりトイモデルでしか現実的ではありません。*分解能* を決めるのは $bold(k)$ 和（$delta gt.tilde v_F d k$ が必要）で, $bold(q)$ 和は滑らかな関数を *積分* するだけ（誤差 $tilde N_q^(-2)$）なので, 通常は各軸 8–16 点で十分です。ただし磁気不安定性の近傍では $chi_s(bold(q))$ が $bold(q)_"AF"$ で鋭くなるため注意が必要です。`nmr_qconv` で確認してください。
-- `nmr_qfold` （bool）: $bold(q)$ と $-bold(q)$ を folding してコストを半減（空間反転対称かつ時間反転対称な系で厳密。BdG 基底は既にそれを仮定しています）。
-- `nmr_qconv` （bool）: 掃引前に `nmr_qsize` とその半分のメッシュで $bold(q)$ 和を比較し, 相対変化を出力。
-- `nmr_w0` （実数 または `None`, 単位: eV）: $chi''(bold(q), omega_0)\/omega_0$ に使う NMR プローブ振動数 $omega_0$。`None` は $0.5 delta$。$omega_0 lt.tilde delta << Delta$ を満たす必要があります。
-- `nmr_hf_A`, `nmr_hf_B` （実数）: Mila--Rice の超微細形状因子 $A(bold(q)) = A + 2B(cos q_x + cos q_y)$。$B=0$ で一様な重み, $A = -4B$ で $(pi,pi)$ 応答が消えます。
-- `nmr_gap_file` （文字列 または `None`）: option=15/23 が `sw_out_self=True` で出力したギャップ（`output_gap_wannier`）のベース名（拡張子なし）。`gap_sym`/`delta0` の形状因子の代わりに使います。$Delta(bold(R))$ はメッシュに依存しないため, Eliashberg 計算はこの掃引より粗い $bold(k)$ メッシュでも構いません。`gap_sym`/`delta0` は *有効な値* である必要があります（共通の SC chi ブロックが先にそれらからギャップを作り, その後で置き換えるため）が, 値自体は無意味になります。`gap_sym` がペアリングチャンネルを表さなくなるので `nmr_spsym` を明示してください。
-- `nmr_gap_extrapolate` （bool）: $Delta(i omega_n) -> Delta(0)$ を外挿し, 最低松原スライスの $O((pi T)^2)$ のバイアスを除去します。`False` の場合は `nmr_gap_iw` のスライスを `nmr_gap_navg` 個平均して使用。
-- `nmr_gap_iw`, `nmr_gap_navg` （整数）: `nmr_gap_extrapolate=False` のときに使う松原スライスと平均するスライス数。
-- `nmr_gap_max` （実数 または `None`, 単位: eV）: 読み込んだギャップを規格化する全体振幅 $Delta(0)$。*フェルミ面上* の最大値として測ります。線形 Eliashberg のギャップ（固有ベクトルなのでスケールは任意）では必須です。`None` は非線形／自己無撞着ギャップの振幅をそのまま使用。
-- `nmr_spsym` （bool または `None`）: `None` は `gap_sym` の符号からシングレット／トリプレットのチャンネルを決めます。`True`/`False` で上書き（`nmr_gap_file` 使用時に必要）。異常項の符号, すなわち Yosida 的に抑制されるチャンネル（シングレット, またはトリプレットで $bold(h) parallel bold(d)$）と $T=0$ で保たれるチャンネル（$bold(h) perp bold(d)$）のどちらかを選びます。
+超伝導状態の NMR（Knight shift と $1\/T_1 T$）を計算するためのパラメータです。
+
+#table(
+  columns: (auto, auto, 1fr),
+  [*変数*], [*型 / 既定値*], [*説明*],
+  [`nmr_tc`], [float / `None`], [超伝導転移温度 $T_c$ [eV] です。`None` のときはフェルミ面上の最大ギャップから弱結合見積り $max |Delta|_"FS" \/ 1.764$ を使います。],
+  [`nmr_trange`], [list / `[0.05, 1.2]`], [計算する換算温度の範囲 $[T\/T_c "最小", T\/T_c "最大"]$ です。],
+  [`nmr_nt`], [int / `24`], [温度スイープの計算点数です。],
+  [`nmr_qsize`], [list / `[8, 8, 1]`], [$1\/T_1$ の $bold(q)$ 和に使うメッシュです（`Nx, Ny, Nz` から間引き）。通常は各軸 8〜16 点で十分ですが, 磁気不安定点の近くでは `nmr_qconv=True` で収束を確認してください。],
+  [`nmr_qfold`], [bool / `True`], [$bold(q)$ と $-bold(q)$ を折り畳んで計算コストを半分にします。],
+  [`nmr_qconv`], [bool / `True`], [スイープ前に `nmr_qsize` とその半分のメッシュで $bold(q)$ 和を比較し, 収束度を表示します。],
+  [`nmr_w0`], [float / `None`], [NMR プローブ周波数 $omega_0$ [eV] です。`None` で $0.5 delta$ が使われます（$omega_0 lt.tilde delta << Delta$ が必要です）。],
+  [`nmr_hf_A`, `nmr_hf_B`], [float / `1.0`, `0.0`], [Mila–Rice 型の超微細結合形状因子 $A(bold(q)) = A + 2B(cos q_x + cos q_y)$ の係数です。],
+  [`nmr_gap_file`], [str / `None`], [`option=15/23` で保存した自己無撞着ギャップ（例: `'gap_wannier'`）を読み込むときに指定します。指定時は `nmr_spsym` も設定してください。],
+  [`nmr_gap_extrapolate`], [bool / `True`], [`True` で $Delta(i omega_n) -> Delta(0)$ へ外挿します。`False` の場合は `nmr_gap_iw` から `nmr_gap_navg` 個のスライスを平均します。],
+  [`nmr_gap_max`], [float / `None`], [読み込んだギャップを規格化する最大ギャップ値 $Delta(0)$ [eV] です（線形 Eliashberg ギャップでは必須, 非線形ギャップでは `None` でそのまま使用）。],
+  [`nmr_spsym`], [bool / `None`], [`None` で `gap_sym` の符号からシングレット/トリプレットを自動判定します。`nmr_gap_file` 使用時は `True`（シングレット）または `False`（トリプレット）を明示してください。],
+)
 
 = 典型的な計算フローの例
 
@@ -1210,6 +1227,10 @@ print(res['lambda_eliash'].value, res['flex_info'].get_dict())
 - *gfortran でビルドしたライブラリが非常に遅い*: OpenMP ランタイムどうしの競合が原因です（「Fortran カーネルのビルド」の節をご覧ください）。通常は `_loader.py` が `OMP_WAIT_POLICY=PASSIVE` を自動設定しますが, 環境変数で別の値を指定している場合はそちらが優先されます。
 
 - *計算ノードで `Illegal instruction`（SIGILL）で落ちる*: ログインノードの CPU 向けにビルドしたライブラリを別の CPU で動かしたときに起きます。`make auto` でビルドし直してください（「クラスタで使う場合」をご覧ください）。
+
+- *`Cannot load libfmod: ... lacks ... (incompatible ABI)` で止まる*: Python 側を更新したあと, ライブラリを古いソースのまま使っているときに出ます（欠けている関数名が表示されます）。`make -C libs`（クラスタでは `make auto`）でビルドし直してください。
+
+- *`get_chi_map: missing reversed orbital pair` / `duplicate orbital pair` で止まる*: 自分で与えた `chiolist` に逆順の対が欠けているか, 同じ対が重複しています（`chiolist` の項をご覧ください）。
 
 - *MLO 模型で Stoner 因子や $lambda$ が異常に大きい / 周波数の端でギャップや $Sigma$ が乱れる*: MLO のバンドは高いエネルギーまで延びているため（Cu で約 $+30$ eV）, 一様格子（`freq_grid='matsubara'`）で窓 $(2 N_w - 1) pi T$ が足りないと打ち切り誤差が大きくなります。`sw_chi0_tail=True` のまま `Nw` を増やすか, 既定の `freq_grid='ir'` を使ってください。$d$ 軌道だけに `U` を置く dp 模型では, `orb_dep` の `Umat`/`Jmat` で $s, p$ の行と列を 0 にし, `chiolist` を $d$–$d$ の組だけに限ると高速になります。
 
