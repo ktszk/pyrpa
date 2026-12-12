@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import numpy as np
+from libs.flibs import _kernels
 import scipy.linalg as sclin
 import libs.flibs as flibs
 import libs.plibs._bands as _bands
@@ -1385,11 +1386,7 @@ def _green_at(selfen: np.ndarray, hamk: np.ndarray, mu: float, wn: np.ndarray,
               overlap: np.ndarray | None = None) -> np.ndarray:
     """G(k, i w) = [(i w + mu) S(k) - H(k) - Sigma(k, i w)]^-1 at frequencies wn [Niw] (e.g. IR
     sampling points), in the layout of flibs.gen_green: selfen [Norb, Norb, Niw, Nk], hamk [Nk, Norb, Norb]."""
-    Norb = hamk.shape[1]
-    metric = np.eye(Norb)[None, :, :] if overlap is None else overlap
-    z = (1j*np.asarray(wn)+mu)[:, None, None, None]*metric[None]                       # [Niw, Nk, Norb, Norb]
-    G = np.linalg.inv(z-hamk[None]-np.transpose(selfen, (2, 3, 0, 1)))                  # [Niw, Nk, Norb, Norb]
-    return np.ascontiguousarray(np.transpose(G, (2, 3, 0, 1)))
+    return _kernels.resolvent(hamk, overlap, selfen, mu + 1j*np.asarray(wn), trace=False)
 
 
 def _metric_green(Gk: np.ndarray, overlap: np.ndarray | None) -> np.ndarray:
@@ -1419,7 +1416,6 @@ def spectrum_on_path(k_sets: list, kmesh: int, bvec: np.ndarray, mu: float, ham_
             energies [Nw] and A(k,w) [Nk, Nw]; None if the self-energy file is missing
     """
     klist, spa_length, xticks = _lattice.mk_klist(k_sets, kmesh, bvec)
-    eig, uni = _bands.get_eigs(klist, ham_r, S_r, rvec)
     wlist = np.linspace(Emin, Emax, Nw)
     if sw_self:
         # Sigma is defined on the FLEX k-mesh, so evaluate it on the k-path by Fourier
@@ -1429,11 +1425,18 @@ def spectrum_on_path(k_sets: list, kmesh: int, bvec: np.ndarray, mu: float, ham_
         except FileNotFoundError:
             print("Error: 'self_en_wannier.npz' not found (run FLEX with sw_out_self=True)", flush=True)
             return None
-        sig_r, rvec_s, iw_grid = npz['sigma'], npz['rvec'], npz['iw']
-        mu_self = float(npz['mu'])
-        # Sigma is stored on the Matsubara mesh of the FLEX run, so G must be built at THAT
-        # temperature (gen_green regenerates iw_n from it), not at the current temp
-        temp_self = float(npz['temp'])
+        with npz:
+            rvec_s = npz['rvec']
+            mu_self = float(npz['mu'])
+            temp_self = float(npz['temp'])
+            use_ir = not sw_maxent and 'sigma_ir' in npz.files
+            if use_ir:
+                sig_r, iw_grid = npz['sigma_ir'], npz['iw_ir']
+            else:
+                sig_r, iw_grid = npz['sigma'], npz['iw']
+                if not sw_maxent:
+                    # Only the first 40 frequencies enter the standard Padé fit.
+                    sig_r, iw_grid = sig_r[:, :, :40], iw_grid[:40]
         print(f'chem. pot. with self = {mu_self:.4f} eV', flush=True)
         if not np.isclose(temp_self, temp):
             print(f'Note: self_en_wannier.npz was written at T={temp_self:.4e} eV; '
@@ -1442,25 +1445,18 @@ def spectrum_on_path(k_sets: list, kmesh: int, bvec: np.ndarray, mu: float, ham_
         phase = np.exp(-2j*np.pi*klist.dot(rvec_s.T))                          # [Nks,Nr]
         selfen = np.ascontiguousarray(np.einsum('mnwr,kr->mnwk', sig_r, phase))  # [Norb,Norb,Niw,Nks]
         ham_k, overlap = flibs.gen_ham_overlap(klist, ham_r, rvec, S_r)
-        Gk_mats = _metric_green(flibs.gen_green(selfen, ham_k, mu_self, temp_self, overlap=overlap), overlap)
-        if sw_maxent:
-            # MaxEnt (ana_cont): regularized fit rather than exact interpolation, so it
-            # does not chase Matsubara noise into spurious real-axis poles over wide
-            # Emin..Emax / k windows the way the Pade continued fraction below does.
-            # Slower (~0.1-0.5s per k-point) but every point uses all available iw_grid.
-            Gk = _maxent.maxent_trace_spectrum(Gk_mats, iw_grid, wlist, temp_self, noise_level=maxent_noise)
-        elif 'sigma_ir' in npz.files:
-            # IR run: Pade on the sampled Sigma itself, not on its uniform-grid evaluation (see
-            # output_self_wannier); all sampling points (typically 15-30)
-            iw_ir = npz['iw_ir']
-            sel_ir = np.einsum('mnwr,kr->mnwk', npz['sigma_ir'], phase)
-            G_ir = _metric_green(_green_at(sel_ir, ham_k, mu_self, iw_ir, overlap), overlap)
-            Gk = -flibs.pade_with_trace(G_ir, 1j*iw_ir, wlist+1j*delta).imag
+        if use_ir:
+            green = _green_at(selfen, ham_k, mu_self, iw_grid, overlap)
         else:
-            Niw = min(40, len(iw_grid))  # Pade becomes unstable with too many Matsubara points
-            # A(k,w) = -Im Tr G(k,w+i*delta)
-            Gk = -flibs.pade_with_trace(Gk_mats[:, :, :Niw, :], 1j*iw_grid[:Niw], wlist+1j*delta).imag
+            # Reconstruct Matsubara frequencies at the temperature of the FLEX run.
+            green = flibs.gen_green(selfen, ham_k, mu_self, temp_self, overlap=overlap)
+        Gk_mats = _metric_green(green, overlap)
+        if sw_maxent:
+            Gk = _maxent.maxent_trace_spectrum(Gk_mats, iw_grid, wlist, temp_self, noise_level=maxent_noise)
+        else:
+            Gk = -flibs.pade_with_trace(Gk_mats, 1j*iw_grid, wlist+1j*delta).imag
     else:
+        eig, _ = _bands.get_eigs(klist, ham_r, S_r, rvec)
         Gk = flibs.gen_tr_Greenw_0(eig, mu, wlist, delta)
     return spa_length, xticks, wlist, Gk
 
@@ -1574,37 +1570,11 @@ def calc_cpa_Akw(k_sets: list, kmesh: int, bvec: np.ndarray,
     Compute the CPA spectral function A(k,w) along a symmetry-line k-path.
     Returns (Akw [Nks, Nw], spa_length [Nks], xticks).
     """
-    Norb = ham_r.shape[1]
-    Nw = len(wlist)
+    if len(wlist) != len(zlist_real):
+        raise ValueError("CPA frequency arrays must have equal length")
     klist_s, spa_length, xticks = _lattice.mk_klist(k_sets, kmesh, bvec)
     hamk_s, overlap = flibs.gen_ham_overlap(klist_s, ham_r, rvec, S_r)
-    if overlap is not None:
-        Gk = np.linalg.inv((zlist_real[:, None, None, None]+mu)*overlap[None]
-                           - hamk_s[None] - sigma_cpa[:, None])
-        Akw = (-np.trace(overlap[None] @ Gk, axis1=2, axis2=3).imag/np.pi).T
-        return Akw, spa_length, xticks
-    hamk_s[:, range(Norb), range(Norb)] -= mu
-    Nks = len(klist_s)
-    Akw = np.zeros((Nks, Nw))
-    A_batch = (np.eye(Norb)[None, None, :, :] * zlist_real[:, None, None, None]
-               - hamk_s[None, :, :, :]
-               - sigma_cpa[:, None, :, :])  # (Nw, Nks, Norb, Norb)
-    try:
-        Gk_all = np.linalg.inv(A_batch)
-        Akw = (-np.trace(Gk_all, axis1=2, axis2=3).imag / np.pi).T
-    except np.linalg.LinAlgError:
-        print("Warning: Batch matrix inversion failed, falling back to element-wise.", flush=True)
-        for iw in range(Nw):
-            zI = np.eye(Norb) * zlist_real[iw]
-            sig = sigma_cpa[iw]
-            for ik in range(Nks):
-                try:
-                    Gk = np.linalg.inv(zI - hamk_s[ik] - sig)
-                    Akw[ik, iw] = -np.trace(Gk).imag / np.pi
-                except np.linalg.LinAlgError:
-                    print(f"Warning: Matrix inversion failed at k-point {ik}, frequency index {iw}. "
-                          "Setting to zero.", flush=True)
-                    Akw[ik, iw] = 0.0
+    Akw = _kernels.resolvent(hamk_s, overlap, sigma_cpa, np.asarray(zlist_real)+mu, trace=True)
     return Akw, spa_length, xticks
 
 

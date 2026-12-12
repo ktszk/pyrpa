@@ -32,6 +32,8 @@ python tests/run_all.py --runslow       # slow マーカー付きも含めて全
 | `test_freq_grid.py` | IR 基底の周波数格子: FLEX・線形/非線形 Eliashberg・SOC・`sw_nosym` が一様格子の Nw→∞ 極限と一致すること (sparse-ir が無ければ SKIP) |
 | `test_nmr.py` | 超伝導状態の動的感受率 (非直交基底の BdG を含む) と NMR (Knight shift, 1/T1T) |
 | `test_eilenberger.py` | 準古典 Eilenberger (一様系・表面・渦・渦格子) と, 渦ソルバーの Fortran グリッド・chord カーネル |
+| `test_multiorbital_kernels.py` | 混成のある2軌道模型（Rashba SOC の有無）と3次元5軌道の検証用模型で、ギャップ射影、超流動密度、非直交 CPA、補間とバンド射影を確認。 |
+| `test_native_kernels.py` | 一様系、射影、メッシュ、Green 関数の Fortran カーネルを NumPy や全軌道の解と照合 |
 | `test_main.py` | `main.py` の Eilenberger モードでの化学ポテンシャルの扱い |
 | `test_aiida.py` | AiiDA サンプル（examples/aiida）: RPA/FLEX（μ, Σ, χ, 線形化 Eliashberg）と Eilenberger（バルク・表面・渦糸）の calcfunction が plibs/flibs 直呼びと一致し、Eliashberg のギャップが Eilenberger に渡る来歴が記録される（aiida-core が無ければ SKIP） |
 | `test_tools.py` | CPU に応じたライブラリの選択と古いライブラリの読み飛ばし, gfortran 版の実行環境 |

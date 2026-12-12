@@ -3,8 +3,8 @@
 """
 Multi-orbital quasiclassical Eilenberger equation solver.
 
-Phase 1 implements the *homogeneous* (spatially uniform) limit on the
-Matsubara axis in pure Python.  In a uniform system the gradient term of the
+The bulk solver implements the *homogeneous* (spatially uniform) limit on the
+Matsubara axis with Fortran kernels.  In a uniform system the gradient term of the
 Eilenberger transport equation vanishes, so the equation reduces to the
 algebraic normalization condition for the quasiclassical propagators
 
@@ -32,12 +32,11 @@ self-consistency are factored out from the propagator update so that:
   * the separable kernel can be replaced by an FS-projected RPA/FLEX vertex,
   * the homogeneous algebraic normalization can be replaced by a Riccati
     transport solver along trajectories (vortex lattice / inhomogeneous case),
-  * the hot inner loops can be moved to Fortran,
 
 without touching the high-level orchestration in ``calc_eilenberger``.
 """
 import numpy as np
-import scipy.optimize as scopt
+from libs.flibs import _kernels
 import libs.plibs._bands as _bands
 import libs.plibs._lattice as _lattice
 import libs.plibs._response as _response
@@ -472,29 +471,7 @@ def solve_quasiclassical(omega: np.ndarray, Delta: np.ndarray, wf: np.ndarray,
     @param itemax: maximum impurity iterations
     @return (g, f): quasiclassical propagators [Nfs, Nw] complex
     """
-    Delta = Delta[:, None]                       # [Nfs, 1]
-    if gamma == 0.0:
-        wt = omega.astype(np.complex128)
-        return _homogeneous_gf(wt, Delta, method)
-    # T-matrix prefactor that holds the normal-state rate fixed across c (Born<->unitary)
-    gpref = gamma * (cimp ** 2 + 1.0)
-    # self-consistent impurity loop; w_tilde and Sigma_f are k-independent scalars(w_l)
-    wt = omega.astype(np.complex128).copy()      # [Nw]
-    sigf = np.zeros(omega.shape[0], dtype=np.complex128)
-    for _ in range(itemax):
-        Dt = Delta + sigf[None, :]               # [Nfs, Nw]
-        g, f = _homogeneous_gf(wt, Dt, method)
-        avg_g = _fs_average(g, wf)               # [Nw]
-        avg_f = _fs_average(f, wf)
-        Dimp = cimp ** 2 + avg_g ** 2 + avg_f * np.conj(avg_f)
-        wt_new = omega + gpref * avg_g / Dimp
-        sigf_new = gpref * avg_f / Dimp
-        err = max(np.abs(wt_new - wt).max(), np.abs(sigf_new - sigf).max())
-        wt, sigf = wt_new, sigf_new
-        if err < eps:
-            break
-    Dt = Delta + sigf[None, :]
-    return _homogeneous_gf(wt, Dt, method)
+    return _kernels.uniform_gf(omega, Delta, wf, gamma, cimp, method, eps, itemax)
 
 
 # --------------------------------------------------------------------------- #
@@ -630,18 +607,8 @@ def solve_gap(temp: float, wf: np.ndarray, phif: np.ndarray, omega: np.ndarray,
     """
     if damp_init is None:
         damp_init = BCS_RATIO * temp
-    omega_h = omega + 1j * h
-    damp = damp_init
-    for _ in range(itemax):
-        Delta = phif * damp
-        _, f = solve_quasiclassical(omega_h, Delta, wf, gamma, cimp, method)
-        damp_new = gap_kernel(f, phif, wf, temp, coupling)
-        if damp_new <= 0.0:
-            return 0.0
-        if abs(damp_new - damp) < eps * max(damp_new, eps):
-            return damp_new
-        damp = (1.0 - mix) * damp + mix * damp_new
-    return damp
+    return _kernels.uniform_gap(temp, wf, phif, omega, gamma, cimp, coupling, method, h,
+                                damp_init, eps, itemax, mix)
 
 
 def find_tc(wf: np.ndarray, phif: np.ndarray, gamma: float, cimp: float,
@@ -910,8 +877,7 @@ def superfluid_density(coupling: float, temp: float, wc: float, gap_sym: str = '
     if Delta <= 1.0e-6 * temp:
         return 0.0, 0.0
     Dk = Delta * np.abs(phi)                                  # gap magnitude per direction
-    fac = 2.0 * temp * (Dk[:, None] ** 2 /
-                        (omega[None, :] ** 2 + Dk[:, None] ** 2) ** 1.5).sum(axis=1)
+    fac = _kernels.superfluid_factor(Dk**2, omega, temp)
     rho_ratio = np.pi * (vx2 * fac).sum() / vx2.sum()        # -> 1 as T->0
     return Delta, rho_ratio
 
@@ -1027,24 +993,19 @@ def _disp(kind: str, params: tuple | None) -> tuple:
     raise ValueError(f"unknown FS kind: {kind}")
 
 
-def _radial_kf(eps: collections.abc.Callable, mu: float, th: np.ndarray, kzv: float, rmax: float) -> np.ndarray | None:
-    """Radial Fermi wavenumber k_F(theta) of a convex sheet on one k_z slice, or None
-    if the slice carries no Fermi surface (beyond the pole of a closed sheet)."""
-    kF = np.empty(len(th))
-    for i, t in enumerate(th):
-        c, s = np.cos(t), np.sin(t)
-        f = lambda r: eps(r * c, r * s, kzv) - mu
-        lo, hi = 1e-6, rmax
-        try:
-            kF[i] = scopt.brentq(f, lo, hi)
-        except ValueError:
-            rs = np.linspace(lo, hi, 200)
-            fv = np.array([f(r) for r in rs])
-            sgn = np.where(np.diff(np.sign(fv)) != 0)[0]
-            if not len(sgn):
-                return None                            # no crossing on this slice
-            kF[i] = scopt.brentq(f, rs[sgn[0]], rs[sgn[0] + 1])
-    return kF
+def _radial_kf(eps, mu, th, kzv, rmax, lattice):
+    """Solve quadratic bands analytically and lattice rays by monotone bisection."""
+    bottom = eps(0., 0., kzv)
+    if lattice:
+        # eps(pi,0,kz) - eps(0,0,kz) = 4t for both tb and cyl.
+        width = eps(np.pi, 0., kzv) - bottom
+        if width == 0:
+            return None
+        return _kernels.radial_tb(th, 2 + 2*(bottom - mu)/width, rmax)
+    if mu <= bottom:
+        return None
+    r = np.sqrt((mu - bottom) / (eps(np.cos(th), np.sin(th), kzv) - bottom))
+    return r if np.all((r >= 1.e-6) & (r <= rmax)) else None
 
 
 def build_model_fs(kind: str = 'iso', Nth: int = 360, mu: float = None, params: tuple | None = None,
@@ -1084,7 +1045,7 @@ def build_model_fs(kind: str = 'iso', Nth: int = 360, mu: float = None, params: 
     dth = th[1] - th[0]
     ths, kxs, kys, kzl, vxs, vys, vzs, nfs = ([] for _ in range(8))
     for kzv in kzs:
-        kF = _radial_kf(eps, mu, th, kzv, rmax)
+        kF = _radial_kf(eps, mu, th, kzv, rmax, lattice)
         if kF is None:
             continue                                   # closed sheet: past the pole
         kx, ky = kF * np.cos(th), kF * np.sin(th)
@@ -1523,19 +1484,7 @@ def bulk_gap_fs(coupling: float, temp: float, omega: np.ndarray, fs: dict, gap_s
     """
     phi = fs_form_factor(fs, gap_sym)
     nf = fs['nf']
-    a2 = (phi * np.conj(phi)).real
-    damp = BCS_RATIO * temp
-    for _ in range(itemax):
-        R = np.sqrt(omega[None, :] ** 2 + a2[:, None] * damp ** 2)
-        f = (phi[:, None] * damp) / R
-        phif = (nf[:, None] * np.conj(phi[:, None]) * f).sum(axis=0)
-        damp_new = coupling * 2.0 * temp * phif.sum().real
-        if damp_new <= 0.0:
-            return 0.0
-        if abs(damp_new - damp) < eps * max(damp_new, eps):
-            return damp_new
-        damp = (1.0 - mix) * damp + mix * damp_new
-    return damp
+    return _kernels.bulk_gap(BCS_RATIO * temp, phi, nf, omega, temp, coupling, eps, itemax, mix)
 
 
 def superfluid_density_fs(coupling: float, temp: float, wc: float, fs: dict,
@@ -1567,8 +1516,7 @@ def superfluid_density_fs(coupling: float, temp: float, wc: float, fs: dict,
         return 0.0, 0.0, 0.0, 0.0
     phi = fs_form_factor(fs, gap_sym)
     Dk = Delta * np.abs(phi)
-    fac = 2.0 * temp * (Dk[:, None] ** 2 /
-                        (omega[None, :] ** 2 + Dk[:, None] ** 2) ** 1.5).sum(axis=1)
+    fac = _kernels.superfluid_factor(Dk**2, omega, temp)
     nf = fs['nf']
 
     def rho(vi2: np.ndarray) -> float:                                      # pi <v_i^2 fac> / <v_i^2>

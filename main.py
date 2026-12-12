@@ -22,7 +22,8 @@ else: monoclinic
 import enum
 
 #fname, ftype, brav, sw_soc = 'inputs/Cu', 4, 6, False        # ecalj job_mlo binaries (abc=[3.597]*3, fill=5.5)
-fname, ftype, brav, sw_soc = 'inputs/00010.input', 1, 2, False        # .input hopping file, body-centred cell
+fname, ftype, brav, sw_soc = 'inputs/square.hop', 1, 0, False
+# fname, ftype, brav, sw_soc = 'inputs/00010.input', 1, 2, False        # .input hopping file, body-centred cell
 sw_dec_axis = False
 
 
@@ -128,8 +129,8 @@ MODES_NEED_PARITY   = frozenset({M.LIN_ELIASHBERG, M.NONLIN_ELIASHBERG, M.GAP_FU
 del M
 
 # option=CalcMode.CHIS_QPOINT_SC
-option = CalcMode.FERMI_3D  # calculation mode to run (see the CalcMode enum above; 0-23 RPA/FLEX/transport, 24-26 Eilenberger superconductivity, 27 NMR in the SC state)
-color_option = ColorMode.ORBITAL  # band/FS coloring (option 0,2,3): MONO=black, ORBITAL=olist weights->RGB, VELOCITY=|v(k)|, GAP=Re[phi(k)] from gap_sym/delta0/eil_gap_orbital/eil_gap_file (option 3 only) -- check the Eilenberger pairing gap on the real 3D FS
+option = CalcMode.BAND  # calculation mode to run (see the CalcMode enum above; 0-23 RPA/FLEX/transport, 24-26 Eilenberger superconductivity, 27 NMR in the SC state)
+color_option = ColorMode.MONO  # band/FS coloring (option 0,2,3): MONO=black, ORBITAL=olist weights->RGB, VELOCITY=|v(k)|, GAP=Re[phi(k)] from gap_sym/delta0/eil_gap_orbital/eil_gap_file (option 3 only) -- check the Eilenberger pairing gap on the real 3D FS
 
 # Nx,Ny,Nz,Nw=256,256,4,200 #k and energy(or matsubara freq.) mesh size
 Nx, Ny, Nz, Nw = 64, 64, 64, 2500
@@ -138,12 +139,12 @@ kscale = [1.0, 1.0, 1.0]  # per-axis display scale for the 3D Fermi-surface plot
 kz = 0.0  # reduced kz of the 2D Fermi-surface cut (option 2): 0=Gamma plane, 0.5=zone-boundary plane
 # RotMat=[[0,0,1],[0,1,0],[1,0,0]]
 
-abc=[3.96,3.96,13.02]
+abc = [1., 1., 1.]
 #abc = [3.597, 3.597, 3.597]  # lattice constants a,b,c [Angstrom] (group velocities & symmetry-path lengths)
 # alpha_beta_gamma=[90.,90.,90]  #lattice angles alpha,beta,gamma [deg] (default 90,90,90 if undefined)
 # temp=2.0e-2 #2.59e-2   #directly set k_B*T [eV]; if defined it overrides tempK
 tempK = 200  # Kelvin        #temperature [K] (converted internally to temp=k_B*tempK [eV])
-fill = 5.5  # band filling; mu solved from sum f(eps-mu)=Nk*fill (no SOC: per spin; SOC: total over the spinful bands); full=number of bands of the hamiltonian (with SOC 2x the spatial orbitals)
+fill = 0.45  # band filling; mu solved from sum f(eps-mu)=Nk*fill (no SOC: per spin; SOC: total over the spinful bands); full=number of bands of the hamiltonian (with SOC 2x the spatial orbitals)
 # site_prof=[5]
 
 inv_tol = 3.0e-2  # relative residual below which the inversion operator is accepted as a
@@ -161,7 +162,7 @@ tau_const = 100  # constant relaxation time tau [fs] for Boltzmann transport (op
 color_thick = 1.0e-3  # sample thickness d [m] for the transmission colour (1e-3 = 1 mm)
 color_scatt = 1.0e-6  # effective scattering length l [m] for the Kubelka-Munk body colour
 # olist=[0,0,0]          #orbital indices mapped to R,G,B for orbital-weight coloring (color_option=1); nested lists group orbitals
-olist = [0, [1, 2], 3]
+olist = [0]
 # U,J=0.,0.
 # U,J= 0.2, 0.025
 # U,J= 0.4, 0.05
@@ -186,7 +187,7 @@ gap_sym = 2
 # use calculation of magnetic susceptibility at superconducting state
 # delta0=1.e-2 #maximum gap size for calculating susceptibility in SC state; set to 0 for normal state
 d0 = 1.e-1  # helper amplitude scale [eV] for building the per-band delta0 list below
-delta0 = [0., d0*2., d0*3., -d0, 0.]  # initial SC gap amplitude/sign per band [eV] for SC-state chi (option 12,13,27); float=single shape, list=multi-gap (signs->s+-)
+delta0 = [d0]  # initial SC gap amplitude/sign per band [eV] for SC-state chi (option 12,13,27); float=single shape, list=multi-gap (signs->s+-)
 
 # --- NMR in the SC state (option 27): Knight shift K(T) and 1/(T1 T) from the BdG chi_s ---
 # delta0 above is read as Delta(0); the gap SHAPE stays fixed and only its amplitude is
@@ -455,22 +456,20 @@ def eil_gap_orbital_matrix():
     return eil_gap_orbital
 
 
-def get_eil_gap_fs(s: Setup) -> tuple:
-    """Shared FS/gap preparation for the Eilenberger modes: the orbital gap as form factor,
-    plus the real Wannier-band FS when eil_fs_kind='wannier'.
-    Returns (fs, fs_kind): fs_kind=None when the gap is baked into fs['phi'],
-    otherwise fs=None and fs_kind=eil_fs_kind (model FS/cylinder)."""
-    if eil_fs_kind == 'wannier':  # real Wannier-band FS + v_F (gap symmetry/multiband from gap_sym,delta0)
+def get_eil_gap_fs(s: Setup, *, nth: int = 240, geometry_only: bool = False) -> tuple:
+    """Prepare a Wannier or model FS, leaving the default cylinder to the solver."""
+    if eil_fs_kind == 'wannier':
         if s.mu is None:
             set_chemical_potential(s)
-        fs = plibs.build_wannier_fs(s.rvec, s.ham_r, s.S_r, s.avec,
-                                    s.mu,
-                                    nkz=eil_fs_nkz,  # >1: stack k_z slices into a true 3D FS
-                                    gap_sym=gap_sym, delta0=delta0,
-                                    gap_orbital=eil_gap_orbital_matrix(),  # projection (Nagai)
-                                    **set_eil_gauge(s.Norb))
-        return fs, None  # the (int) gap_sym is baked into fs['phi']
-    return None, eil_fs_kind  # model FS/cylinder: the int gap_sym -> continuum harmonic
+        gap = {} if geometry_only else dict(gap_sym=gap_sym, delta0=delta0,
+                                             gap_orbital=eil_gap_orbital_matrix(),
+                                             **set_eil_gauge(s.Norb))
+        fs = plibs.build_wannier_fs(s.rvec, s.ham_r, s.S_r, s.avec, s.mu, nkz=eil_fs_nkz, **gap)
+        return fs, None
+    if eil_fs_kind is None:
+        return None, None
+    fs = plibs.build_model_fs(eil_fs_kind, nth, params=eil_fs_params, nkz=eil_fs_nkz)
+    return fs, eil_fs_kind
 
 
 def lattice_kappa() -> float | None:
@@ -746,9 +745,12 @@ def set_chi_basis(s: Setup) -> None:
             raise InputError(err) from None
     elif site is None:
         raise InputError("a user-defined chiolist needs the matching site list (site)")
-    else:
-        chiolist = np.asfortranarray(chiolist, dtype=np.int64)   # Fortran reads ol(Nchi,2)
-        site = np.asarray(site, dtype=np.int64)
+    try:
+        flibs.validate_chi_basis(chiolist, s.Norb, site)
+    except (TypeError, ValueError) as err:
+        raise InputError(f"invalid chiolist or site: {err}") from None
+    chiolist = np.asfortranarray(chiolist, dtype=np.int64)
+    site = np.ascontiguousarray(site, dtype=np.int64)
     s.chiolist, s.site = chiolist, site
     if option in MODES_COULOMB_VERTEX:
         # FLEX/Eliashberg build their own vertex inside the solvers
@@ -839,10 +841,9 @@ def run_conductivity_bt(s: Setup) -> None:
     # relaxation-time model; dos_delta is the DOS broadening of tau_mode='dos'
     tau_kw = dict(tau_mode=tau_mode, epa_file=epa_file, dos_delta=delta,
                   flex_kw=dict(gamma_imp=flex_gamma_imp, n_pade=flex_npade))
-    plibs.get_hall_coe(s.rvec, s.ham_r, s.S_r, s.avec, Nx, Ny, Nz, fill, temp, tau_const, units, tau_kw,
-                       with_spin=sw_soc, mesh_list=hall_mesh_list)
     res = plibs.calc_conductivity_Boltzmann(s.rvec, s.ham_r, s.S_r, s.avec, Nx, Ny, Nz, fill, temp, tau_const,
-                                            units, tau_kw, with_spin=sw_soc, sw_tdf=sw_tdf)
+                                            units, tau_kw, with_spin=sw_soc, sw_tdf=sw_tdf,
+                                            with_hall=True, hall_mesh_list=hall_mesh_list)
     if res is not None and sw_tdf:
         plots.plot_tdf(res['tdf_e'], res['tdf'])
 
@@ -1035,12 +1036,14 @@ def run_eilenberger(s: Setup) -> None:
     """Homogeneous quasiclassical Eilenberger equation and its sub-modes (eil_fs, eil_lambda, ...).
     The orbital gap is projected band-resolved onto the FULL 3D Fermi surface, so k_z dependence
     and multi-sheet signs come from the orbital character (what an accidental/horizontal node needs)."""
+    if eil_fs:
+        fs, _ = get_eil_gap_fs(s, nth=360)
+        plibs.calc_fs_penetration(eil_coupling, temp, eil_wc, kind=(eil_fs_kind or 'ellipse'),
+                                  gap_sym=gap_sym, params=eil_fs_params, kb=kb, nkz=eil_fs_nkz, fs=fs)
+        return
     gkw = dict(gap_orbital=eil_gap_orbital_matrix(), delta0=delta0, **set_eil_gauge(s.Norb))
     model = (Nx, Ny, Nz, eil_wc, s.ham_r, s.S_r, s.rvec, s.avec, s.mu, temp)
-    if eil_fs:  # model FS + Fermi velocity: anisotropic penetration depth (+ rho_zz if 3D)
-        plibs.calc_fs_penetration(eil_coupling, temp, eil_wc, kind=(eil_fs_kind or 'ellipse'),
-                                  gap_sym=gap_sym, params=eil_fs_params, kb=kb, nkz=eil_fs_nkz)
-    elif eil_lambda:  # superfluid density / penetration depth lambda(T) (s exp-flat, d linear-in-T)
+    if eil_lambda:  # superfluid density / penetration depth lambda(T) (s exp-flat, d linear-in-T)
         plibs.calc_penetration_depth(eil_coupling, temp, eil_wc, gap_sym=gap_sym, kb=kb)
     elif eil_spin:  # spin-2x2 Zeeman response: singlet vs triplet d-vector (d||h vs d_|_h)
         plibs.calc_spin_pauli(*model, eil_coupling, gap_sym=gap_sym, fs_width=eil_fs_width, kb=kb, **gkw)
@@ -1071,12 +1074,20 @@ def run_eilenberger_surface(s: Setup) -> None:
 
 def run_eilenberger_vortex(s: Setup) -> None:
     """Vortex / vortex lattice via Riccati Eilenberger; the sub-mode flags are tried in order."""
-    fs, fs_kind = get_eil_gap_fs(s)
+    dvector = eil_vort_dvector and not (eil_vort_maxwell or eil_vort_current or eil_vort_chiral)
+    nth = 120 if eil_field_list is not None else 64
+    fs, fs_kind = get_eil_gap_fs(s, nth=nth, geometry_only=dvector)
     if fs is not None and eil_fs_traj is not None:  # one chord integration per FS point: reduce them
         tj = [eil_fs_traj] if np.isscalar(eil_fs_traj) else list(eil_fs_traj)
         nbeta, nv, nphi = tj[0], (tj[1] if len(tj) > 1 else 4), (tj[2] if len(tj) > 2 else 8)
         # the reduction collapses onto the vortex plane, so it needs the field direction
-        fs = plibs.reduce_fs_trajectories(fs, gap_sym, nbeta, nv, nphi, bdir=eil_field_dir)
+        # Bin the two d-vector channels by the crystal momentum angle, which can
+        # differ from the projected velocity angle used for chord propagation.
+        fs = plibs.reduce_fs_trajectories(fs, 'p+ip' if dvector else gap_sym,
+                                          nbeta, nv, nphi, bdir=eil_field_dir)
+        if dvector:
+            angle = np.angle(fs['phi'])
+            fs['kx'], fs['ky'] = np.cos(angle), np.sin(angle)
     if eil_vort_maxwell:  # self-consistent finite-kappa vector potential A(r) (Maxwell back-reaction)
         plibs.calc_vortex_maxwell(eil_coupling, temp, eil_wc, gap_sym=gap_sym, field=eil_field,
                                   kappa=eil_kappa, kb=kb, Lxi=eil_vort_lxi, ngrid=eil_vort_ngrid)
@@ -1088,17 +1099,13 @@ def run_eilenberger_vortex(s: Setup) -> None:
                                  dvec=eil_chiral_dvec, kb=kb, Lxi=eil_vort_lxi,
                                  ngrid=eil_vort_ngrid, fs=fs, bdir=eil_field_dir)
     elif eil_vort_dvector:  # self-consistent triplet d-vector vortex/lattice (spin-matrix Riccati)
-        # FS geometry only: the d-vector channels carry the gap
-        dfs = (plibs.build_wannier_fs(s.rvec, s.ham_r, s.S_r, s.avec,
-                                      s.mu)
-               if eil_fs_kind == 'wannier' else None)
         if eil_vort_lattice_sc:  # je-style TRUE periodic d-vector lattice (formulation A)
             plibs.calc_vortex_lattice_sc_dvector(eil_coupling, temp, eil_wc, kb=kb, field=eil_field,
                                                  lattice=eil_lattice, sub_ratio=eil_dvec_subratio,
-                                                 kappa=lattice_kappa(), fs=dfs)
+                                                 kappa=lattice_kappa(), fs=fs)
         else:  # isolated vortex (eil_field=0) or circular-cell lattice (eil_field>0)
             plibs.calc_vortex_dvector(eil_coupling, temp, eil_wc, kb=kb, sub_ratio=eil_dvec_subratio,
-                                      field=eil_field, fs=dfs, bdir=eil_field_dir)
+                                      field=eil_field, fs=fs, bdir=eil_field_dir)
     elif eil_vort_lattice_sc and eil_field_list is not None:
         # je-style self-consistent periodic lattice (formulation A): eil_nvortex flux quanta per
         # cell; finite eil_kappa adds the London A back-reaction, >= 1e3 is the bare extreme limit

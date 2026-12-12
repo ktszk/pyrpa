@@ -124,7 +124,7 @@ def unfolded_spectrum(eigs: np.ndarray, uni: np.ndarray, rlist: np.ndarray, Norb
         uni = (eigenvectors*np.sqrt(eigenvalues)) @ (eigenvectors.conj().T @ uni)
     u = np.asarray(uni).reshape(Nsite, Norb, -1)                       # [R, l, n]
     phase = np.exp(2j*np.pi*np.asarray(klist).dot(np.asarray(rlist).T))   # [k, R]
-    amp = np.einsum('kr,rln->kln', phase, u)
+    amp = np.einsum('kr,rln->kln', phase, u, optimize=True)
     W = (np.abs(amp)**2).sum(axis=1)/Nsite                             # [k, n]
     lor = (eta/np.pi)/((wlist[None, :]-(eigs[:, None]-mu))**2+eta**2)   # [n, w]
     return W.dot(lor)

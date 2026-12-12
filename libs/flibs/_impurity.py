@@ -1,5 +1,6 @@
 import ctypes
 import numpy as np
+from . import _kernels
 import libs.flibs._loader as _loader
 
 # Public API of this submodule; keeps `from ._x import *` in __init__.py from
@@ -139,44 +140,32 @@ def solve_cpa(hamk: np.ndarray, VA: np.ndarray, VB: np.ndarray,
     @param   Ovlk: overlap matrices [Nk, Norb, Norb]; None means identity
     @return sigma_cpa: Converged CPA self-energy [Nw, Norb, Norb] complex128
     """
-    Nk = len(hamk)
-    Norb = hamk.shape[1]
+    hamk = np.ascontiguousarray(hamk, complex)
+    Nk, Norb, _ = hamk.shape
     Nw = len(zlist)
+    if (not Nk or not Norb or hamk.shape[2] != Norb or np.shape(zlist) != (Nw,)
+            or np.shape(VA) != (Norb, Norb) or np.shape(VB) != (Norb, Norb)
+            or (sigma_init is not None and np.shape(sigma_init) != (Nw, Norb, Norb))):
+        raise ValueError('solve_cpa: inconsistent Hamiltonian, potential or self-energy dimensions')
     VA_c = np.ascontiguousarray(VA, dtype=np.complex128)
     VB_c = np.ascontiguousarray(VB, dtype=np.complex128)
     zlist_c = np.ascontiguousarray(zlist, dtype=np.complex128)
 
     if sigma_init is not None:
-        sigma_cpa = np.ascontiguousarray(sigma_init, dtype=np.complex128)
+        sigma_cpa = np.require(sigma_init, dtype=np.complex128, requirements=['C', 'W'])
     else:
         sigma_cpa = np.zeros((Nw, Norb, Norb), dtype=np.complex128)
         vca = x * VA_c + (1.0 - x) * VB_c
-        for iw in range(Nw):
-            sigma_cpa[iw, :, :] = vca
+        sigma_cpa[:] = vca
 
     if Ovlk is not None:
-        overlap = np.asarray(Ovlk, dtype=np.complex128)
+        overlap = np.ascontiguousarray(Ovlk, dtype=np.complex128)
         if overlap.shape != hamk.shape:
             raise ValueError('solve_cpa: overlap must have the same shape as hamk')
         if not np.allclose(overlap, overlap.conj().transpose(0, 2, 1)):
             raise ValueError('solve_cpa: overlap must be Hermitian')
         np.linalg.cholesky(overlap)
-        identity = np.eye(Norb)
-        for iw, z in enumerate(zlist_c):
-            sigma = sigma_cpa[iw].copy()
-            for _ in range(maxiter):
-                gloc = np.linalg.inv(z*overlap - hamk - sigma).mean(axis=0)
-                da, db = VA_c-sigma, VB_c-sigma
-                ta = np.linalg.solve((identity-gloc@da).T, da.T).T
-                tb = np.linalg.solve((identity-gloc@db).T, db.T).T
-                residual = x*ta+(1.0-x)*tb
-                sigma += pp*residual
-                if np.linalg.norm(residual) < tol:
-                    break
-            else:
-                raise RuntimeError(f'solve_cpa: frequency index {iw} did not converge after {maxiter} iterations')
-            sigma_cpa[iw] = sigma
-        return sigma_cpa
+        return _kernels.cpa_overlap(sigma_cpa, hamk, overlap, VA_c, VB_c, zlist_c, x, pp, tol, maxiter)
 
     _loader._lib.solve_cpa_array(sigma_cpa, hamk, VA_c, VB_c,
                                  _loader.dbl(x), zlist_c,

@@ -7,6 +7,7 @@ coefficient with carrier analysis, thermoelectric tensors, optical constants and
 import os
 import warnings
 import numpy as np
+from libs.flibs import _kernels
 import scipy.linalg as sclin
 import scipy.constants as scconst
 import libs.flibs as flibs
@@ -162,12 +163,7 @@ def _band_diag_linear(sig_m: np.ndarray, mesh: tuple, klist: np.ndarray, uni: np
         wgt = np.prod(np.where(c == 1, t, 1.0-t), axis=1)
         i = (i0+c) % m
         corners.append((wgt, (i[:, 0]*m[1]+i[:, 1])*m[2]+i[:, 2]))
-    Nk, Norb = uni.shape[:2]
-    snn = np.empty((Nk, Norb, sig_m.shape[3]), dtype=np.complex128)
-    for e in range(sig_m.shape[3]):   # one energy at a time: Sigma(k) is Nk*Norb^2 per energy
-        sk = sum(wgt[:, None, None]*sig_m[idx, :, :, e] for wgt, idx in corners)
-        snn[:, :, e] = np.einsum('kna,kab,knb->kn', uni, sk, uni.conj(), optimize=True)
-    return snn
+    return _kernels.band_diag_linear(sig_m, uni, corners)
 
 
 def _sigma_band_diag(sig_r: np.ndarray, rvec_s: np.ndarray, uni: np.ndarray, Nx: int, Ny: int,
@@ -492,7 +488,7 @@ def print_tau_summary(tau: np.ndarray, eig: np.ndarray, mu: float, temp: float, 
 
 def _hall_at_mesh(rvec: np.ndarray, ham_r: np.ndarray, S_r: np.ndarray, avec: np.ndarray, Nx: int, Ny: int, Nz: int,
                   fill: float, temp: float, tau_const: float, gsp: float, units: _units.Units, tau_kw: dict,
-                  Nw: int = 300, detail: bool = False) -> dict:
+                  Nw: int = 300, detail: bool = False, on_transport=None) -> dict:
     '''
     Weak-field (B-linear) Boltzmann Hall response on ONE k-mesh.
     detail=True additionally builds the band-resolved (two-fluid) decomposition
@@ -507,6 +503,8 @@ def _hall_at_mesh(rvec: np.ndarray, ham_r: np.ndarray, S_r: np.ndarray, avec: np
     eig, vk, imass, mu, tau, tau_label = _carrier_state(eig, vk, imass, Nk, kweight, fill, temp, tau_const, units,
                                                         tau_kw, rvec, ham_r, S_r, avec, Nx, Ny, Nz, Nw)
     K0, K1, K2 = flibs.calc_Kn(eig, vk, kweight, temp, mu, tau)
+    if on_transport is not None:
+        on_transport(eig, vk, kweight, mu, tau, tau_label, (K0, K1, K2))
     # Full Hall kernel S[n,a,b,g] for the three field directions g, band resolved.
     # The tensor (rather than the single B||z scalar) is what allows the proper
     # rho^(1) = -sigma^-1 sigma^(1) sigma^-1 below instead of assuming sigma is
@@ -562,7 +560,7 @@ def _hall_at_mesh(rvec: np.ndarray, ham_r: np.ndarray, S_r: np.ndarray, avec: np
 
 def get_hall_coe(rvec: np.ndarray, ham_r: np.ndarray, S_r: np.ndarray, avec: np.ndarray, Nx: int, Ny: int, Nz: int,
                  fill: float, temp: float, tau_const: float | None, units: _units.Units, tau_kw: dict, Nw: int = 300,
-                 with_spin: bool = False, mesh_list: list | None = None) -> list | None:
+                 with_spin: bool = False, mesh_list: list | None = None, _on_transport=None) -> list | None:
     '''
     Weak-field Hall coefficient R_H and the Hall carrier density n_H=1/(e|R_H|).
 
@@ -592,12 +590,15 @@ def get_hall_coe(rvec: np.ndarray, ham_r: np.ndarray, S_r: np.ndarray, avec: np.
     print(f"T = {temp/units.kb:.3f} K", flush=True)
     print(f"spin degeneracy gsp = {gsp:.0f} "
           f"({'SOC: both spins already in H' if with_spin else 'spin-degenerate bands'})", flush=True)
-    print('  mesh          Nk      mu[eV]     Neff   cancel      R_H^x        R_H^y        R_H^z    [m^3/C]', flush=True)
     results = []
     for i, (nx, ny, nz) in enumerate(meshes):
         r = _hall_at_mesh(rvec, ham_r, S_r, avec, nx, ny, nz, fill, temp, tau_const, gsp, units, tau_kw, Nw,
-                          detail=(i == len(meshes)-1))
+                          detail=(i == len(meshes)-1),
+                          on_transport=_on_transport if (nx, ny, nz) == (Nx, Ny, Nz) else None)
         results.append(r)
+        # The combined calculation may have just printed the transport tensors.
+        if i == 0 or (_on_transport is not None and (nx, ny, nz) == (Nx, Ny, Nz)):
+            print('  mesh          Nk      mu[eV]     Neff   cancel      R_H^x        R_H^y        R_H^z    [m^3/C]', flush=True)
         print(f'  {nx:3d}x{ny:3d}x{nz:3d} {r["Nk"]:9d}  {r["mu"]:9.4f} {r["Neff"]:8.3g} {r["cancel"]:8.2e} '
               + ' '.join(f'{v:+12.4e}' for v in r['Rh']), flush=True)
     res = results[-1]
@@ -673,7 +674,8 @@ def get_hall_coe(rvec: np.ndarray, ham_r: np.ndarray, S_r: np.ndarray, avec: np.
 def calc_conductivity_Boltzmann(rvec: np.ndarray, ham_r: np.ndarray, S_r: np.ndarray, avec: np.ndarray, Nx: int,
                                 Ny: int, Nz: int, fill: float, temp: float, tau_const: float | None,
                                 units: _units.Units, tau_kw: dict, Nw: int = 300, with_spin: bool = False,
-                                sw_tdf: bool = False) -> dict | None:
+                                sw_tdf: bool = False, with_hall: bool = False,
+                                hall_mesh_list: list | None = None) -> dict | None:
     '''
     calculate conductivities using Boltzmann equations
     tau_kw: keyword arguments of build_tau (tau_mode, epa_file, dos_delta), plus flex_kw
@@ -682,7 +684,8 @@ def calc_conductivity_Boltzmann(rvec: np.ndarray, ham_r: np.ndarray, S_r: np.nda
     sw_tdf: compute the transport distribution function first, then energy-integrate
     Returns a dict of the tensors (sigma, kappa, kappa2, sigmaS, Seebeck, Peltier, Lorenz,
     Lorenz2, PF, mu); with sw_tdf also the transport distribution 'tdf' [Nw,3,3] on the
-    energies 'tdf_e' (relative to mu).  None if the input is invalid.
+    energies 'tdf_e' (relative to mu). With with_hall=True, also return the Hall sweep
+    in 'hall', sharing the carrier state on the matching mesh. None for invalid input.
     '''
     # no dep. T and mu or filling
     # Parameter validation
@@ -692,19 +695,38 @@ def calc_conductivity_Boltzmann(rvec: np.ndarray, ham_r: np.ndarray, S_r: np.nda
     if not _tau_const_ok(tau_const, tau_kw):
         return
 
-    Nk, eig, vk, kweight = _bands.get_emesh(Nx, Ny, Nz, ham_r, S_r, rvec, avec.T*units.ihbar, sw_veloc=True)
     Vuc = sclin.det(avec)*1e-30
     if Vuc <= 0:
         print("Error: Unit cell volume (Vuc) is non-positive", flush=True)
         return
     gsp = (1.0 if with_spin else 2.0)  # spin weight
+
+    out = {}
+
+    def collect(eig, vk, kweight, mu, tau, tau_label, moments=None):
+        # Consume the large mesh arrays before the next Hall mesh is built.
+        out.update(_transport_tensors(eig, vk, kweight, mu, tau, tau_label, temp, units,
+                                      Vuc, gsp, Nw, sw_tdf, moments))
+
+    if with_hall:
+        hall = get_hall_coe(rvec, ham_r, S_r, avec, Nx, Ny, Nz, fill, temp, tau_const, units, tau_kw,
+                            Nw, with_spin, hall_mesh_list, _on_transport=collect)
+    if not out:
+        Nk, eig, vk, kweight = _bands.get_emesh(Nx, Ny, Nz, ham_r, S_r, rvec, avec.T*units.ihbar, sw_veloc=True)
+        eig, vk, _, mu, tau, tau_label = _carrier_state(eig, vk, None, Nk, kweight, fill, temp, tau_const, units,
+                                                        tau_kw, rvec, ham_r, S_r, avec, Nx, Ny, Nz, Nw)
+        collect(eig, vk, kweight, mu, tau, tau_label)
+    if with_hall:
+        out['hall'] = hall
+    return out
+
+
+def _transport_tensors(eig, vk, kweight, mu, tau, tau_label, temp, units, Vuc, gsp, Nw, sw_tdf, moments):
     # calc_Kn / calc_tdf return kweight-weighted sums, so normalize by the total weight (as the
     # Hall kernels do), not by Nk: identical on the uniform mesh, correct on a weighted one
     wsum = kweight.sum()
     iNV = 1./(wsum*Vuc)
     itemp = 1./temp
-    eig, vk, _, mu, tau, tau_label = _carrier_state(eig, vk, None, Nk, kweight, fill, temp, tau_const, units,
-                                                    tau_kw, rvec, ham_r, S_r, avec, Nx, Ny, Nz, Nw)
     print(f"T = {temp/units.kb:.3f} K", flush=True)
     print(f"mu = {mu:.4f} eV", flush=True)
     print_tau_summary(tau, eig, mu, temp, tau_label, indent='', tau_label=units.tau_label)
@@ -717,6 +739,8 @@ def calc_conductivity_Boltzmann(rvec: np.ndarray, ham_r: np.ndarray, S_r: np.nda
         K0 = (dfermi*tdf.T).T.sum(axis=0)*dw
         K1 = (dfermi*(wlist-mu)*tdf.T).T.sum(axis=0)*dw
         K2 = (dfermi*(wlist-mu)**2*tdf.T).T.sum(axis=0)*dw
+    elif moments is not None:
+        K0, K1, K2 = moments
     else:
         K0, K1, K2 = flibs.calc_Kn(eig, vk, kweight, temp, mu, tau)
     # sigma [S/m] = gsp * tau[s] * e[C] * K0[eV·m^-3] / (sum_k w_k * V[m^3])

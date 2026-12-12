@@ -28,7 +28,102 @@ contains
        Tt=tanh(x)/R
     end if
   end function tanh_over_r
+
+  subroutine scalar_line(g,f,om,dd,t,Nw,Ns)
+    use iso_c_binding, only: c_int64_t
+    integer(c_int64_t), intent(in) :: Nw,Ns
+    real(c_double), intent(in) :: t
+    complex(c_double), intent(in) :: om(:,:),dd(:,:)
+    complex(c_double), intent(out) :: g(:,:),f(:,:)
+    integer(c_int64_t) i,w
+    complex(c_double) D1,om1,R,Tt,gm,gt,Dmid,ommid,den
+    complex(c_double), allocatable :: gamf(:,:),gamt(:,:)
+    allocate(gamf(Nw,Ns),gamt(Nw,Ns))
+    ! forward gamma: upstream bulk root at i=1
+    do w=1,Nw
+       D1=dd(w,1); om1=om(w,1)
+       R=sqrt(om1*om1+D1*conjg(D1))
+       if(abs(D1)>0d0)then
+          gamf(w,1)=(R-om1)/conjg(D1)
+       else
+          gamf(w,1)=(0d0,0d0)
+       end if
+    end do
+    do i=1,Ns-1
+       do w=1,Nw
+          Dmid=0.5d0*(dd(w,i)+dd(w,i+1))
+          ommid=0.5d0*(om(w,i)+om(w,i+1))
+          R=sqrt(ommid*ommid+Dmid*conjg(Dmid))
+          Tt=tanh_over_r(R,t)
+          ! The reverse step has the same |Dmid| and frequency. Cache its
+          ! tanh factor in the still unused backward-propagator slot.
+          gamt(w,i)=Tt
+          gm=gamf(w,i)
+          gamf(w,i+1)=(gm+Tt*(Dmid-ommid*gm))/(1d0+Tt*(ommid+conjg(Dmid)*gm))
+       end do
+    end do
+    ! backward gamma-tilde: downstream bulk root at i=Ns
+    do w=1,Nw
+       D1=dd(w,Ns); om1=om(w,Ns)
+       R=sqrt(om1*om1+D1*conjg(D1))
+       if(abs(D1)>0d0)then
+          gamt(w,Ns)=(R-om1)/D1
+       else
+          gamt(w,Ns)=(0d0,0d0)
+       end if
+    end do
+    do i=Ns,2,-1
+       do w=1,Nw
+          ! integrate with gap conj(dd) along the reversed path (== _integrate_vec)
+          Dmid=0.5d0*(conjg(dd(w,i))+conjg(dd(w,i-1)))
+          ommid=0.5d0*(om(w,i)+om(w,i-1))
+          Tt=gamt(w,i-1)
+          gt=gamt(w,i)
+          gamt(w,i-1)=(gt+Tt*(Dmid-ommid*gt))/(1d0+Tt*(ommid+conjg(Dmid)*gt))
+       end do
+    end do
+    ! combine
+    do i=1,Ns
+       do w=1,Nw
+          gm=gamf(w,i); gt=gamt(w,i)
+          den=1d0+gm*gt
+          g(w,i)=(1d0-gm*gt)/den
+          f(w,i)=2d0*gm/den
+       end do
+    end do
+  end subroutine
 end module riccati_step
+
+! Only one unfolded input path per thread. om and sf may each be constant in x.
+subroutine surface_chords(g,f,amp,pout,pin,om,sf,step,ng,nc,nw,no,nsf) bind(c)
+  use iso_c_binding, only: i8=>c_int64_t, dp=>c_double
+  use riccati_step, only: scalar_line
+  implicit none
+  integer(i8), value :: ng,nc,nw,no,nsf
+  complex(dp), intent(in) :: amp(ng),pout(nc),pin(nc),om(nw,no),sf(nw,nsf)
+  real(dp), intent(in) :: step(nc)
+  complex(dp), intent(out) :: g(nw,nc,2*ng),f(nw,nc,2*ng)
+  complex(dp), allocatable :: freq(:,:),gap(:,:)
+  integer(i8) :: i,c
+  allocate(freq(nw,2*ng))
+  do i=1,ng
+     freq(:,ng+1-i)=om(:,min(i,no))
+     freq(:,ng+i)=om(:,min(i,no))
+  end do
+  !$omp parallel private(gap,i)
+  allocate(gap(nw,2*ng))
+  !$omp do
+  do c=1,nc
+     do i=1,ng
+        gap(:,ng+1-i)=pin(c)*amp(i)+sf(:,min(i,nsf))
+        gap(:,ng+i)=pout(c)*amp(i)+sf(:,min(i,nsf))
+     end do
+     call scalar_line(g(:,c,:),f(:,c,:),freq,gap,step(c),nw,2*ng)
+  end do
+  !$omp end do
+  deallocate(gap)
+  !$omp end parallel
+end subroutine surface_chords
 
 subroutine riccati_chords(g,f,om,dd,hvf,ds,Ns,Nchord,Nw) bind(C)
 !> riccati_chords
@@ -55,66 +150,10 @@ subroutine riccati_chords(g,f,om,dd,hvf,ds,Ns,Nchord,Nw) bind(C)
   real(c_double),intent(in),dimension(Nchord):: ds
   complex(c_double),intent(in),dimension(Nw,Nchord,Ns):: om,dd
   complex(c_double),intent(out),dimension(Nw,Nchord,Ns):: g,f
-  integer(c_int64_t) c,i,w
-  real(c_double) t
-  complex(c_double) D1,om1,R,Tt,gm,gt,Dmid,ommid,den
-  complex(c_double),allocatable:: gamf(:,:),gamt(:,:)
-  !$omp parallel do default(none) shared(g,f,om,dd,hvf,ds,Ns,Nchord,Nw) &
-  !$omp   private(i,w,t,D1,om1,R,Tt,gm,gt,Dmid,ommid,den,gamf,gamt)
+  integer(c_int64_t) c
+  !$omp parallel do
   do c=1,Nchord
-     t=ds(c)/hvf
-     allocate(gamf(Nw,Ns),gamt(Nw,Ns))
-     ! forward gamma: upstream bulk root at i=1
-     do w=1,Nw
-        D1=dd(w,c,1); om1=om(w,c,1)
-        R=sqrt(om1*om1+D1*conjg(D1))
-        if(abs(D1)>0d0)then
-           gamf(w,1)=(R-om1)/conjg(D1)
-        else
-           gamf(w,1)=(0d0,0d0)
-        end if
-     end do
-     do i=1,Ns-1
-        do w=1,Nw
-           Dmid=0.5d0*(dd(w,c,i)+dd(w,c,i+1))
-           ommid=0.5d0*(om(w,c,i)+om(w,c,i+1))
-           R=sqrt(ommid*ommid+Dmid*conjg(Dmid))
-           Tt=tanh_over_r(R,t)
-           gm=gamf(w,i)
-           gamf(w,i+1)=(gm+Tt*(Dmid-ommid*gm))/(1d0+Tt*(ommid+conjg(Dmid)*gm))
-        end do
-     end do
-     ! backward gamma-tilde: downstream bulk root at i=Ns
-     do w=1,Nw
-        D1=dd(w,c,Ns); om1=om(w,c,Ns)
-        R=sqrt(om1*om1+D1*conjg(D1))
-        if(abs(D1)>0d0)then
-           gamt(w,Ns)=(R-om1)/D1
-        else
-           gamt(w,Ns)=(0d0,0d0)
-        end if
-     end do
-     do i=Ns,2,-1
-        do w=1,Nw
-           ! integrate with gap conj(dd) along the reversed path (== _integrate_vec)
-           Dmid=0.5d0*(conjg(dd(w,c,i))+conjg(dd(w,c,i-1)))
-           ommid=0.5d0*(om(w,c,i)+om(w,c,i-1))
-           R=sqrt(ommid*ommid+Dmid*conjg(Dmid))
-           Tt=tanh_over_r(R,t)
-           gt=gamt(w,i)
-           gamt(w,i-1)=(gt+Tt*(Dmid-ommid*gt))/(1d0+Tt*(ommid+conjg(Dmid)*gt))
-        end do
-     end do
-     ! combine
-     do i=1,Ns
-        do w=1,Nw
-           gm=gamf(w,i); gt=gamt(w,i)
-           den=1d0+gm*gt
-           g(w,c,i)=(1d0-gm*gt)/den
-           f(w,c,i)=2d0*gm/den
-        end do
-     end do
-     deallocate(gamf,gamt)
+     call scalar_line(g(:,c,:),f(:,c,:),om(:,c,:),dd(:,c,:),ds(c)/hvf,Nw,Ns)
   end do
 end subroutine riccati_chords
 
@@ -321,6 +360,71 @@ subroutine inv2(A,Ai)
 end subroutine inv2
 
 
+module spin_chord_step
+  use iso_c_binding, only: dp=>c_double,i8=>c_int64_t
+  implicit none
+contains
+  subroutine matrix_line(om,path,h,t,sz,a,b,Ns)
+    integer(i8), intent(in) :: Ns
+    complex(dp), intent(in) :: om(:),path(2,2,Ns),sz(2,2)
+    real(dp), intent(in) :: h,t
+    complex(dp), intent(out) :: a(2,2,Ns),b(2,2,Ns)
+    complex(dp) :: Dmid(2,2),Nmat(4,4),Mexp(4,4)
+    integer(i8) :: i
+    call bulk_root(om(1),path(:,:,1),.true.,a(:,:,1))
+    do i=1,Ns-1
+       Dmid=0.5d0*(path(:,:,i)+path(:,:,i+1))
+       call riccati_gen(0.5d0*(om(i)+om(i+1)),Dmid,h,1d0,sz,Nmat)
+       call expm4(Nmat*t,Mexp)
+       call mobius(a(:,:,i),Mexp,a(:,:,i+1))
+    end do
+    call bulk_root(om(Ns),path(:,:,Ns),.false.,b(:,:,Ns))
+    do i=Ns,2,-1
+       Dmid=0.5d0*(path(:,:,i)+path(:,:,i-1))
+       call riccati_gen(0.5d0*(om(i)+om(i-1)),Dmid,h,-1d0,sz,Nmat)
+       call expm4(Nmat*t,Mexp)
+       call mobius(b(:,:,i),Mexp,b(:,:,i-1))
+    end do
+  end subroutine
+end module
+
+! Integrate each chord and immediately sum Tr(S^dagger f) over frequencies.
+! The periodic solver only needs the central row (nr=1).
+subroutine spin_project(out,om,shift,path,sd,hvf,ds,ns,nc,nw,na,nr) bind(c)
+  use spin_chord_step
+  implicit none
+  integer(i8), value :: ns,nc,nw,na,nr
+  real(dp), value :: hvf,ds
+  complex(dp), intent(in) :: om(nw),shift(nc,ns),path(2,2,nc,ns),sd(2,2,na)
+  complex(dp), intent(out) :: out(nc,nr,na)
+  complex(dp) :: sz(2,2),eye(2,2),a(2,2,ns),b(2,2,ns),p(2,2),f(2,2),d(2,2,ns),freq(ns)
+  integer(i8) :: c,i,j,r,w
+  sz=0
+  sz(1,1)=1
+  sz(2,2)=-1
+  eye=sz
+  eye(2,2)=1
+  !$omp parallel do private(i,j,r,w,a,b,p,f,d,freq)
+  do c=1,nc
+     do i=1,ns
+        d(:,:,i)=transpose(path(:,:,c,i))
+     end do
+     out(c,:,:)=0
+     do w=1,nw
+        freq=om(w)+shift(c,:)
+        call matrix_line(freq,d,0d0,ds/hvf,sz,a,b,ns)
+        do r=1,nr
+           i=merge(ns/2+1,r,nr==1)
+           call inv2(eye+matmul(a(:,:,i),b(:,:,i)),p)
+           f=matmul(p,2d0*a(:,:,i))
+           do j=1,na
+              out(c,r,j)=out(c,r,j)+sum(sd(:,:,j)*f)
+           end do
+        end do
+     end do
+  end do
+end subroutine
+
 subroutine matrix_riccati_chords(g,f,om,Dpath,hvf,ds,h,Ns,Nchord,Nw) bind(C)
 !> matrix_riccati_chords
 !> Like matrix_riccati_batch but for MANY trajectories (chords): the 2x2 spin-matrix
@@ -334,6 +438,7 @@ subroutine matrix_riccati_chords(g,f,om,Dpath,hvf,ds,h,Ns,Nchord,Nw) bind(C)
 !!@param hvf,ds,h: hbar|v_F|, arc-length step, Zeeman energy
 !!@param Ns,Nchord,Nw,in: points per chord, chords, frequencies
   use,intrinsic:: iso_c_binding, only: c_int64_t,c_double
+  use spin_chord_step
   implicit none
   integer(c_int64_t),intent(in):: Ns,Nchord,Nw
   real(c_double),intent(in):: hvf,ds,h
@@ -342,7 +447,6 @@ subroutine matrix_riccati_chords(g,f,om,Dpath,hvf,ds,h,Ns,Nchord,Nw) bind(C)
   complex(c_double),intent(out),dimension(2,2,Nw,Nchord,Ns):: g,f
   integer(c_int64_t) c,iw,i
   real(c_double) t
-  complex(c_double) Dmid(2,2),Nmat(4,4),Mexp(4,4)
   complex(c_double) a(2,2,Ns),b(2,2,Ns),aa(2,2),bb(2,2),ab(2,2),P(2,2),res(2,2)
   complex(c_double) sz(2,2),I2(2,2)
   complex(c_double),allocatable:: Dmat(:,:,:,:)         ! (2,2,Ns,Nchord), natural (row,col)
@@ -357,23 +461,10 @@ subroutine matrix_riccati_chords(g,f,om,Dpath,hvf,ds,h,Ns,Nchord,Nw) bind(C)
   end do
   ! parallelize over the whole (chord, frequency) space for full load balance
   !$omp parallel do collapse(2) default(none) shared(g,f,om,Dmat,t,sz,I2,Ns,Nchord,Nw,h) &
-  !$omp   private(i,Dmid,Nmat,Mexp,a,b,aa,bb,ab,P,res)
+  !$omp   private(i,a,b,aa,bb,ab,P,res)
   do c=1,Nchord
      do iw=1,Nw
-        call bulk_root(om(iw,c,1),Dmat(:,:,1,c),.true.,a(:,:,1))
-        do i=1,Ns-1
-           Dmid=0.5d0*(Dmat(:,:,i,c)+Dmat(:,:,i+1,c))
-           call riccati_gen(0.5d0*(om(iw,c,i)+om(iw,c,i+1)),Dmid,h,1d0,sz,Nmat)
-           call expm4(Nmat*t,Mexp)
-           call mobius(a(:,:,i),Mexp,a(:,:,i+1))
-        end do
-        call bulk_root(om(iw,c,Ns),Dmat(:,:,Ns,c),.false.,b(:,:,Ns))
-        do i=Ns,2,-1
-           Dmid=0.5d0*(Dmat(:,:,i,c)+Dmat(:,:,i-1,c))
-           call riccati_gen(0.5d0*(om(iw,c,i)+om(iw,c,i-1)),Dmid,h,-1d0,sz,Nmat)
-           call expm4(Nmat*t,Mexp)
-           call mobius(b(:,:,i),Mexp,b(:,:,i-1))
-        end do
+        call matrix_line(om(iw,c,:),Dmat(:,:,:,c),h,t,sz,a,b,Ns)
         do i=1,Ns
            aa=a(:,:,i); bb=b(:,:,i)
            ab=matmul(aa,bb)
@@ -441,7 +532,8 @@ subroutine riccati_chords_bc(g,f,om,dom,dd,hvf,ds,irow,Ns,Nchord,Nw) bind(C)
            gamf(w,1)=(0d0,0d0)
         end if
      end do
-     do i=1,Ns-1
+     ! In single-row mode each sweep ends at the requested point.
+     do i=1,merge(irow,Ns,irow>0)-1
         Dmid=0.5d0*(dd(c,i)+dd(c,i+1))
         do w=1,Nw
            ommid=om(w)+0.5d0*(dom(c,i)+dom(c,i+1))
@@ -462,7 +554,7 @@ subroutine riccati_chords_bc(g,f,om,dom,dd,hvf,ds,irow,Ns,Nchord,Nw) bind(C)
            gamt(w,Ns)=(0d0,0d0)
         end if
      end do
-     do i=Ns,2,-1
+     do i=Ns,merge(irow,1_c_int64_t,irow>0)+1,-1
         Dmid=0.5d0*(conjg(dd(c,i))+conjg(dd(c,i-1)))
         do w=1,Nw
            ommid=om(w)+0.5d0*(dom(c,i)+dom(c,i-1))

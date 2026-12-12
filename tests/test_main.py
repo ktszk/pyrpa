@@ -42,14 +42,16 @@ def test_eilenberger_chemical_potential():
                     assert (dvector if mode == 'vortex_dvector' else vortex).call_count == 1
                 assert s.mu == wanted
                 assert solve_mu.call_count == (1 if fixed is None else 0)
-                assert len(build.call_args_list) == (2 if mode == 'vortex_dvector' else 1)
+                assert build.call_count == 1
+                assert build.call_args.kwargs['nkz'] == app.eil_fs_nkz
                 assert all(call.args[4] == wanted for call in build.call_args_list)
 
     # eilenberger model fs does not solve chemical potential
     s = _setup()
     with mock.patch.object(app, 'eil_fs_kind', 'ellipse'), \
          mock.patch.object(app.plibs, 'get_mu') as get_mu:
-        assert app.get_eil_gap_fs(s) == (None, 'ellipse')
+        fs, kind = app.get_eil_gap_fs(s)
+        assert kind == 'ellipse' and len(fs['nf']) == 240
         assert s.mu is None
         get_mu.assert_not_called()
 
@@ -114,6 +116,57 @@ def _input_error(fn, *args) -> str:
     except app.InputError as err:
         return str(err)
     raise AssertionError(f'{fn.__name__} accepted the input')
+
+
+def test_custom_chi_basis():
+    s = _setup()
+    with mock.patch.multiple(app, option=app.CalcMode.CHIS_QPOINT, orb_dep=False), \
+         mock.patch.object(app.flibs, 'gen_SCmatrix', return_value=(None, None)) as vertex:
+        for pairs, labels in [([[0, 0]], [1]), ([[2, 1]], [1]), ([[1.5, 1]], [1]),
+                              ([[1]], [1]), ([], []), ([[1, 1]], []), ([[1, 1]], [[1]])]:
+            with mock.patch.multiple(app, create=True, chiolist=pairs, site=labels):
+                _input_error(app.set_chi_basis, s)
+        vertex.assert_not_called()
+        with mock.patch.multiple(app, create=True, chiolist=[[1, 1]], site=[1]):
+            app.set_chi_basis(s)
+        vertex.assert_called_once()
+        assert s.chiolist.flags.f_contiguous and s.site.dtype == np.int64
+
+
+def test_model_fs_kz_sampling():
+    with mock.patch.multiple(app, eil_fs_kind='cyl', eil_fs_params=(1., 0.2), eil_fs_nkz=4,
+                             eil_fs_traj=None, eil_surf_dvector=False, eil_vort_dvector=False,
+                             eil_vort_chiral=False, eil_vort_current=False, eil_vort_maxwell=False,
+                             eil_field_list=None), \
+         mock.patch.object(app.plibs, 'calc_surface') as surface, \
+         mock.patch.object(app.plibs, 'calc_vortex') as vortex:
+        app.run_eilenberger_surface(_setup())
+        app.run_eilenberger_vortex(_setup())
+        for solver in (surface, vortex):
+            fs = solver.call_args.kwargs['fs']
+            assert fs['nkz'] == 4 and np.max(np.abs(fs['vz'])) > 0
+
+
+def test_wannier_penetration_and_dvector_reduction():
+    s = _setup()
+    s.mu = -0.4
+    fs = app.plibs.build_model_fs('ellipse', 80, params=(1., 0.4), nkz=2)
+    with mock.patch.multiple(app, eil_fs_kind='wannier', eil_fs=True, eil_fs_nkz=2,
+                             eil_fs_traj=(16, 2, 4), eil_vort_dvector=True, eil_field_dir=None,
+                             eil_vort_chiral=False, eil_vort_current=False, eil_vort_maxwell=False,
+                             eil_vort_lattice_sc=False), \
+         mock.patch.object(app.plibs, 'build_wannier_fs', return_value=fs) as build, \
+         mock.patch.object(app.plibs, 'calc_fs_penetration') as penetration, \
+         mock.patch.object(app.plibs, 'calc_vortex_dvector') as vortex:
+        app.run_eilenberger(s)
+        assert penetration.call_args.kwargs['fs'] is fs
+        build.reset_mock()
+        app.run_eilenberger_vortex(s)
+        build.assert_called_once()
+        assert build.call_args.kwargs['nkz'] == 2 and 'gap_sym' not in build.call_args.kwargs
+        reduced = vortex.call_args.kwargs['fs']
+        assert reduced['nkz'] == 2 and reduced['ntraj'] < len(fs['nf'])
+        assert not np.allclose(reduced['kx'], reduced['vhx'])
 
 
 def test_input_validation():

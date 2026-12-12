@@ -5,7 +5,7 @@ import libs.flibs._loader as _loader
 # Public API of this submodule; keeps `from ._x import *` in __init__.py from
 # re-exporting numpy, scipy, ctypes and the sibling packages imported above.
 __all__ = [
-    'gen_SCmatrix', 'gen_SCmatrix_orb', 'gen_Vmatrix', 'gen_Vmatrix_orb'
+    'validate_chi_basis', 'gen_SCmatrix', 'gen_SCmatrix_orb', 'gen_Vmatrix', 'gen_Vmatrix_orb'
 ]
 
 # --- ctypes signatures: set once at import.
@@ -51,6 +51,20 @@ _loader._lib.get_vmat_soc_orb.argtypes = [
 _loader._lib.get_vmat_soc_orb.restype = None
 
 
+def validate_chi_basis(olist: np.ndarray, Norb: int | None, site: np.ndarray | None = None) -> None:
+    """Check one-based orbital pairs and optional site labels before native indexing."""
+    pairs = np.asarray(olist)
+    if pairs.ndim != 2 or pairs.shape[1] != 2 or not len(pairs):
+        raise ValueError("chiolist must have shape (Nchi, 2) with Nchi > 0")
+    if pairs.dtype.kind not in 'iu' or pairs.min() < 1 or (Norb is not None and pairs.max() > Norb):
+        bounds = f"1..{Norb}" if Norb is not None else "the positive integers"
+        raise ValueError(f"chiolist requires integer orbital indices in {bounds}")
+    if site is not None:
+        labels = np.asarray(site)
+        if labels.shape != (len(pairs),) or labels.dtype.kind not in 'iu':
+            raise ValueError("site must contain one integer per chiolist pair")
+
+
 def gen_SCmatrix(olist: np.ndarray, site: np.ndarray, U: float, J: float) -> tuple[np.ndarray, np.ndarray]:
     """
     @brief Generate spin (Smat) and charge (Cmat) vertex interaction matrices from uniform U and J parameters.
@@ -61,6 +75,7 @@ def gen_SCmatrix(olist: np.ndarray, site: np.ndarray, U: float, J: float) -> tup
     @return  Smat: Spin interaction matrix [Nchi, Nchi] float64
     @return  Cmat: Charge interaction matrix [Nchi, Nchi] float64
     """
+    validate_chi_basis(olist, None, site)
     Nchi = len(olist)
     Smat = np.zeros((Nchi, Nchi), dtype=np.float64)
     Cmat = np.zeros((Nchi, Nchi), dtype=np.float64)
@@ -79,6 +94,7 @@ def gen_SCmatrix_orb(olist: np.ndarray, site: np.ndarray, Umat: np.ndarray,
     @return  Smat: Spin interaction matrix [Nchi, Nchi] float64
     @return  Cmat: Charge interaction matrix [Nchi, Nchi] float64
     """
+    validate_chi_basis(olist, len(Umat), site)
     Nchi = len(olist)
     Norb = len(Umat)
     Smat = np.zeros((Nchi, Nchi), dtype=np.float64)
@@ -103,6 +119,7 @@ def gen_Vmatrix(olist: np.ndarray, slist: np.ndarray, site: np.ndarray, invs: np
     @return  Vmat: SOC interaction matrix [Nchi, Nchi] float64
     """
     Nchi, Norb = len(olist), len(slist)
+    validate_chi_basis(olist, Norb, site)
     Vmat = np.zeros((Nchi, Nchi), dtype=np.float64)
     _loader._lib.get_vmat_soc(Vmat, olist, slist, site, invs, _loader.dbl(U),
                               _loader.dbl(J), _loader.i64(Nchi), _loader.i64(Norb))
@@ -122,6 +139,7 @@ def gen_Vmatrix_orb(olist: np.ndarray, slist: np.ndarray, site: np.ndarray, invs
     @return  Vmat: SOC interaction matrix [Nchi, Nchi] float64
     """
     Nchi, Norb = len(olist), len(Umat)
+    validate_chi_basis(olist, Norb, site)
     Vmat = np.zeros((Nchi, Nchi), dtype=np.float64)
     Umat, Jmat = np.asfortranarray(Umat, dtype=np.float64), np.asfortranarray(Jmat, dtype=np.float64)
     _loader._lib.get_vmat_soc_orb(Vmat, olist, slist, site, invs, Umat, Jmat,

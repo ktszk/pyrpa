@@ -278,6 +278,17 @@ def test_UJ_parameter_sets(tmp_path):
 # --------------------------------------------------------------------------- #
 #  Green function / chi0 / FLEX vertex kernels
 # --------------------------------------------------------------------------- #
+def test_chi_basis_native_inputs():
+    """Direct callers must also reject malformed orbital pairs and mismatched site labels."""
+    eig = np.zeros((1, 1))
+    uni = np.ones((1, 1, 1), complex)
+    shift = np.ones(1, dtype=np.int64)
+    for pairs in ([[0, 0]], [[2, 2]], [[1]], [[1.5, 1]]):
+        T.assert_raises(ValueError, F.get_chi_irr, uni, eig, eig, shift, pairs, np.zeros(1), 0.01, 0.1)
+    T.assert_raises(ValueError, F.gen_SCmatrix, [[1, 1]], np.empty(0, dtype=np.int64), 1., 0.)
+    T.assert_raises(ValueError, F.get_tr_chi, uni, uni, np.array([[0, 0]]))
+
+
 def test_green0_and_chi0_convolution():
     """Convolution chi0 under reordered or invalid orbital pairs."""
     # chi0 convolution orbital pair order

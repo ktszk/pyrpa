@@ -28,6 +28,7 @@ potential phase along trajectories, and quasi-periodic (magnetic-Bloch) boundary
 conditions -- on top of the same chord integration and self-consistency here.
 """
 import numpy as np
+from libs.flibs import _kernels
 import scipy.interpolate as scinterp
 import libs.plibs._eilenberger as _eilenberger
 import libs.plibs._eilenberger_surface as _eilenberger_surface
@@ -331,7 +332,6 @@ def solve_vortex2d(coupling: float, temp: float, omega: np.ndarray, gap_sym: str
     xi = hvf_eff / (np.pi * Dbulk)
     Rc = np.sqrt(2.0 / field) * xi if field > 0.0 else np.inf   # WS cell radius (one flux quantum)
     R = Rc if field > 0.0 else Lxi * xi
-    use_pos = (not no_imp) or (field > 0.0)                     # position-dependent w_tilde
     xg = np.linspace(-R, R, ngrid)
     dx = xg[1] - xg[0]
     rho_min = 0.5 * dx
@@ -349,46 +349,53 @@ def solve_vortex2d(coupling: float, temp: float, omega: np.ndarray, gap_sym: str
         phi = _eilenberger.form_factor(dirs, gap_sym)
         hvfarr = np.full(nbeta, hvf)
         wt_dir = np.full(nbeta, 1.0 / nbeta)
-    SS, BB = np.meshgrid(xg, xg, indexing='ij')        # rotated-frame sample grid (s, b)
+    SS, BB = X, Y  # same grid in the rotated frame
     Nw = len(omega)
     gpref = imp_gamma * (imp_c ** 2 + 1.0)
-    wt = np.broadcast_to(omega, (ngrid, ngrid, Nw)).copy()   # impurity-renormalized w (no Doppler)
-    sigf = np.zeros((ngrid, ngrid, Nw), dtype=np.complex128)
+    # Four real coordinate arrays, complex phase and optional real Doppler shift.
+    # Keep geometry local to this solve and bound storage on dense Fermi surfaces.
+    cache_limit = min(nbeta, (64 << 20) // ((6 + int(field > 0)) * X.nbytes))
+    geometry = {}
+    if not no_imp:
+        wt = np.broadcast_to(omega, (ngrid, ngrid, Nw)).copy()   # impurity-renormalized w (no Doppler)
+        sigf = np.zeros((ngrid, ngrid, Nw), dtype=np.complex128)
     for _ in range(itemax):
         accf = np.zeros((ngrid, ngrid), dtype=np.complex128)        # sum_beta conj(phi) sum_n f
-        gacc = np.zeros((ngrid, ngrid, Nw), dtype=np.complex128)    # sum_beta g (for <g>)
-        facc = np.zeros((ngrid, ngrid, Nw), dtype=np.complex128)
-        dwt = wt - omega                                # impurity deviation (->0 in bulk)
+        if not no_imp:
+            gacc = np.zeros((ngrid, ngrid, Nw), dtype=np.complex128)    # sum_beta g (for <g>)
+            facc = np.zeros((ngrid, ngrid, Nw), dtype=np.complex128)
+            dwt = wt - omega                                # impurity deviation (->0 in bulk)
         for ib in range(nbeta):
-            cb, sb = np.cos(dirs[ib]), np.sin(dirs[ib])
             hvf_i = hvfarr[ib]
-            Lx = SS * cb - BB * sb
-            Ly = SS * sb + BB * cb
-            base = (phi[ib] * _eval_field(A, xg, Lx, Ly, fill=Dbulk)
-                    * np.exp(1j * np.arctan2(Ly, Lx)))                    # phi*Psi [ns,nb]
-            sxy = X * cb + Y * sb
-            bxy = -X * sb + Y * cb
-            dch = None
-            if field > 0.0:                              # Doppler shift v_F.Q (scales with |v_F|)
-                dch = (_doppler_aphi(Lx, Ly, Rc, cb, sb, rho_min, qprof[0], qprof[1])
-                       if qprof is not None else _doppler_chord(Lx, Ly, Rc, cb, sb, rho_min))
+            if ib in geometry:
+                Lx, Ly, sxy, bxy, phase, dch = geometry[ib]
+            else:
+                cb, sb = np.cos(dirs[ib]), np.sin(dirs[ib])
+                Lx, Ly = SS * cb - BB * sb, SS * sb + BB * cb
+                sxy, bxy = X * cb + Y * sb, -X * sb + Y * cb
+                phase = np.exp(1j * np.arctan2(Ly, Lx))
+                dch = None
+                if field > 0.0:
+                    dch = (_doppler_aphi(Lx, Ly, Rc, cb, sb, rho_min, qprof[0], qprof[1])
+                           if qprof is not None else _doppler_chord(Lx, Ly, Rc, cb, sb, rho_min))
+                if ib < cache_limit:
+                    geometry[ib] = Lx, Ly, sxy, bxy, phase, dch
+            base = phi[ib] * _eval_field(A, xg, Lx, Ly, fill=Dbulk) * phase
             if no_imp:
                 # gap and Doppler are frequency independent: the broadcast-aware
                 # kernel takes them as [ns,nb] instead of two [ns,nb,Nw] arrays
                 dom = None if dch is None else 1j * hvf_i * dch
                 g_rot, f_rot = flibs.riccati_chords_bc(omega, base, hvf_i, dx, dom=dom)
-            if not use_pos:
                 sumf = f_rot.sum(axis=2)
                 accf += wt_dir[ib] * np.conj(phi[ib]) * _eval_field(sumf, xg, sxy, bxy, fill=0.0)
             else:
-                if not no_imp:                           # w and Delta both depend on w
-                    om_rot = np.broadcast_to(omega, (ngrid, ngrid, Nw)).astype(np.complex128).copy()
-                    if dch is not None:
-                        om_rot = om_rot + 1j * hvf_i * dch[:, :, None]
-                    Dtraj = np.broadcast_to(base[:, :, None], (ngrid, ngrid, Nw)).copy()
-                    om_rot = om_rot + _eval_field(dwt, xg, Lx, Ly, fill=0.0)
-                    Dtraj = Dtraj + _eval_field(sigf, xg, Lx, Ly, fill=0.0)
-                    g_rot, f_rot = _chords_batch(om_rot, Dtraj, hvf_i, dx)
+                om_rot = np.broadcast_to(omega, (ngrid, ngrid, Nw)).astype(np.complex128).copy()
+                if dch is not None:
+                    om_rot = om_rot + 1j * hvf_i * dch[:, :, None]
+                Dtraj = np.broadcast_to(base[:, :, None], (ngrid, ngrid, Nw)).copy()
+                om_rot = om_rot + _eval_field(dwt, xg, Lx, Ly, fill=0.0)
+                Dtraj = Dtraj + _eval_field(sigf, xg, Lx, Ly, fill=0.0)
+                g_rot, f_rot = _chords_batch(om_rot, Dtraj, hvf_i, dx)
                 g_xy = _eval_field(g_rot, xg, sxy, bxy, fill=0.0)
                 f_xy = _eval_field(f_rot, xg, sxy, bxy, fill=0.0)
                 gacc += wt_dir[ib] * g_xy
@@ -880,25 +887,16 @@ def _lattice_QB(X: np.ndarray, Y: np.ndarray, b1: np.ndarray, b2: np.ndarray, S:
     from the London/Brandt Fourier sum (finite kappa via lambda).  ``vpos`` are the
     Cartesian positions of the (nflux) vortices in the cell; their structure factor
     SF(K)=sum_v e^{-iK.r_v} places them (for one centred vortex SF=1)."""
-    Qx = np.zeros_like(X)
-    Qy = np.zeros_like(X)
-    Brel = np.ones_like(X)                            # B(r)/Bbar (K=0 term = 1)
-    nflux = len(vpos)
-    pref = np.pi / S
-    for m in range(-nmax, nmax + 1):
-        for n in range(-nmax, nmax + 1):
-            if m == 0 and n == 0:
-                continue
-            K = m * b1 + n * b2
-            K2 = K @ K
-            SF = sum(np.exp(-1j * (K[0] * rv[0] + K[1] * rv[1])) for rv in vpos)  # structure factor
-            F = np.exp(-0.5 * xi ** 2 * K2)           # core form factor
-            scr = lam ** 2 / (1.0 + lam ** 2 * K2)
-            ph = np.exp(1j * (K[0] * X + K[1] * Y))
-            Qx += (-1j * (-K[1]) * pref * SF * F * scr * ph).real
-            Qy += (-1j * (K[0]) * pref * SF * F * scr * ph).real
-            Brel += (F / (1.0 + lam ** 2 * K2) * (SF / nflux) * ph).real
-    return Qx, Qy, Brel
+    modes = np.arange(-nmax, nmax + 1)
+    m, n = np.meshgrid(modes, modes, indexing='ij')
+    keep = (m != 0) | (n != 0)
+    k = m[keep, None]*b1 + n[keep, None]*b2
+    k2 = (k*k).sum(axis=1)
+    sf = np.exp(-1j*(k @ np.asarray(vpos).T)).sum(axis=1)
+    base = sf*np.exp(-0.5*xi**2*k2)/(1.0 + lam**2*k2)
+    q = -1j*np.pi/S*lam**2*base
+    coef = np.column_stack((-k[:, 1]*q, k[:, 0]*q, base/len(vpos)))
+    return _kernels.london_sum(X, Y, k, coef)
 
 
 def _nn_dist(X: np.ndarray, Y: np.ndarray, a1: np.ndarray, a2: np.ndarray, vpos: np.ndarray,

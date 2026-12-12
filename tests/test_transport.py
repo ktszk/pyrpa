@@ -950,6 +950,29 @@ def test_epa_relaxation_time(tmp_path):
     assert tau[:, 0].max() < 1e5                                                 # no valence state at the cap
 
 
+def test_combined_hall_transport():
+    from unittest.mock import patch
+    import libs.plibs as P
+    from libs.plibs import _conductivity as C
+
+    for n, meshes, tdf in [(1, None, False), (2, [6, 7], True), (5, [6, 7], False), (2, [7], False)]:
+        r, h = _multiorbital_model(n)
+        args = (r, h, [], np.eye(3)*4, 6, 6, 6, 0.4, 0.05, 10., P.unit_constants(True),
+                dict(tau_mode='const'))
+        ref = P.calc_conductivity_Boltzmann(*args, sw_tdf=tdf)
+        hall = P.get_hall_coe(*args, mesh_list=meshes)
+        with patch.object(C._bands, 'get_emesh', wraps=C._bands.get_emesh) as mesh, \
+             patch.object(F, 'calc_Kn', wraps=F.calc_Kn) as moments:
+            out = P.calc_conductivity_Boltzmann(*args, sw_tdf=tdf, with_hall=True, hall_mesh_list=meshes)
+        assert mesh.call_count == moments.call_count == len(set(meshes or []) | {6})
+        for key in ref:
+            np.testing.assert_allclose(out[key], ref[key], rtol=1e-10, atol=1e-12)
+        assert len(out['hall']) == len(hall)
+        for a, b in zip(out['hall'], hall):
+            assert a['mesh'] == b['mesh']
+            np.testing.assert_allclose(a['Rh'], b['Rh'], rtol=1e-10, atol=0)
+
+
 # --------------------------------------------------------------------------- #
 #  standalone runner (no pytest required)
 # --------------------------------------------------------------------------- #

@@ -32,6 +32,8 @@ python tests/run_all.py --runslow       # everything, slow tests included
 | `test_freq_grid.py` | IR-basis frequency grid: FLEX, linearized / nonlinear Eliashberg, SOC and `sw_nosym` agree with the Nw→∞ limit of the uniform grid (SKIP without sparse-ir) |
 | `test_nmr.py` | SC-state dynamic susceptibility (including the non-orthogonal BdG) and NMR (Knight shift, 1/T1T) |
 | `test_eilenberger.py` | Quasiclassical Eilenberger (homogeneous, surface, vortex, vortex lattice) and the Fortran grid / chord kernels of the vortex solvers |
+| `test_multiorbital_kernels.py` | Hybridized two-orbital bands with and without Rashba SOC and a synthetic 3D five-orbital model. Checks projected gaps, superfluid density, non-orthogonal CPA and band interpolation. |
+| `test_native_kernels.py` | Comparisons against NumPy and full trajectory solutions for the native bulk, projection, mesh and Green function kernels |
 | `test_main.py` | Chemical potential of the Eilenberger modes in `main.py` |
 | `test_aiida.py` | AiiDA sample (examples/aiida): the RPA/FLEX (μ, Σ, χ, linearized Eliashberg) and Eilenberger (bulk, surface, vortex) calcfunctions agree with direct plibs/flibs calls, and the provenance of the Eliashberg gap fed to Eilenberger is recorded (SKIP without aiida-core) |
 | `test_tools.py` | CPU-based library selection and skipping stale libraries, runtime settings of the gfortran build |

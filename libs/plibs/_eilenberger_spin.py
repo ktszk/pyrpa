@@ -25,6 +25,7 @@ the Pauli immunity when the d-vector is perpendicular to the field (equal-spin
 pairing) versus depairing when d || h.
 """
 import numpy as np
+from libs.flibs import _kernels
 import libs.plibs._eilenberger as _eilenberger
 import libs.flibs as flibs
 import collections.abc
@@ -784,6 +785,8 @@ def solve_vortex2d_dvector(couplings: np.ndarray, temp: float, omega: np.ndarray
             A[a] = 0.15 * Dref * prof / np.cosh(Rg / xi)
     if A_init is not None:
         A = np.array(A_init, dtype=np.complex128).reshape(nc, ngrid, ngrid).copy()
+    no_shift = np.zeros_like(SS, dtype=complex)
+    projectors = np.asarray(Sd) / np.asarray(trSS)[:, None, None]
     ewind = np.exp(1j * theta)
     for _ in range(itemax):
         accf = np.zeros((nc, ngrid, ngrid), dtype=np.complex128)
@@ -801,14 +804,12 @@ def solve_vortex2d_dvector(couplings: np.ndarray, temp: float, omega: np.ndarray
                 Dpath += amp[:, :, None, None] * Smats[a]
             if field > 0.0:           # supercurrent Doppler om -> om + i v_F.Q (position dependent)
                 dop = hvfarr[ib] * _eilenberger_vortex._doppler_chord(Lx, Ly, Rc, cb, sb, rho_min)
-                om_ch = om[None, None, :] + 1j * dop[:, :, None]    # [ns,nb,Nw]
+                shift = 1j * dop
             else:
-                om_ch = om                                          # [Nw] (broadcast in wrapper)
-            _, fch = flibs.matrix_riccati_chords(om_ch, np.ascontiguousarray(Dpath),
-                                                 hvfarr[ib], dx, 0.0)     # [ns,nb,Nw,2,2]
-            _check_finite(fch, 'solve_vortex2d_dvector')
-            for a in range(nc):
-                fa = np.einsum('ij,snwji->sn', Sd[a], fch) / trSS[a]   # summed over freq
+                shift = no_shift
+            projected = _kernels.spin_project(om, shift, Dpath, projectors, hvfarr[ib], dx)
+            _check_finite(projected, 'solve_vortex2d_dvector')
+            for a, fa in enumerate(projected):
                 accf[a] += (wt_dir[ib] * np.conj(phid[a, ib])
                             * _eilenberger_vortex._eval_field(fa, xg, sxy, bxy, fill=0.0))
         err = 0.0
@@ -941,9 +942,10 @@ def solve_lattice_sc_dvector(couplings: np.ndarray, temp: float, omega: np.ndarr
             A[a] = Dbulk[a] * (np.tanh(Zg / 0.5) if mwind[a] != 0 else 1.0)
         else:
             A[a] = 0.15 * Dref * (1.0 - np.tanh(Zg / 0.5))   # core-peaked nucleation seed
-    om_dir = [om if dch is None
-              else np.ascontiguousarray(om[None, None, :] + 1j * hvfarr[ib] * dch[:, :, None])
+    no_shift = np.zeros((ns, Nanch), complex)
+    shifts = [no_shift if dch is None else 1j * hvfarr[ib] * dch
               for ib, (_, _, _, dch) in enumerate(chord)]
+    projectors = np.asarray(Sd) / np.asarray(trSS)[:, None, None]
 
     def gap_map_dv(Acur: np.ndarray | None) -> np.ndarray:                              # one pass: A[nc] -> A_new[nc]
         accf = np.zeros((nc, Nanch), dtype=np.complex128)
@@ -953,11 +955,8 @@ def solve_lattice_sc_dvector(couplings: np.ndarray, temp: float, omega: np.ndarr
             for a in range(nc):
                 amp = phid[a, ib] * _eilenberger_vortex._periodic_eval(Acur[a], g, px, py) * eichi ** mwind[a]
                 Dpath += amp[:, :, None, None] * Smats[a]
-            _, fch = flibs.matrix_riccati_chords(om_dir[ib], np.ascontiguousarray(Dpath),
-                                                 hvfarr[ib], ds, 0.0)
-            fc = fch[ic]                                # [Nanch, Nw, 2, 2]
-            for a in range(nc):
-                tmp = np.einsum('ij,nwji->n', Sd[a], fc) / trSS[a]   # spin-project, sum freq
+            projected = _kernels.spin_project(om, shifts[ib], Dpath, projectors, hvfarr[ib], ds, center=True)
+            for a, tmp in enumerate(projected):
                 accf[a] += wt_dir[ib] * np.conj(phid[a, ib]) * np.conj(eichi[ic] ** mwind[a]) * tmp
         return np.array([(lam[a] * temp) * accf[a].reshape(Ng, Ng) for a in range(nc)])
 

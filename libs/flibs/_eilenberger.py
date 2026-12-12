@@ -155,6 +155,8 @@ def riccati_chords_bc(om: np.ndarray, dd: np.ndarray, hvf: float, ds: float, dom
            else np.ascontiguousarray(dom, dtype=np.complex128))
     ds_arr = (np.full(Nchord, float(ds)) if np.isscalar(ds)
               else np.ascontiguousarray(ds, dtype=np.float64))
+    if row is not None and not 0 <= int(row) < Ns:
+        raise IndexError("Riccati row outside the chord")
     irow = 0 if row is None else int(row) + 1          # Fortran is 1-based
     shape = (Nchord, Nw) if row is not None else (Ns, Nchord, Nw)
     g = np.empty(shape, dtype=np.complex128)

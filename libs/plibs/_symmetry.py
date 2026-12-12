@@ -4,6 +4,7 @@
 Point group symmetry operations, symmetry detection, and irreducible k-point generation.
 """
 import numpy as np
+from libs.flibs import _kernels
 
 # Public API of this submodule; keeps `from ._x import *` in __init__.py from
 # re-exporting numpy, scipy, ctypes and the sibling packages imported above.
@@ -290,34 +291,8 @@ def gen_irr_k_symm(Nx: int, Ny: int, Nz: int,
     izs = np.arange(Nkall, dtype=np.int64) // (Nx * Ny)
     kmap = np.stack([ixs, iys, izs], axis=1)
 
-    def to_flat(k_int: np.ndarray) -> int:
-        km = k_int % N
-        return int(km[0] + Nx * (km[1] + Ny * km[2]))
-
-    irr_map  = np.full(Nkall, -1, dtype=np.int64)
-    iop_map  = np.zeros(Nkall, dtype=np.int64)
-    irr_flat: list[int] = []
-
-    for flat_idx in range(Nkall):
-        if irr_map[flat_idx] >= 0:
-            continue
-        irr_idx = len(irr_flat)
-        irr_flat.append(flat_idx)
-        irr_map[flat_idx] = irr_idx
-        iop_map[flat_idx] = 0
-
-        k_int = kmap[flat_idx]
-        for iop, (S, _) in enumerate(sym_ops):
-            if iop == 0:
-                continue
-            Sk = np.round(S @ k_int).astype(int)
-            fi = to_flat(Sk)
-            if irr_map[fi] < 0:
-                irr_map[fi]  = irr_idx
-                iop_map[fi]  = iop
-
+    irr_flat, invk = _kernels.symmetry_map(N, [S for S, _ in sym_ops] or [np.eye(3)])
     klist_irr = kmap[irr_flat].astype(np.float64) / N
-    invk = np.stack([irr_map, iop_map], axis=1)
     return klist_irr, kmap, invk
 
 

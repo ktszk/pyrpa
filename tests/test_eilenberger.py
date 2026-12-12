@@ -1571,6 +1571,27 @@ def test_bilinear_eval_on_the_boundary():
 # --------------------------------------------------------------------------- #
 
 
+def test_chord_row_and_geometry_reuse():
+    from unittest.mock import patch
+    from libs import flibs as F
+    from libs.plibs import _eilenberger_vortex as V
+
+    rng = np.random.default_rng(123)
+    om = np.array([0.1, 0.3, 0.5])
+    dd = 0.1 * (rng.normal(size=(11, 7)) + 1j*rng.normal(size=(11, 7)))
+    args = (om, dd, 1., 0.1, 1j*dd.real)
+    full = F.riccati_chords_bc(*args)
+    for row in (0, 3, 5, 10):
+        for part, ref in zip(F.riccati_chords_bc(*args, row=row), full):
+            np.testing.assert_allclose(part, ref[row], rtol=1e-11, atol=1e-12)
+    for gamma in (0., 0.01):
+        with patch.object(V, '_doppler_chord', wraps=V._doppler_chord) as doppler:
+            _, gap, _, _ = V.solve_vortex2d(0.3, 0.03, om, Dbulk=0.1, field=0.2, imp_gamma=gamma,
+                                            ngrid=11, nbeta=8, eps=0., itemax=3)
+        assert doppler.call_count == 8
+        assert np.isfinite(gap).all()
+
+
 if __name__ == '__main__':
     import _tools
     sys.exit(_tools.run_standalone(globals()))

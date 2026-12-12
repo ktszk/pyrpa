@@ -29,7 +29,7 @@ the new inhomogeneous physics for validation against known results
 surface bound state).
 """
 import numpy as np
-import libs.flibs as flibs
+from libs.flibs import _kernels
 import libs.plibs._eilenberger as _eilenberger
 
 # Public API of this submodule; keeps `from ._x import *` in __init__.py from
@@ -43,7 +43,7 @@ def _surface_chords(Damp: np.ndarray, phi_out: np.ndarray, phi_in: np.ndarray, o
                     cosb: np.ndarray, sigf: np.ndarray | None = None) -> tuple:
     """
     @brief Solve g, f on ALL unfolded surface trajectories at once (one batched
-    Fortran riccati_chords call), the single chord kernel for every surface solver.
+    Fortran surface_chords call), the single chord kernel for every surface solver.
 
     Each chord c is the unfolded path of one outgoing direction: incoming branch
     (x: L->0, form factor phi_in[c]) concatenated with the outgoing branch
@@ -58,28 +58,7 @@ def _surface_chords(Damp: np.ndarray, phi_out: np.ndarray, phi_in: np.ndarray, o
     @param   sigf: additive impurity self-energy [Ng, Nw], or None (clean)
     @return (g_out, f_out, g_in, f_in): propagators [Ng, Nchord, Nw] on x=0..L
     """
-    Ng = len(Damp)
-    Nc = len(phi_out)
-    om2d = (np.ndim(om) == 2)
-    Nw = om.shape[-1] if om2d else len(om)
-    # unfolded gap path dd3 [2Ng, Nchord, Nw]: incoming (x=L..0) then outgoing (x=0..L)
-    if sigf is None:
-        D_in = phi_in[None, :] * Damp[::-1, None]          # [Ng, Nchord]
-        D_out = phi_out[None, :] * Damp[:, None]
-        dd3 = np.broadcast_to(np.concatenate([D_in, D_out], axis=0)[:, :, None],
-                              (2 * Ng, Nc, Nw))
-    else:
-        D_in = phi_in[None, :, None] * Damp[::-1, None, None] + sigf[::-1][:, None, :]
-        D_out = phi_out[None, :, None] * Damp[:, None, None] + sigf[:, None, :]
-        dd3 = np.concatenate([D_in, D_out], axis=0)        # [2Ng, Nchord, Nw]
-    if om2d:
-        om_path = np.concatenate([om[::-1], om], axis=0)   # [2Ng, Nw]
-        om3 = np.broadcast_to(om_path[:, None, :], (2 * Ng, Nc, Nw))
-    else:
-        om3 = np.broadcast_to(om[None, None, :], (2 * Ng, Nc, Nw))
-    g, f = flibs.riccati_chords(np.ascontiguousarray(om3), np.ascontiguousarray(dd3),
-                                hvf, dx / cosb)
-    return g[Ng:], f[Ng:], g[:Ng][::-1], f[:Ng][::-1]      # out, in branches [Ng,Nchord,Nw]
+    return _kernels.surface_chords(Damp, phi_out, phi_in, om, dx / cosb / hvf, sigf)
 
 
 def _beta_grid(Nbeta: int, cos_min: float = 0.02) -> np.ndarray:
@@ -207,20 +186,8 @@ def _bulk_gap(coupling: float, temp: float, omega: np.ndarray, phi: np.ndarray,
               eps: float = 1.0e-8, itemax: int = 500, mix: float = 0.5) -> float:
     """Homogeneous gap amplitude for the cylindrical FS (angle average over phi),
     consistent with the surface solver's normalization."""
-    damp = _eilenberger.BCS_RATIO * temp
-    Dk = phi[:, None]
-    absphi2 = (phi * np.conj(phi)).real[:, None]            # |phi|^2
-    for _ in range(itemax):
-        R = np.sqrt(omega[None, :] ** 2 + absphi2 * damp ** 2)
-        f = (Dk * damp) / R                                 # [Nbeta, Nw]
-        phif = (np.conj(Dk) * f).mean(axis=0)               # angle average <phi* f> [Nw]
-        damp_new = coupling * 2.0 * temp * phif.sum().real
-        if damp_new <= 0.0:
-            return 0.0
-        if abs(damp_new - damp) < eps * max(damp_new, eps):
-            return damp_new
-        damp = (1.0 - mix) * damp + mix * damp_new
-    return damp
+    weights = np.full(len(phi), 1.0 / len(phi))
+    return _kernels.bulk_gap(_eilenberger.BCS_RATIO * temp, phi, weights, omega, temp, coupling, eps, itemax, mix)
 
 
 def _bulk_gap_imp(coupling: float, temp: float, omega: np.ndarray, phi: np.ndarray,
@@ -229,33 +196,9 @@ def _bulk_gap_imp(coupling: float, temp: float, omega: np.ndarray, phi: np.ndarr
     """Homogeneous gap amplitude on the cylindrical FS with the non-magnetic
     T-matrix impurity self-energy (the bulk reference for the surface solver).
     Nested loop: inner impurity self-consistency at fixed gap, outer gap update."""
-    gpref = gamma * (cimp ** 2 + 1.0)
-    damp = _eilenberger.BCS_RATIO * temp
-    wt = omega.astype(np.complex128).copy()
-    sigf = np.zeros(len(omega), dtype=np.complex128)
-    for _ in range(itemax):
-        for _inner in range(200):
-            Dt = phi[:, None] * damp + sigf[None, :]
-            R = np.sqrt(wt[None, :] ** 2 + Dt * np.conj(Dt))
-            ag = (wt[None, :] / R).mean(axis=0)
-            af = (Dt / R).mean(axis=0)
-            Dimp = cimp ** 2 + ag ** 2 + af * np.conj(af)
-            wt_n = omega + gpref * ag / Dimp
-            sf_n = gpref * af / Dimp
-            if max(np.abs(wt_n - wt).max(), np.abs(sf_n - sigf).max()) < 1e-12:
-                wt, sigf = wt_n, sf_n
-                break
-            wt, sigf = wt_n, sf_n
-        Dt = phi[:, None] * damp + sigf[None, :]
-        R = np.sqrt(wt[None, :] ** 2 + Dt * np.conj(Dt))
-        phif = (np.conj(phi[:, None]) * (Dt / R)).mean(axis=0)
-        damp_new = coupling * 2.0 * temp * phif.sum().real
-        if damp_new <= 0.0:
-            return 0.0
-        if abs(damp_new - damp) < eps * max(damp_new, eps):
-            return damp_new
-        damp = (1.0 - mix) * damp + mix * damp_new
-    return damp
+    return _kernels.uniform_gap(temp, np.ones(len(phi)), phi, omega, gamma, cimp, coupling,
+                                'normalization', 0.0, _eilenberger.BCS_RATIO * temp,
+                                eps, itemax, mix, warm=True)
 
 
 def surface_ldos(Damp: np.ndarray, x: np.ndarray, wlist: np.ndarray, gap_sym: str,

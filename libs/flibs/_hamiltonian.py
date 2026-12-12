@@ -449,7 +449,6 @@ def get_mass(klist: np.ndarray, ham_r: np.ndarray, rvec: np.ndarray, mrot: np.nd
     @param      eig: Eigenvalues [Nk, Norb] float64 -- REQUIRED (the interband term needs them)
     @return   mass: Effective mass or inverse mass tensor [Nk, Norb, 3, 3]
     """
-    import scipy.linalg as sclin
     if eig is None:
         raise ValueError("get_mass: eig is required (the interband term of the mass needs it)")
     imass0 = get_imass0(klist, ham_r, rvec)
@@ -462,7 +461,7 @@ def get_mass(klist: np.ndarray, ham_r: np.ndarray, rvec: np.ndarray, mrot: np.nd
     if sw_imass:
         return imass
     else:
-        return np.array([[sclin.inv(im) for im in imas] for imas in imass])
+        return np.linalg.inv(imass)
 
 
 def get_qshift(klist: np.ndarray, qpoint: np.ndarray) -> np.ndarray:

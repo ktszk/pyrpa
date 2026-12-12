@@ -1,6 +1,7 @@
 import ctypes
 import numpy as np
 import libs.flibs._loader as _loader
+from ._interaction import validate_chi_basis
 
 # Public API of this submodule; keeps `from ._x import *` in __init__.py from
 # re-exporting numpy, scipy, ctypes and the sibling packages imported above.
@@ -266,6 +267,7 @@ def get_chi_irr(uni: np.ndarray, eig: np.ndarray, ffermi: np.ndarray, qshift: np
     @return   chi0: Irreducible susceptibility [Nw, Nchi, Nchi] complex128
     """
     Nk, Nw = len(eig), len(wlist)
+    validate_chi_basis(olist, eig.shape[1])
     Norb, Nchi = eig.shape[1], len(olist)
     chi = np.zeros((Nw, Nchi, Nchi), dtype=np.complex128)
     eps = idelta * 1e-3
@@ -295,6 +297,7 @@ def chiq_map(uni: np.ndarray, eig: np.ndarray, ffermi: np.ndarray, klist: np.nda
     @return    chi: Irreducible susceptibility map [Nx, Ny] complex128
     """
     Nk = len(eig)
+    validate_chi_basis(olist, eig.shape[1])
     Norb, Nchi = eig.shape[1], len(olist)
     chi = np.zeros((Nx, Ny), dtype=np.complex128)
     chis = np.zeros((Nx, Ny), dtype=np.complex128)
@@ -317,6 +320,7 @@ def get_tr_chi(chis: np.ndarray, chi0: np.ndarray,
     @return trchi0: Trace of bare chi0 [Nw] complex128
     @return chis_orb: Orbital-indexed chi_s [Nw, Norb+2] complex128
     """
+    validate_chi_basis(olist, None)
     Nchi, Nw, Norb = len(olist), len(chi0), olist.max()
     trchis = np.zeros(Nw, dtype=np.complex128)
     trchi0 = np.zeros(Nw, dtype=np.complex128)
@@ -343,6 +347,7 @@ def get_phi_irr(uni: np.ndarray, eig: np.ndarray, ffermi: np.ndarray, qshift: np
     @return   phi0: Irreducible pairing susceptibility [Nw, Nchi, Nchi] complex128
     """
     Nk, Nw = len(eig), len(wlist)
+    validate_chi_basis(olist, eig.shape[1])
     Norb, Nchi = eig.shape[1], len(olist)
     phi = np.zeros((Nw, Nchi, Nchi), dtype=np.complex128)
     eps = idelta * 1e-3
@@ -373,6 +378,7 @@ def phiq_map(uni: np.ndarray, eig: np.ndarray, ffermi: np.ndarray, klist: np.nda
     @return     phi: Pairing susceptibility map [Nx, Ny] complex128
     """
     Nk = len(eig)
+    validate_chi_basis(olist, eig.shape[1])
     Norb, Nchi = eig.shape[1], len(olist)
     phi = np.zeros((Nx, Ny), dtype=np.complex128)
     eps = idelta * 1e-3
@@ -391,6 +397,7 @@ def get_tr_phi(phi: np.ndarray, olist: np.ndarray) -> tuple[np.ndarray, np.ndarr
     @return  trphi: Trace of phi [Nw] complex128
     @return phi_orb: Orbital-indexed phi [Nw, Norb+2] complex128
     """
+    validate_chi_basis(olist, None)
     Nchi, Nw, Norb = len(olist), len(phi), olist.max()
     trphi = np.zeros(Nw, dtype=np.complex128)
     phi_orb = np.zeros((Nw, Norb + 2), dtype=np.complex128)
@@ -619,6 +626,7 @@ def get_chi_irr_sc(uni: np.ndarray, eig: np.ndarray, ffermi: np.ndarray,
     """
     Nk, Nw = len(eig), len(wlist)
     Norb = eig.shape[1] // 2
+    validate_chi_basis(ol, Norb)
     Nchi = len(ol)
     eps = idelta * 1e-3
     chi = np.zeros((Nw, Nchi, Nchi, 2), dtype=np.complex128)

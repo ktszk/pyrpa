@@ -47,9 +47,18 @@ the bundled one-orbital square-lattice model:
 fname, ftype, brav, sw_soc = 'inputs/square.hop', 1, 0, False
 option = 0            # 0 = band structure; see the CalcMode list in main.py
 abc = [1., 1., 1.]    # lattice constants [Angstrom]
+color_option = 0      # black bands for the single-orbital model
+olist = [0]           # zero-based orbital index
 fill = 0.45           # filling (electrons per spin without SOC)
 tempK = 200           # temperature [K]
 ```
+
+The Boltzmann mode in `main.py` computes the Hall response alongside the other transport
+coefficients. In Python, pass `with_hall=True` to `calc_conductivity_Boltzmann` to get
+the same output. The result includes `result['hall']`, a list of Hall results in
+`hall_mesh_list` order. By default the list contains one entry for the transport mesh.
+Matching meshes share the band calculation and carrier state. With `sw_tdf=True`,
+the Hall response still uses direct integration. For Hall alone, use `get_hall_coe`.
 
 ## Building the Fortran kernel
 `make` in `libs/` detects everything; values given on the command line take precedence.
