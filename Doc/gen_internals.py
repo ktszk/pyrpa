@@ -29,6 +29,8 @@ GRAPH_DEPTH = 5      # levels drawn below the option node: run_* of main.py -> p
 GRAPH_MAX_NODES = 40
 # argument-marshalling helpers of flibs._loader: called by every wrapper, they would only add noise
 LOADER_HELPERS = {'i64', 'dbl', 'c_array', 'f_array', 'cplx', 'c_bool', 'boolean'}
+# the same for the array checks of flibs._kernels
+KERNEL_HELPERS = {'_vector', '_fields'}
 COLORS = {'main': '#e8e8e8', 'plibs': '#dbe9f7', 'flibs': '#dcf0dc', 'fortran': '#fbe3c8'}
 
 
@@ -70,7 +72,7 @@ class Module:
         for node in self.tree.body:
             if isinstance(node, ast.Assign) and getattr(node.targets[0], 'id', '') == '__all__':
                 self.exported = [e.value for e in node.value.elts]
-        self.aliases = {}   # local name -> ('pkg', pkg) | ('mod', key) | ('func', key, name) | ('fortran',)
+        self.aliases = {}   # local name -> ('pkg', pkg) | ('mod', key) | ('func', key, name) | ('fortran', symbol)
         for node in ast.walk(self.tree):
             if isinstance(node, ast.Import):
                 for a in node.names:
@@ -85,6 +87,15 @@ class Module:
                         m = re.fullmatch(r'libs\.(plibs|flibs)\.(_\w+)', base)
                         if m:
                             self.aliases[a.asname or a.name] = ('func', f'{m[1]}.{m[2]}', a.name)
+        # flibs._kernels binds library functions to module variables: _gf = _bind('uniform_gf', ...)
+        for node in self.tree.body:
+            call = getattr(node, 'value', None)
+            if (isinstance(node, ast.Assign) and isinstance(call, ast.Call)
+                    and getattr(call.func, 'id', '') == '_bind' and call.args
+                    and isinstance(call.args[0], ast.Constant)):
+                for t in node.targets:
+                    if isinstance(t, ast.Name):
+                        self.aliases[t.id] = ('fortran', call.args[0].value.lower())
 
     def _alias(self, local: str, full: str) -> bool:
         m = re.fullmatch(r'libs\.(plibs|flibs)', full)
@@ -147,9 +158,13 @@ class CallGraph:
 
     def resolve(self, m: Module, func: ast.expr) -> str | None:
         if isinstance(func, ast.Name):
+            if m.key == 'flibs._kernels' and func.id in KERNEL_HELPERS:
+                return None
             if func.id in m.funcs:
                 return f'{m.key}.{func.id}'
             a = m.aliases.get(func.id)
+            if a and a[0] == 'fortran':
+                return 'fortran.' + a[1]
             if a and a[0] == 'func' and a[1] in self.mods and a[2] in self.mods[a[1]].funcs:
                 return f'{a[1]}.{a[2]}'
             return None
@@ -180,6 +195,11 @@ class CallGraph:
                 target = self.resolve(m, node.func)
                 if target:
                     yield target
+            elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                # a bound library function used through a variable (kernel = _trace if ... else _green)
+                a = m.aliases.get(node.id)
+                if a and a[0] == 'fortran':
+                    yield 'fortran.' + a[1]
 
     def kind(self, node: str) -> str:
         return node.split('.', 1)[0]

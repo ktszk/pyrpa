@@ -68,7 +68,7 @@
 #fn("calc_eliashberg_eq(Nx, Ny, Nz, Nw, ham_r, S_r, rvec, chiolist, site, plist, mu, temp, gap_sym, sw_self, orb_dep, U, J, fill, sw_from_file, sw_out_self, sw_in_self, Umat, Jmat, eps, pp, m_diis, sw_rescale, sw_check_only, sw_tail, sigma_scale, sw_gap_extrapolate, gap_extrap_points, gap_extrap_order, iperm)", "Solve the nonlinear Eliashberg equation (no SOC), seeded by the linearized solution.")
 #fn("spectrum_on_path(k_sets, kmesh, bvec, mu, ham_r, S_r, rvec, Emin, Emax, delta, Nw, temp, sw_self, sw_maxent, maxent_noise)", "Spectral function A(k,w) = -Im Tr[S(k) G(k,w+i delta)] along a symmetry line.")
 #fn("output_Fk(Nx, Ny, Nz, Nw, ham_r, S_r, rvec, plist, mu, temp, sw_self, sw_soc, invs, slist, gap_sym, sw_maxent, maxent_noise, iperm)", "Post-process a converged gap (gap.npy): the trace of the anomalous Green's function F(k, iw_0) on the kz=0 plane (Fk_tr.dat), the real-axis spectrum along kx (Gpade.dat, Pade or MaxEnt), and the gap function itself …")
-#fn("calc_cpa_Akw(k_sets, kmesh, bvec, ham_r, rvec, mu, sigma_cpa, wlist, zlist_real, S_r)", "Compute the CPA spectral function A(k,w) along a symmetry-line k-path.")
+#fn("calc_cpa_Akw(k_sets, kmesh, bvec, ham_r, rvec, mu, sigma_cpa, wlist, zlist_real, S_r)", "Compute the CPA spectral function A(k,w) = -Im Tr[S G(k,w)]/pi along a symmetry-line k-path (Fortran spectral_trace; G is never stored).")
 #fn("calc_cpa(ham_r, rvec, mu, temp, Nx, Ny, Nz, Nw, Emin, Emax, delta, k_sets, kmesh, bvec, x_cpa, VB_shift, S_r, sw_out_self)", "Binary-alloy CPA: species A is the host (no perturbation), species B shifts every on-site level by VB_shift.")
 
 === `plibs._color`
@@ -88,8 +88,8 @@
 #fn("build_tau(tau_mode, units, eig, mu, temp, tau_const, rvec, ham_r, S_r, avec, Nx, Ny, Nz, Nw, epa_file, dos_delta)", "Relaxation time tau[Nk,Norb] in units of tau_unit, per the tau_mode switch.")
 #fn("flex_quasiparticles(eig, Nx, Ny, Nz, ham_r, S_r, rvec, temp, units, gamma_imp, n_pade, ewin, de, fname)", "Quasiparticle Boltzmann parameters (tau_mode='flex') from the FLEX self-energy.")
 #fn("print_tau_summary(tau, eig, mu, temp, label, indent, tau_label)", "Report tau where it matters: weighted by the Fermi window -df/de, not over all bands.")
-#fn("get_hall_coe(rvec, ham_r, S_r, avec, Nx, Ny, Nz, fill, temp, tau_const, units, tau_kw, Nw, with_spin, mesh_list)", "Weak-field Hall coefficient R_H and the Hall carrier density n_H=1/(e|R_H|).")
-#fn("calc_conductivity_Boltzmann(rvec, ham_r, S_r, avec, Nx, Ny, Nz, fill, temp, tau_const, units, tau_kw, Nw, with_spin, sw_tdf)", "calculate conductivities using Boltzmann equations tau_kw: keyword arguments of build_tau (tau_mode, epa_file, dos_delta), plus flex_kw (keyword arguments of flex_quasiparticles) for tau_mode='flex' tau_const: …")
+#fn("get_hall_coe(rvec, ham_r, S_r, avec, Nx, Ny, Nz, fill, temp, tau_const, units, tau_kw, Nw, with_spin, mesh_list, _on_transport)", "Weak-field Hall coefficient R_H and the Hall carrier density n_H=1/(e|R_H|).")
+#fn("calc_conductivity_Boltzmann(rvec, ham_r, S_r, avec, Nx, Ny, Nz, fill, temp, tau_const, units, tau_kw, Nw, with_spin, sw_tdf, with_hall, hall_mesh_list)", "calculate conductivities using Boltzmann equations tau_kw: keyword arguments of build_tau (tau_mode, epa_file, dos_delta), plus flex_kw (keyword arguments of flex_quasiparticles) for tau_mode='flex' tau_const: …")
 #fn("calc_conductivity_lrt(rvec, ham_r, S_r, avec, Nx, Ny, Nz, fill, temp, Nw, delta, units, Emax, color_thick, color_scatt, with_spin)", "calculation of linear response theory electric conductivity of LRT corresponds to Boltzmann then delta~O(10-1) (tau~1fs) at 300K thermal conductivity and L12 of LRT correspond to Boltzmann then delta~O(10-3) (tau~100fs) …")
 
 === `plibs._eilenberger`
@@ -431,6 +431,7 @@
 
 === `flibs._interaction`
 
+#fn("validate_chi_basis(olist, Norb, site)", "Check one-based orbital pairs and optional site labels before native indexing.")
 #fn("gen_SCmatrix(olist, site, U, J)", "Generate spin (Smat) and charge (Cmat) vertex interaction matrices from uniform U and J parameters.")
 #fn("gen_SCmatrix_orb(olist, site, Umat, Jmat)", "Generate spin (Smat) and charge (Cmat) interaction matrices using orbital-resolved U and J.")
 #fn("gen_Vmatrix(olist, slist, site, invs, U, J)", "Generate the SOC interaction matrix Vmat from uniform U and J parameters.")

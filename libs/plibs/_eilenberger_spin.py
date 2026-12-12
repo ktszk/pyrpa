@@ -664,7 +664,8 @@ def solve_vortex2d_dvector(couplings: np.ndarray, temp: float, omega: np.ndarray
     trSS = [np.trace(Sd[a] @ Smats[a]).real for a in range(nc)]
     phitil = [ch[1] for ch in channels]
     # POSITIVE Matsubara frequencies only, with the factor 2 restored in the gap update.
-    # matrix_riccati_chords returns the TILDE propagator for Re(om) < 0 -- measured on a
+    # The matrix Riccati chord step (matrix_line in feilenberger.f90, used by
+    # matrix_riccati_chords and by spin_project here) returns the TILDE propagator for Re(om) < 0 -- measured on a
     # homogeneous chiral gap Delta = D e^{i beta} S: f(+om) = +Delta/R (correct) but
     # f(-om) = conj(Delta)/R, and g(-om) = -conj(g(+om)).  Feeding it the full +/- set
     # therefore delivers exactly HALF of the Matsubara sum with the CONJUGATE gap phase,

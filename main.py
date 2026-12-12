@@ -57,7 +57,7 @@ class CalcMode(enum.IntEnum):
     DHVA               = (19, "plot dHvA frequency")
     ELECTRON_MASS      = (20, "calculate electron mass")                   # band (effective) mass tensor along the symmetry line
     SPECTRUM_IMPURITY  = (21, "spectrum with impurity")                    # unfolded spectral function of an impurity supercell
-    SIGMA_CPA          = (22, "calculate sigma_cpa")                       # conductivity via CPA
+    SIGMA_CPA          = (22, "calculate sigma_cpa")                       # CPA self-energy and spectral function of an alloy
     NONLIN_ELIASHBERG  = (23, "solve nonlinear eliashberg equation")       # solve nonlinear Eliashberg equation (no SOC)
     EILENBERGER        = (24, "solve quasiclassical Eilenberger equation")  # homogeneous multi-orbital Eilenberger (Matsubara)
     EILENBERGER_SURFACE = (25, "solve surface state via Riccati Eilenberger")  # specular surface gap profile + LDOS (model FS)

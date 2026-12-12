@@ -1567,7 +1567,9 @@ def calc_cpa_Akw(k_sets: list, kmesh: int, bvec: np.ndarray,
                  sigma_cpa: np.ndarray, wlist: np.ndarray,
                  zlist_real: np.ndarray, S_r: np.ndarray | list | None = None) -> tuple:
     """
-    Compute the CPA spectral function A(k,w) along a symmetry-line k-path.
+    Compute the CPA spectral function A(k,w) = -Im Tr[S G(k,w)]/pi along a symmetry-line k-path
+    (Fortran spectral_trace; G is never stored).  In an orthogonal basis a singular point is set
+    to zero with a warning; with S_r it raises LinAlgError.
     Returns (Akw [Nks, Nw], spa_length [Nks], xticks).
     """
     if len(wlist) != len(zlist_real):

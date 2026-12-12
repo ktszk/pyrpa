@@ -101,7 +101,7 @@ Then try `option = 2` (Fermi surface), `option = 7` (spin susceptibility), `opti
   - `sparse-ir` (the IR basis `freq_grid='ir'`, the default of FLEX and Eliashberg; 1.x, 2.x, checked with 2.1.6; without it set `freq_grid='matsubara'`)
   - `aiida-core` (optional; only for the AiiDA interface in `examples/aiida/`)
 
-The heavy parts ($chi$, FLEX, Eliashberg, ...) run in the OpenMP-parallel Fortran kernel `libs/libfmod.so`; `libs/flibs` and `libs/plibs` are the Python packages that call it.
+The heavy parts ($chi$, FLEX, Eliashberg, Eilenberger, CPA, ...) run in the OpenMP-parallel Fortran kernel `libs/libfmod.so`; `libs/flibs` and `libs/plibs` are the Python packages that call it.
 
 == Building the Fortran kernel
 
@@ -256,10 +256,10 @@ The calculation is chosen by the integer variable `option`; a `CalcMode` name al
   [4], [spectral function $A(bold(k), omega)$ (optionally with the FLEX $Sigma$)], [`sw_self`],
   [17], [band filling (electron- or hole-like)], [`fill`],
   [18, 19, 20], [cyclotron mass, dHvA frequencies, effective mass], [`RotMat`, `avec`],
+  [21, 22], [impurity supercell / CPA spectra], [`imp_*` (21), `x_cpa`, `VB_shift` (22)],
   table.cell(colspan: 3)[_Transport and optics_],
   [5], [Boltzmann conductivities and the Hall coefficient], [`tau_mode`, `tau_const`],
   [6], [Kubo optical conductivity, reflectivity, material color], [`delta`, `Emax`],
-  [21, 22], [impurity supercell / CPA spectra], [`imp_*`],
   table.cell(colspan: 3)[_Fluctuations (RPA)_],
   [7, 8, 9], [spin susceptibility (symmetry line / one point / $bold(q)$ map)], [`U`, `J`, `at_point`, `Ecut`],
   [10, 11], [pairing susceptibility (symmetry line / $bold(q)$ map)], [`Ecut`],
@@ -357,7 +357,7 @@ Output quantities:
 
 === $bold(k)$-mesh convergence
 
-$sigma^((1))$ carries one more $bold(k)$-derivative than $sigma$ (through $M^(-1)$) and its integrand changes sign around the Fermi surface, so it converges far more slowly: on an under-converged mesh $R_H$ can come out with the *wrong sign*. Setting `hall_mesh_list` runs the whole calculation on a sequence of meshes and prints a convergence table, flagging a sign flip or a change above 5% between the two finest meshes.
+$sigma^((1))$ carries one more $bold(k)$-derivative than $sigma$ (through $M^(-1)$) and its integrand changes sign around the Fermi surface, so it converges far more slowly: on an under-converged mesh $R_H$ can come out with the *wrong sign*. Setting `hall_mesh_list` runs the whole calculation on a sequence of meshes and prints a convergence table, flagging a sign flip or a change above 5% between the two finest meshes. On the $(N_x, N_y, N_z)$ mesh (the only mesh used when `hall_mesh_list` is not set), the conductivities and the Hall coefficient share the bands, velocities and relaxation times, so the eigenvalues are computed once.
 
 #detail[
 Two diagnostics are printed per mesh:
@@ -597,14 +597,13 @@ eigenproblem is solved. Unfolding uses symmetric Löwdin orthogonalization of th
 supercell overlap; orbital-resolved weights therefore refer to those orthogonalized
 orbitals. `imp_V` is a local matrix perturbation of $H$, not of $S$.
 
-== option=22: CPA Conductivity / Spectrum (`SIGMA_CPA`)
+== option=22: CPA Spectrum (`SIGMA_CPA`)
 
 Solves the Coherent Potential Approximation (CPA) self-consistency for an alloy and outputs the real-frequency spectral function (`cpa_spectrum.png`). With `sw_out_self=True` it also solves the Matsubara self-energy and writes it as a FLEX seed (`sigma.bin`, `self_en.npz`); these replace the FLEX files of the working directory, so they are not written otherwise. The concentration and the on-site level shift are passed as fixed values (`x_cpa=0.5`, `VB_shift=1.0` eV) in the `calc_cpa` call of `main.py`; edit that line to change them.
 
 `x_cpa` is the concentration of the shifted species. For MLO input the CPA medium
 uses $(z+mu) S(k)-H(k)-Sigma(z)$ and the spectrum uses $-"Im" "tr"(S G) \/ pi$.
-The non-orthogonal CPA iteration uses NumPy matrix operations and may be slower than
-the native orthogonal implementation.
+The non-orthogonal CPA iteration runs in Fortran, as the orthogonal one does.
 
 == option=23: Nonlinear Eliashberg Equation (`NONLIN_ELIASHBERG`)
 
@@ -632,7 +631,7 @@ The initial gap is now generated automatically inside the solver — there is no
 Options 24–26 solve the *quasiclassical Eilenberger equations* of superconductivity — the energy-integrated Gor'kov equations valid when the gap and disorder vary slowly on the scale of the Fermi wavelength ($Delta, T_c, hbar/tau << E_F$). This is the natural framework for $T_c$, the density of states, surface Andreev bound states, and the vortex/vortex-lattice state. The coupling `eil_coupling` is the dimensionless $lambda$ and the gap shape is set by `gap_sym`.
 
 #detail[
-  The unknowns are the quasiclassical propagators $g(bold(k)_F, bold(r), omega_n)$ (normal) and $f$ (anomalous), parametrized by a single *Riccati amplitude* $a$ ($f = 2a\/(1+a a^*)$, $g = (1-a a^*)\/(1+a a^*)$), which is integrated along straight Fermi-velocity trajectories with a numerically stable Fortran kernel (`riccati_chords`; the $2 times 2$ spin version `matrix_riccati_chords` for the d-vector). The pairing is separable, $Delta(bold(k)_F, bold(r)) = Delta(bold(r)) phi(bold(k)_F)$, with the form factor $phi$ fixed by `gap_sym` and normalized to $⟨ |phi|^2 ⟩_"FS" = 1$.
+  The unknowns are the quasiclassical propagators $g(bold(k)_F, bold(r), omega_n)$ (normal) and $f$ (anomalous), parametrized by a single *Riccati amplitude* $a$ ($f = 2a\/(1+a a^*)$, $g = (1-a a^*)\/(1+a a^*)$), which is integrated along straight Fermi-velocity trajectories with numerically stable Fortran kernels (scalar: `riccati_chords` / `riccati_chords_bc`, and `surface_chords` at a surface; the $2 times 2$ spin version for the d-vector: `matrix_riccati_chords`, and `spin_project`, which also sums the frequencies and projects on the spin channels). The homogeneous $g, f$ and gap equation of option=24 are solved in Fortran as well (`uniform_gf`, `uniform_gap`). The pairing is separable, $Delta(bold(k)_F, bold(r)) = Delta(bold(r)) phi(bold(k)_F)$, with the form factor $phi$ fixed by `gap_sym` and normalized to $⟨ |phi|^2 ⟩_"FS" = 1$.
 ]
 
 The Fermi surface is shared by all three modes via `eil_fs_kind`: `None` is an isotropic cylinder (analytic angular average), `'iso'`/`'ellipse'`/`'tb'` are model FSs built from `eil_fs_params`, and `'wannier'` builds the real FS and Fermi velocities from the loaded Wannier band (the gap symmetry / multiband structure then comes from `gap_sym`, `delta0`, or `eil_gap_orbital`). The temperature is the global `tempK`/`temp`, and the gap symmetry is the global `gap_sym` (the model-FS routines map the integer index to its continuum harmonic, with $2$ ($s^plus.minus$) $-> s$).
@@ -645,7 +644,7 @@ The bulk (spatially uniform) solver. With all `eil_*` sub-mode flags off it self
 - `eil_pauli=True`: Zeeman (Maki) Pauli-limiting sweep — the singlet gap $Delta(h)$, the first-order spinodal/Chandrasekhar–Clogston transition, and the Zeeman-split DOS.
 - `eil_spin=True`: the spin-resolved ($2 times 2$) Zeeman response, contrasting a singlet/parallel d-vector ($bold(d) parallel bold(h)$, Pauli-limited) with a perpendicular d-vector ($bold(d) perp bold(h)$, Zeeman-immune).
 - `eil_lambda=True`: the superfluid density $rho_s(T)$ and penetration depth $lambda(T)$ (exponentially flat for a full gap, linear-in-$T$ for a nodal gap) → `penetration_depth.dat`.
-- `eil_fs=True`: the same on a model FS with Fermi velocities, giving the anisotropic $lambda_(x x), lambda_(y y)$ → `fs_penetration.dat`.
+- `eil_fs=True`: the same on a Fermi surface with Fermi velocities (the model FS of `eil_fs_kind`, the Wannier-band FS for `'wannier'`, `'ellipse'` for `None`), giving the anisotropic $lambda_(x x), lambda_(y y)$ → `fs_penetration.dat`.
 - `eil_free_energy=True`: the condensation free energy $(Omega_s - Omega_n)\/N_0$ vs $T$ (coupling-constant integration) → `free_energy.dat`.
 
 === option=25: Surface Andreev Bound States (`EILENBERGER_SURFACE`)
@@ -917,7 +916,7 @@ Parameters for the quasiclassical Eilenberger solvers.
   [`eil_fs_kind`], [str / `None`], [Fermi surface: `None` (isotropic cylinder), model FS (`'iso'`, `'ellipse'`, `'tb'`; 3D `'cyl'`, `'sphere'`, `'spheroid'`), or `'wannier'` (loaded band FS).],
   [`eil_fs_params`], [tuple], [Model-FS parameters: $(m_x, m_y)$ for ellipse, $t$ for `'tb'`, $(t, t_z)$ for `'cyl'`, $(m_x, m_y, m_z)$ for `'spheroid'`.],
   [`eil_fs_nkz`], [int / `1`], [Number of $k_z$ slices (`'wannier'` or 3D model FS). `1` = quasi-2D ($k_z=0$); use $gt.eq 16$ for 3D or $k_z$-dependent gaps.],
-  [`eil_fs_traj`], [`None`/int/tuple], [Trajectory reduction for vortex/lattice solvers (`None` = all points; `(48, 4, 8)` speeds up 3D FS runs by $>10times$). Unused by the surface solver.],
+  [`eil_fs_traj`], [`None`/int/tuple], [Trajectory reduction for vortex/lattice solvers (`None` = all points; `(48, 4, 8)` speeds up 3D FS runs by $>10times$). Applies whenever `eil_fs_kind` is set (model or Wannier FS), including the d-vector vortex; unused by the surface solver.],
   [`eil_pair_gauge`], [`'trs'`], [Band-gap projection gauge: `'trs'` (spinless/real), `'soc'` (spinful), or `'diag'` (legacy comparison).],
   [`eil_spin_order`], [`'block'`], [Spinful basis order for `eil_pair_gauge='soc'`: `'block'` (all up then all down) or `'interleave'` (per-orbital up/down).],
   [`eil_imp_gamma`], [float / `0.0`], [Non-magnetic impurity scattering rate $Gamma$ [eV] (`0` = clean limit).],

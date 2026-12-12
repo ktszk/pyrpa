@@ -274,7 +274,10 @@ def gen_irr_k_symm(Nx: int, Ny: int, Nz: int,
     """
     @brief Generate the irreducible k-point list using a set of point group symmetry operations.
     Each S in sym_ops acts on integer k-indices [ix, iy, iz] as Sk = S @ [ix, iy, iz] mod [Nx, Ny, Nz].
-    Operations that do not map the mesh onto itself are silently skipped.
+    Every S must be an integer matrix (ValueError otherwise) that maps the mesh onto itself: an
+    operation that does not (e.g. C4z with Nx != Ny) is applied anyway, so leave it out.  The
+    first point of each star in flat order is its representative, and the first operation
+    reaching a point is recorded (Fortran symm_map).
     @param    Nx: Number of k-points along kx
     @param    Ny: Number of k-points along ky
     @param    Nz: Number of k-points along kz

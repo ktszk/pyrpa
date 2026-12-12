@@ -64,6 +64,7 @@
   [`flibs._selfenergy`, `_eliashberg`], [FLEX の自己エネルギー, 線形・非線形 Eliashberg],
   [`flibs._transport`], [伝導のカーネル],
   [`flibs._freq`, `_grid`, `_impurity`, `_eilenberger`], [周波数変換, 渦のグリッド, 不純物, Riccati のカーネル],
+  [`flibs._kernels`], [`plibs` 専用の内部バインディング（呼び出し前に配列を検証）: 一様系 Eilenberger（`fbulk.f90`）, 自己エネルギーのバンド射影・既約 $bold(k)$ 点・モデル FS の $k_F$・London 和（`fmesh.f90`）, 非直交 CPA とレゾルベント（`fresolvent.f90`）, 表面とスピン射影の chord（`feilenberger.f90`）。`libs.flibs` からは再エクスポートされません],
   [`flibs._bz`], [3 次元フェルミ面を第一 BZ に折り畳むときの三角形の分類と切断（`fbz.f90`; `plibs.fold_to_bz`, `fold_to_bz_with_centers` から呼ぶ）],
 )
 
@@ -79,7 +80,7 @@
   [2 `FERMI_2D`], [`plibs.get_eigs_2d`, `get_kf_points`, `get_colors` → `plots.plot_FS`],
   [3 `FERMI_3D`], [`plibs.gen_3d_surf_points` → `plots.plot_3d_surf`],
   [4 `SPECTRUM`], [`plibs.spectrum_on_path` → `plots.plot_path_map`],
-  [5 `CONDUCTIVITY_BT`], [`plibs.calc_conductivity_Boltzmann`, `get_hall_coe`],
+  [5 `CONDUCTIVITY_BT`], [`plibs.calc_conductivity_Boltzmann(with_hall=True)`（内部で `get_hall_coe` を呼び, $(N_x, N_y, N_z)$ メッシュのバンド計算を伝導係数の計算と共有）],
   [6 `CONDUCTIVITY_PT`], [`plibs.calc_conductivity_lrt` → `plots.plot_optical`],
   [7, 10], [`plibs.mk_qlist`, `calc_path_spectrum`],
   [8], [`plibs.chis_q_point` → `plots.plot_chis_qpoint`],
@@ -108,8 +109,8 @@
 - 色: #box(fill: rgb("#e8e8e8"), inset: 2pt)[`main.py`], #box(fill: rgb("#dbe9f7"), inset: 2pt)[`plibs`], #box(fill: rgb("#dcf0dc"), inset: 2pt)[`flibs`], #box(fill: rgb("#fbe3c8"), inset: 2pt, radius: 3pt)[Fortran（角丸, 括弧内はソースファイル）]
 - 矢印は「呼び出す側 → 呼び出される側」です。モジュールの図では, 線の太さが関数同士の呼び出しの数を表します。
 - `option` ごとの図は `main.py` の `run_*` 関数から 5 段まで, 40 個までの関数を描きます。それより先がある関数は点線の「…」で示します。
-- `flibs._loader` の引数変換（`i64`, `dbl`, `c_array` など）は全ての呼び出しに現れるので省いています。
-- 静的解析なので, 関数を変数に入れて呼ぶ場合などは拾えません。
+- `flibs._loader` の引数変換（`i64`, `dbl`, `c_array` など）と `flibs._kernels` の配列検査（`_vector`, `_fields`）は全ての呼び出しに現れるので省いています。
+- 静的解析なので, 関数を変数に入れて呼ぶ場合などは拾えません。ただし `flibs._kernels` で `_bind` によりモジュール変数へ束ねられた Fortran 関数は追跡します。
 
 == `plibs` のモジュール間の依存
 
@@ -125,7 +126,7 @@
 
 = 関数リファレンス
 
-`libs.plibs` と `libs.flibs` の公開関数（各サブモジュールの `__all__`）の一覧です。説明は各関数の docstring の最初の 1 文（`@brief` があればそれ）で, `Doc/gen_internals.py` が自動生成します（コードと一致させるため英語のままです）。引数の型と詳しい意味は docstring を参照してください。API を変えたら `python Doc/gen_internals.py` で作り直してください。
+`libs.plibs` と `libs.flibs` の公開関数（各サブモジュールの `__all__`）の一覧です。説明は各関数の docstring の最初の 1 文（`@brief` があればそれ）で, `Doc/gen_internals.py` が自動生成します（コードと一致させるため英語のままです）。引数の型と詳しい意味は docstring を参照してください。API を変えたら `python Doc/gen_internals.py` で作り直してください。`plibs` 専用の内部バインディング `flibs._kernels` は載せていません（docstring はソースを参照してください）。
 
 #include "api_reference.typ"
 
@@ -185,6 +186,8 @@ plibs.regrid_sigma_bin(temp_new=..., Nw_new=..., w_scale=...)
 - *`SL` の自動判定.* Flang で `AOCL_ROOT` が設定されていれば AOCL を優先します。それ以外は `MKLROOT`, `AOCL_ROOT` の順に確認し, どちらも無ければ OpenBLAS を使います。Make と CMake はともに共有ライブラリのリンク時に未解決シンボルを検出します。
 - *gfortran と BLAS の整数型.* gfortran は同じファイル内で同じ外部手続きを異なる整数の型で呼ぶとエラーにするため, BLAS/LAPACK の整数引数はファイルごとに型を揃えています（`fmod.f90` では `c_int64_t`）。
 - *コンパイラの選択.* CMake は実際に検出した Fortran コンパイラの ID からオプションを選びます。Make と CMake はともに pocketfft のラッパーに C++ を使い, Fortran ドライバでカーネルと対応する OpenMP ランタイムをリンクします。
+- *モジュール手続きのインライン化.* `libfmod.so` のモジュール手続きは外部に公開されるため, `-fPIC` でビルドした際, ifx はそれらを PLT 経由で呼び出し, `private` にしてもインライン化しません。要素ごとに呼ばれる小さな手続き（`fbulk.f90` の `propagator`）には `!DIR$ ATTRIBUTES FORCEINLINE` を付けています（ifx 以外では効きません）。ホットループの中に `@plt` の呼び出しが残っていないかは `objdump -d` で確認できます。
+- *OpenMP のしきい値.* `fbulk.f90` の伝播関数のループは, 格子点数（FS 点数 × 周波数）が `omp_min_points`（4096）以上のときに並列化します。1 点あたり約 30 ns（複素数の平方根と除算）なので, この規模であれば fork/join のオーバーヘッドを十分に相殺できます。表面ソルバーのバルク参照（180 方向 × 159 周波数）は, しきい値 4096 であれば NumPy 版より約 3 倍高速ですが, 32768 まで上げると逐次実行になり, NumPy 版より遅くなります。
 
 = FLEX と Eliashberg の実装
 
@@ -225,6 +228,13 @@ plibs.regrid_sigma_bin(temp_new=..., Nw_new=..., w_scale=...)
 - *`sw_dec_axis`.* 物理的な $bold(k)$ における $E(bold(k))$ が全ての `brav` について $10^(-14)$ で保存されることを確認しています。
 - *dHvA（option=19）.* 幾何と単位変換は, 正方晶格子での $F(theta)=F(0)/cos(theta)$ を含む解析的な円筒フェルミ面テストで検証しています。物質模型では, 実験格子定数を用いた 10 軌道 FeS Wannier 模型で $B parallel c$ のとき $0.489$–$3.123$ kT となり, T. Terashima _et al._, Phys. Rev. B *99*, 134501 (2019) の Fig. 3(b) の GGA 振動数（およそ $0.5$–$3$ kT）と整合します。
 
+== Fortran 化の検証
+
+NumPy から Fortran に移した処理（非直交 CPA, CPA スペクトルとレゾルベント, 自己エネルギーのバンド射影, 有効質量, 既約 $bold(k)$ 点, 一様系・表面・渦の Eilenberger, London 和など）は, 移す前のコードと同じ入力で出力を比べています。
+
+- 差は相対 $2 times 10^(-12)$ 以下（多くは $10^(-15)$ 程度か完全一致）です。モデル FS の $k_F$ の約 $10^(-12)$ の差は旧版の `brentq` の許容誤差によるもので, 新版（解析解と 48 回の二分法）の方が正確です。
+- 渦（`solve_vortex2d`）と渦格子の DOS（`lattice_dos_sc`）だけは相対 $10^(-5)$〜$10^(-4)$ の差が出ます。Fortran のバルクギャップでは和の順序が変わるため `Dbulk` が数 ulp ずれ, それをソルバーが増幅するためです。渦には同じ `Dbulk` を, 渦格子の DOS には同じ状態（`solve_lattice_sc` の解）を与えれば, 新旧は機械精度で一致します（磁場中の渦で相対差 $4 times 10^(-16)$ 程度, それ以外はビット単位で一致）。旧版でも `Dbulk` を 1 ulp 動かすだけで磁場中の渦の $Psi$ が相対 $2 times 10^(-4)$ 変わり, 新版の `Dbulk`（5 ulp の違い）に置き換えるとクリーンな渦の $Psi$ が相対 $4 times 10^(-5)$, 渦格子の DOS が 61 点中 1 点（実軸の Riccati の分母がほぼ 0 になる周波数）で $2 times 10^(-4)$ 変わります。したがって, この程度の差は実装の誤りではありません。
+
 == 参考: DFT のバンドと実験の比較
 
 上の FeS の論文の実験値は $0.15$–$1.87$ kT で, 計算値より小さくなっています。この差は計算の不備ではなく想定されるもので, 鉄系に限った話でもありません。強相関金属では DFT（LDA/GGA）のバンド構造が電子相関によるバンドの narrowing と軌道依存のバンドシフトを含まないため, 一般にフェルミ面のポケットを系統的に大きく, 質量繰り込み（したがって $E_F$ での状態密度）を小さく見積もります。この偏りは本コードの対相関の計算にもそのまま伝播します。繰り込みを受けていない DFT バンドの上で評価したクーパー不安定性は弱く出るため, RPA/Eliashberg の固有値や $T_c$ は過小評価されます。
@@ -243,15 +253,17 @@ plibs.regrid_sigma_bin(temp_new=..., Nw_new=..., w_scale=...)
   align: (left, left),
   table.header([*ファイル*], [*確認している内容*]),
   [`test_bands.py`], [バンドとフェルミ面の幾何: Wannier90 `_hr.dat` の読み込みと `gen_ham` の位相, 3 次元フェルミ面のための第一ブリルアンゾーン（面, 折り畳み, 折り畳んだ多角形の中心）, 非直交（MLO）基底の群速度（overlap 項, エルミート性）, 直交・MLO 基底での逆有効質量（バンド間項, overlap 項, 縮退）, サイクロトロン軌道と dHvA 極値軌道（断面の幾何, 開軌道の棄却, ゾーン還元）],
-  [`test_transport.py`], [直流極限での Kubo$arrow.l.r$ボルツマン一致, Wiedemann--Franz 則, 対称化されたバンド間熱流頂点, バンド縮退, $bold(k)$ 点の重み, 弱磁場ホール応答, 緩和時間モデル（EPA, FLEX）],
+  [`test_transport.py`], [直流極限での Kubo$arrow.l.r$ボルツマン一致, Wiedemann--Franz 則, 対称化されたバンド間熱流頂点, バンド縮退, $bold(k)$ 点の重み, 弱磁場ホール応答, 緩和時間モデル（EPA, FLEX）, 伝導係数とホール係数の同時計算（メッシュの共有）],
   [`test_optical.py`], [光学定数と色: 反射率から色への変換（CIE XYZ, D65, sRGB）, 屈折率, 反射率, 吸収係数, 透過, Kubelka--Munk],
   [`test_impurity.py`], [不純物スーパーセルと unfold したスペクトル（位相の符号, 総和則）, 非直交基底での unfold と CPA],
-  [`test_rpa_flex.py`], [RPA / FLEX / Eliashberg の構成要素: 相互作用頂点, RPA 行列代数, 厳密 Lindhard 和・対バブルとの照合による $chi_0$ と $phi_0$, tail 補正 $chi_0$, `mkself` / `mkself_soc` と二重計上の相殺, 非線形 Eliashberg の Nambu 解, 自己エネルギーの再グリッド, 時間反転対称性下の既約 $bold(k)$ メッシュ, $chi_0$ の軌道対の並べ替えと不正な `chiolist`（逆順の対の欠落, 重複）の検出; 非直交（MLO）基底の Green 関数・FLEX・Eliashberg（行列の Dyson 方程式, スケールに対する共変性, 軌道の規格化）; EPA からのフォノン媒介の対相互作用],
+  [`test_rpa_flex.py`], [RPA / FLEX / Eliashberg の構成要素: 相互作用頂点, RPA 行列代数, 厳密 Lindhard 和・対バブルとの照合による $chi_0$ と $phi_0$, tail 補正 $chi_0$, `mkself` / `mkself_soc` と二重計上の相殺, 非線形 Eliashberg の Nambu 解, 自己エネルギーの再グリッド, 時間反転対称性下の既約 $bold(k)$ メッシュ, $chi_0$ の軌道対の並べ替えと不正な `chiolist`（逆順の対の欠落, 重複）の検出, Fortran に渡す前の軌道番号とサイトの検査; 非直交（MLO）基底の Green 関数・FLEX・Eliashberg（行列の Dyson 方程式, スケールに対する共変性, 軌道の規格化）; EPA からのフォノン媒介の対相互作用],
   [`test_eliash_nosym.py`], [対称性を仮定しない線形 Eliashberg（Zeeman 場, FFLO）, SOC 版との整合（裸の項 $-V\/2$, triplet の初期値とパリティ射影, バンド基底の出力）, 多軌道 triplet の厳密カーネルとの照合, SOC 下のブランチ追跡],
   [`test_freq_grid.py`], [IR 基底: 基底の再現性, 厳密な $chi_0$, FLEX・線形 / 非線形 Eliashberg・SOC・`sw_nosym`・フォノン頂点が一様格子の $N_w -> infinity$ 極限と一致すること, IR での tail 補正の無視, サンプリング点からの Padé 接続],
   [`test_nmr.py`], [超伝導状態の動的感受率（非直交基底の BdG を含む）と NMR: BCS ギャップ内挿, $bold(q)$ メッシュの折り畳み, 自己無撞着 Eliashberg ギャップの読み込み, Knight shift（Yosida と triplet）, Hebel--Slichter ピーク, ライン節の $T^3$ 則],
-  [`test_eilenberger.py`], [準古典 Eilenberger / Riccati ソルバー: 均一系の極限, Fortran カーネルと Python 参照実装の一致, 表面 Andreev 束縛状態, 渦糸および自己無撞着渦糸格子, 凝縮自由エネルギー, model / Wannier フェルミ面, Pauli 制限, triplet $d$-vector texture; 渦ソルバーの Fortran グリッドカーネルと Riccati の chord カーネル],
-  [`test_main.py`], [`main.py` の Eilenberger モードでの化学ポテンシャルの扱い（Wannier フェルミ面と固定 $mu$）],
+  [`test_eilenberger.py`], [準古典 Eilenberger / Riccati ソルバー: 均一系の極限, Fortran カーネルと Python 参照実装の一致, 表面 Andreev 束縛状態, 渦糸および自己無撞着渦糸格子, 凝縮自由エネルギー, model / Wannier フェルミ面, Pauli 制限, triplet $d$-vector texture; 渦ソルバーの Fortran グリッドカーネルと Riccati の chord カーネル（単一行積分, 幾何情報の再利用）],
+  [`test_native_kernels.py`], [NumPy から Fortran に移した処理を NumPy の参照実装や, 既存の chord カーネル（`riccati_chords`, `matrix_riccati_chords`）で軌道全体を解いた結果と照合: 有効質量テンソルの一括逆行列, FLEX 自己エネルギーのバンド射影, 一様系の不純物自己エネルギーとギャップ, CPA とレゾルベント, 表面の chord, スピン射影した chord, 既約 $bold(k)$ 点, London 和],
+  [`test_multiorbital_kernels.py`], [混成のある 2 軌道模型（Rashba SOC の有無）および 3 次元 5 軌道模型を用いた上記カーネルの検証: ギャップの射影, 超流動密度, 非直交 CPA, 自己エネルギーの補間とバンド射影, スペクトルの Padé に使う周波数の選択（一様格子, IR, MaxEnt）],
+  [`test_main.py`], [`main.py`: Eilenberger モードでの化学ポテンシャルの扱い（Wannier フェルミ面と固定 $mu$）, モデル FS の $k_z$ 積層, Wannier FS での侵入長計算, d-vector 渦での軌道間引き, ユーザー定義 `chiolist` の検査],
   [`test_aiida.py`], [AiiDA インターフェース（`examples/aiida`）: 各ステップと workflow が直接の `plibs` / `flibs` 呼び出しと一致すること（RPA / FLEX / Eliashberg, MLO, SOC, Eilenberger）, `options`, 格子の記録, 来歴の記録],
   [`test_tools.py`], [CPU に応じたライブラリの選択（AMD, Intel）と必要な関数が欠けた古いライブラリの読み飛ばし, gfortran 版の実行環境（`OMP_WAIT_POLICY`, 標準出力のバッファリング）の設定],
 )
@@ -266,5 +278,8 @@ plibs.regrid_sigma_bin(temp_new=..., Nw_new=..., w_scale=...)
 - *非線形 Eliashberg 方程式（option=23）.* 超伝導状態の正常グリーン関数を, 前の反復の $F$ を使った $G = G_0 (1 + Delta F^dagger)$ の部分反復ではなく, Nambu の Dyson 方程式 $G = [G_0^(-1) + Delta G_0^dagger Delta^dagger]^(-1)$ から直接求めるようにしました（旧方式は $Delta$ がおよそ $pi T$ を超えると発散）。`sw_self=True` では各反復で $Sigma$ の静的部分を差し引き（`sub_sigma`, $mu$ を固定しているため）, $Sigma$ も混合率 `pp` で混合します。$Delta$ が NaN/Inf になった場合は収束扱いにせずエラーで止まります。収束したギャップと $Sigma$ は以前と変わります。
 - *`chiolist` の検査.* 自分で与えた `chiolist` に逆順の対が欠けているか同じ対が重複していると, $chi_0$ の対称性の表（`get_chi_map`）が不完全なまま配列の範囲外を参照し, SOC なしの RPA・FLEX・Eliashberg の結果が不定になっていました。現在はエラーで止まります。既定の `chiolist`（`site_prof` から自動生成）は影響を受けません。
 - *Fortran 側の論理型.* Python から 1 バイトの `c_bool` で渡しているのに Fortran 側が既定の 4 バイトの `logical` で受けていた引数がありました（超伝導状態の $chi$ のスピンチャンネル `sw_spsym`, $chi$ の先頭固有値とトレースの切り替え `sw_eig` など）。残りの 3 バイトは不定なので, 実行環境によっては誤った値として読まれていた可能性があります。option=12, 13, 27 の結果に疑問がある場合は再計算してください。
+- *Eilenberger の渦モードのフェルミ面（option=26）.* `eil_fs_kind` にモデル FS を指定しても, カイラル渦（`eil_vort_chiral`）, d-vector 渦（`eil_vort_dvector`）, 自己無撞着の渦格子（`eil_vort_lattice_sc`）は等方シリンダーで計算していました。また `eil_fs_traj` はモデル FS では効かず, d-vector 渦では Wannier FS にも効いていませんでした。現在は全てのサブモードが `eil_fs_kind` のフェルミ面（モデル FS には `eil_fs_nkz` も反映）を使い, `eil_fs_traj` も効きます。これらを指定していた計算の結果は変わります。
 
 同じ時期に追加した機能（以前の結果は変えません）: IR 基底の周波数格子（`freq_grid='ir'`）, 対称性を仮定しない線形 Eliashberg（`sw_nosym`）, AiiDA インターフェース, gfortran でビルドしたライブラリの自動設定。
+
+その後の変更（以前の結果を丸め誤差の範囲でしか変えません）: 一様系・表面・渦の Eilenberger, CPA, レゾルベント, 自己エネルギーのバンド射影, 既約 $bold(k)$ 点の Fortran 化（「Fortran 化の検証」を参照）, option=5 における伝導係数・ホール係数間でのバンド計算の共有, `eil_fs=True` での Wannier フェルミ面（`eil_fs_kind='wannier'`）。

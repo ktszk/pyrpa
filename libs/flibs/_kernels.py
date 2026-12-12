@@ -1,8 +1,21 @@
-"""Checked, C-order bindings for the bulk, mesh and resolvent kernels."""
+"""Checked, C-order bindings of the native kernels behind plibs.
+
+  fbulk.f90        homogeneous Eilenberger: (g, f), gap equation, superfluid density
+  fmesh.f90        band projection of a mesh self-energy, irreducible k map, model-FS
+                   radii, London Fourier sum
+  fresolvent.f90   non-orthogonal CPA, streamed resolvent trace and sampled Green function
+  feilenberger.f90 surface chords and frequency-summed spin-projected chords
+
+Each wrapper checks the shapes and passes C-order arrays (the Fortran side reads the
+reversed index order).  Internal: plibs calls them as libs.flibs._kernels.<name>, and
+libs.flibs does not re-export them.
+"""
 from ctypes import c_double as Real, c_int64 as Int
 
 import numpy as np
 from ._loader import _lib, c_array
+
+__all__ = []      # internal bindings, see the module docstring
 
 F = c_array(np.float64)
 Z = c_array(np.complex128)
@@ -10,6 +23,7 @@ I = c_array(np.int64)
 
 
 def _bind(name, *args):
+    """The library function `name` with its argtypes set (Doc/gen_internals.py follows these)."""
     fn = getattr(_lib, name)
     fn.argtypes = list(args)
     fn.restype = None
@@ -42,6 +56,8 @@ def _fields(omega, phi, weights):
 
 
 def uniform_gf(omega, delta, weights, gamma, cimp, method, eps, itemax):
+    """Homogeneous (g, f) [Nfs, Nw] for a fixed gap with the self-consistent T-matrix
+    impurity self-energy (rate gamma, cotangent cimp); the weights are normalized here."""
     om, p, w = _fields(omega, delta, weights)
     g = np.empty((len(p), len(om)), complex)
     f = np.empty_like(g)
@@ -51,6 +67,9 @@ def uniform_gf(omega, delta, weights, gamma, cimp, method, eps, itemax):
 
 def uniform_gap(temp, weights, phi, omega, gamma, cimp, coupling, method, h, initial, eps, itemax, mix,
                 *, warm=False):
+    """Gap amplitude of the homogeneous gap equation at Zeeman energy h (0 if it collapses).
+    The clean case on real frequencies goes to bulk_gap.  warm=True carries the impurity
+    fields over from one gap update to the next (the surface solver's bulk reference)."""
     om, p, w = _fields(omega, phi, weights)
     om = om + 1j*h
     if gamma == 0 and method == 'normalization' and not om.imag.any():
@@ -62,6 +81,8 @@ def uniform_gap(temp, weights, phi, omega, gamma, cimp, coupling, method, h, ini
 
 
 def bulk_gap(initial, phi, weights, omega, temp, coupling, eps, itemax, mix):
+    """Clean homogeneous gap amplitude D: fixed point of
+    D = lambda 2T sum_n <|phi|^2 D / sqrt(w_n^2 + |phi|^2 D^2)>_FS (0 if it collapses)."""
     d = np.array([initial], dtype=float)
     a = np.abs(_vector(phi, complex))**2
     w, om = _vector(weights, float), _vector(omega, float)
@@ -72,6 +93,7 @@ def bulk_gap(initial, phi, weights, omega, temp, coupling, eps, itemax, mix):
 
 
 def superfluid_factor(d2, omega, temp):
+    """2T sum_n d2 / (w_n^2 + d2)^(3/2) for each FS point with squared gap d2."""
     d2, om = _vector(d2, float), _vector(omega, float)
     out = np.empty_like(d2)
     _density(out, d2, om, len(d2), len(om), temp)
@@ -79,6 +101,8 @@ def superfluid_factor(d2, omega, temp):
 
 
 def band_diag_linear(sig, uni, corners):
+    """Sigma_nn(k, e) [Nk, Norb, Ne]: the mesh self-energy sig [Nm, Norb, Norb, Ne] combined over
+    the corners [(weights [Nk], mesh indices [Nk]), ...] of each k and projected with uni."""
     sig, uni = np.ascontiguousarray(sig, complex), np.ascontiguousarray(uni, complex)
     nk, nb, _ = uni.shape
     nm, _, _, ne = sig.shape
@@ -94,6 +118,9 @@ def band_diag_linear(sig, uni, corners):
 
 
 def symmetry_map(mesh, operations):
+    """(representative flat indices, inv [Nk, 2]) of the periodic mesh under integer 3x3
+    operations: the first point in flat order represents its star, and the first operation
+    reaching a point is recorded."""
     mesh = np.ascontiguousarray(mesh, np.int64)
     ops = np.asarray(operations)
     if mesh.shape != (3,) or np.any(mesh <= 0):
@@ -114,6 +141,8 @@ _green = _bind('sampled_green', Z, Z, Z, Z, Z, Int, Int, Int, Int, I)
 
 
 def cpa_overlap(sigma, ham, overlap, va, vb, z, x, pp, tol, limit):
+    """Non-orthogonal CPA self-consistency, updating sigma [Nw, Norb, Norb] in place.
+    Raises LinAlgError for a singular matrix and RuntimeError without convergence."""
     nk, n, _ = ham.shape
     if (ham.shape[2] != n or overlap.shape != ham.shape or va.shape != (n, n) or vb.shape != (n, n)
             or z.ndim != 1 or sigma.shape != (len(z), n, n) or not sigma.flags.writeable):
@@ -130,7 +159,10 @@ def cpa_overlap(sigma, ham, overlap, va, vb, z, x, pp, tol, limit):
 
 
 def resolvent(ham, overlap, sigma, z, *, trace):
-    """Stream the local CPA trace or return the sampled k-dependent Green function."""
+    """[(z S - H - Sigma)^-1]: trace=True streams -Im Tr(S G)/pi [Nk, Nw] for a local
+    Sigma [Nw, Norb, Norb] (CPA spectrum); trace=False returns G [Norb, Norb, Nw, Nk] for
+    Sigma(k) in the same layout.  A singular point is set to zero with a warning in the
+    orthogonal trace and raises LinAlgError otherwise."""
     h = np.ascontiguousarray(ham, complex)
     nk, n, _ = h.shape
     z = _vector(z, complex)
@@ -157,6 +189,9 @@ _spin = _bind('spin_project', Z, Z, Z, Z, Z, Real, Real, Int, Int, Int, Int, Int
 
 
 def surface_chords(amp, pout, pin, omega, step, sigf):
+    """Scalar Riccati g, f on the unfolded surface chords (incoming branch x=L..0, then
+    outgoing x=0..L) built from the gap amplitude amp [Ng] and the form factors pin, pout
+    [Nchord]; step = ds/hbar v_F per chord.  Returns (g_out, f_out, g_in, f_in) [Ng, Nchord, Nw]."""
     amp, pout, pin = (_vector(v, complex) for v in (amp, pout, pin))
     step = _vector(step, float)
     om = np.ascontiguousarray(np.atleast_2d(omega), complex)
@@ -172,6 +207,9 @@ def surface_chords(amp, pout, pin, omega, step, sigf):
 
 
 def spin_project(omega, shift, path, sd, hvf, ds, *, center=False):
+    """2x2 matrix Riccati along each chord of path [Ns, Nchord, 2, 2] at omega + shift, summed
+    over the frequencies and projected: sum_w Tr(sd_a f) [Na, Ns, Nchord], or only the centre
+    row [Na, Nchord] with center=True.  g, f are never stored."""
     om = _vector(omega, complex)
     path, sd = np.ascontiguousarray(path, complex), np.ascontiguousarray(sd, complex)
     ns, nc, _, _ = path.shape
@@ -190,6 +228,8 @@ _london = _bind('london_sum', F, F, F, F, F, F, Z, Int, Int)
 
 
 def radial_tb(theta, target, rmax):
+    """Radius r of cos(r cos theta) + cos(r sin theta) = target on each ray (bisection on
+    (0, rmax], rmax < pi); None if some ray has no root."""
     theta = _vector(theta, float)
     r = np.empty_like(theta)
     _radial(r, theta, target, rmax, len(theta))
@@ -197,6 +237,8 @@ def radial_tb(theta, target, rmax):
 
 
 def london_sum(x, y, k, coef):
+    """(Qx, Qy, B/Bbar) on the grid (x, y): Re sum_K coef_K e^{i K.r} for the three columns of
+    coef [NK, 3], plus 1 for the field (the K=0 term)."""
     x, y, k = (np.ascontiguousarray(v, float) for v in (x, y, k))
     coef = np.ascontiguousarray(coef, complex)
     if x.shape != y.shape or k.shape != (len(k), 2) or coef.shape != (len(k), 3):

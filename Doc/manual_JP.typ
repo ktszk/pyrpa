@@ -102,7 +102,7 @@ pyrpa は, タイトバインディング模型（Wannier90 や ecalj などの�
   - `sparse-ir`（FLEX と Eliashberg の既定の IR 基底 `freq_grid='ir'` で使用。1.x, 2.x; 2.1.6 で確認。無い環境では `freq_grid='matsubara'` にしてください）
   - `aiida-core`（任意。AiiDA インターフェース `examples/aiida/` でのみ使用）
 
-計算の重い部分（$chi$, FLEX, Eliashberg など）は OpenMP 並列の Fortran カーネル `libs/libfmod.so` で行います。`libs/flibs`, `libs/plibs` はこれを呼び出す Python パッケージです。
+計算の重い部分（$chi$, FLEX, Eliashberg, Eilenberger, CPA など）は OpenMP 並列の Fortran カーネル `libs/libfmod.so` で行います。`libs/flibs`, `libs/plibs` はこれを呼び出す Python パッケージです。
 
 == Fortran カーネルのビルド
 
@@ -254,10 +254,10 @@ ftype = 2
   [4], [スペクトル関数 $A(bold(k), omega)$（FLEX の $Sigma$ 込みも可）], [`sw_self`],
   [17], [バンドフィリング（電子的 / ホール的の判定）], [`fill`],
   [18, 19, 20], [サイクロトロン質量, dHvA 振動数, 有効質量], [`RotMat`, `avec`],
+  [21, 22], [不純物スーパーセル / CPA のスペクトル], [`imp_*`（21）, `x_cpa`, `VB_shift`（22）],
   table.cell(colspan: 3)[_輸送・光学_],
   [5], [ボルツマン理論の伝導係数とホール係数], [`tau_mode`, `tau_const`],
   [6], [久保公式の光学伝導度, 反射率, 物質の色], [`delta`, `Emax`],
-  [21, 22], [不純物スーパーセル / CPA のスペクトル], [`imp_*`],
   table.cell(colspan: 3)[_揺らぎ（RPA）_],
   [7, 8, 9], [スピン感受率（対称線 / 1 点 / $bold(q)$ マップ）], [`U`, `J`, `at_point`, `Ecut`],
   [10, 11], [ペアリング感受率（対称線 / $bold(q)$ マップ）], [`Ecut`],
@@ -355,7 +355,7 @@ $sigma_(x y)\/(sigma_(x x) sigma_(y y))$ で代用すると $sigma$ が $x y z$ 
 
 === $bold(k)$ メッシュ収束
 
-ホール伝導度 $sigma^((1))$ は通常の電気伝導率 $sigma$ よりも $bold(k)$ 微分の階数が 1 つ多く, さらに積分の中身がフェルミ面の周りで正負に符号を変えるため, $bold(k)$ メッシュによる収束がかなり遅くなります。メッシュが粗いと $R_H$ の *符号そのものが逆に出る* こともあります。`hall_mesh_list` を設定すると, 複数のメッシュで順番に計算して収束の表を出力し, 最も細かい 2 つのメッシュ間で符号反転や 5% を超える変化があれば警告を出します。
+ホール伝導度 $sigma^((1))$ は通常の電気伝導率 $sigma$ よりも $bold(k)$ 微分の階数が 1 つ多く, さらに積分の中身がフェルミ面の周りで正負に符号を変えるため, $bold(k)$ メッシュによる収束がかなり遅くなります。メッシュが粗いと $R_H$ の *符号そのものが逆に出る* こともあります。`hall_mesh_list` を設定すると, 複数のメッシュで順番に計算して収束の表を出力し, 最も細かい 2 つのメッシュ間で符号反転や 5% を超える変化があれば警告を出します。$(N_x, N_y, N_z)$ のメッシュ（`hall_mesh_list` 未指定時はこのメッシュのみ）では伝導係数とホール係数がバンド・速度・緩和時間を共有するため, 固有値計算は 1 回で済みます。
 
 #detail[
 各メッシュについて2つの診断値を出力します。
@@ -615,14 +615,14 @@ RPA または FLEX で求めた有効ペアリング相互作用を使って線�
 MLO 入力では $H(R)$ と $S(R)$ の両方をスーパーセルへ折りたたみ, 一般化固有値問題を解きます。unfolding にはスーパーセル重なりの対称 Löwdin 直交化を用い, 軌道分解重みは直交化後の軌道に対応します。`imp_V` は $S$ ではなく $H$ に加える局所行列摂動です。
 ]
 
-== option=22: CPA 伝導 / スペクトル (`SIGMA_CPA`)
+== option=22: CPA スペクトル (`SIGMA_CPA`)
 
 CPA（Coherent Potential Approximation：コヒーレントポテンシャル近似）を使って, 混晶（乱れた合金）の自己エネルギーを繰り返し計算し, 実周波数のスペクトル関数（`cpa_spectrum.png`）を出力します。
 
 `sw_out_self=True` にすると松原周波数の自己エネルギーも求め, FLEX の初期値として `sigma.bin` と `self_en.npz` に書き出します（作業ディレクトリの既存の FLEX 出力を上書きするため, 必要なときだけ指定してください）。不純物の濃度や準位のずれは, `main.py` の `calc_cpa` 呼び出し箇所に直接書かれている値（`x_cpa=0.5`, `VB_shift=1.0` eV）を書き換えて調整します。
 
 #detail[
-`x_cpa` は準位がずれた成分の濃度です。MLO 入力の CPA 媒質は $(z+mu) S(k)-H(k)-Sigma(z)$ を用い, スペクトルは $-"Im" "tr"(S G) \/ pi$ で評価します。非直交 CPA の反復には NumPy 行列演算を使うため, 直交基底のネイティブ実装より遅くなる場合があります。
+`x_cpa` は準位がずれた成分の濃度です。MLO 入力の CPA 媒質は $(z+mu) S(k)-H(k)-Sigma(z)$ を用い, スペクトルは $-"Im" "tr"(S G) \/ pi$ で評価します。非直交基底の CPA 反復も, 直交基底と同じく Fortran で実行します。
 ]
 
 == option=23: 非線形 Eliashberg 方程式 (`NONLIN_ELIASHBERG`)
@@ -654,7 +654,7 @@ $T_c$ 以下の超伝導状態で, ギャップ $Delta$ が有限の大きさま
 `option=24〜26` では, 超伝導の *準古典 Eilenberger 方程式* を解きます。ギャップや不純物の空間変化がフェルミ波長より十分ゆっくりな状況（$Delta, T_c, hbar\/tau << E_F$）で有効な手法で, $T_c$・状態密度・表面束縛状態・磁束渦などを計算できます。ペアリングの結合定数は `eil_coupling`（無次元量 $lambda$）, ギャップの形は `gap_sym` で指定します。
 
 #detail[
-  未知数は準古典伝播関数 $g(bold(k)_F, bold(r), omega_n)$（normal）と $f$（anomalous）で, 単一の *Riccati 振幅* $a$（$f = 2a\/(1+a a^*)$, $g = (1-a a^*)\/(1+a a^*)$）で表し, フェルミ速度に沿った直線軌道上を数値的に安定な Fortran カーネル（`riccati_chords`; d-vector 用には $2 times 2$ スピン版 `matrix_riccati_chords`）で積分します。ペアリングは可分離形 $Delta(bold(k)_F, bold(r)) = Delta(bold(r)) phi(bold(k)_F)$ で, 形状因子 $phi$ は `gap_sym` で決まり $ |phi|^2 _"FS" = 1$ に規格化されます。
+  未知数は準古典伝播関数 $g(bold(k)_F, bold(r), omega_n)$（normal）と $f$（anomalous）で, 単一の *Riccati 振幅* $a$（$f = 2a\/(1+a a^*)$, $g = (1-a a^*)\/(1+a a^*)$）で表し, フェルミ速度に沿った直線軌道上を数値的に安定な Fortran カーネルで積分します（スカラー版は `riccati_chords` / `riccati_chords_bc`, 表面では `surface_chords`。d-vector 用の $2 times 2$ スピン版は `matrix_riccati_chords` および周波数和・スピン射影まで行う `spin_project`）。一様系（option=24）の $g, f$ とギャップ方程式も Fortran（`uniform_gf`, `uniform_gap`）で解きます。ペアリングは可分離形 $Delta(bold(k)_F, bold(r)) = Delta(bold(r)) phi(bold(k)_F)$ で, 形状因子 $phi$ は `gap_sym` で決まり $⟨ |phi|^2 ⟩_"FS" = 1$ に規格化されます。
 ]
 
 3 つのモード共通で, フェルミ面の種類は `eil_fs_kind` で選びます。`None` は等方シリンダー, `'iso'` / `'ellipse'` / `'tb'` は `eil_fs_params` から作るモデルフェルミ面, `'wannier'` は読み込んだ Wannier バンドの実際のフェルミ面を使います（温度は `tempK`/`temp`, ギャップの対称性は `gap_sym` を使用します）。
@@ -669,7 +669,7 @@ $T_c$ 以下の超伝導状態で, ギャップ $Delta$ が有限の大きさま
 - `eil_pauli=True`: Zeeman 磁場による対破壊（Pauli 限界）を調べます。シングレットギャップ $Delta(h)$ や Zeeman 分裂した状態密度（DOS）を計算します。
 - `eil_spin=True`: スピン分解（$2 times 2$）の Zeeman 応答を計算します。シングレットや $bold(d) parallel bold(h)$ と, Zeeman 場の影響を受けない $bold(d) perp bold(h)$ の違いを比較できます。
 - `eil_lambda=True`: 超流動密度 $rho_s(T)$ と磁場侵入長 $lambda(T)$ の温度変化を計算し, `penetration_depth.dat` に出力します（フルギャップは低温で指数的に平坦, ノードがあると $T$ に比例します）。
-- `eil_fs=True`: フェルミ速度付きのモデルフェルミ面で侵入長を計算し, 異方的な $lambda_(x x), lambda_(y y)$ を `fs_penetration.dat` に出力します。
+- `eil_fs=True`: フェルミ速度付きのフェルミ面（`eil_fs_kind` のモデル FS, `'wannier'` なら Wannier バンドのフェルミ面, `None` なら `'ellipse'`）で侵入長を計算し, 異方的な $lambda_(x x), lambda_(y y)$ を `fs_penetration.dat` に出力します。
 - `eil_free_energy=True`: 凝縮自由エネルギー $(Omega_s - Omega_n)\/N_0$ の温度依存性を計算し, `free_energy.dat` に出力します。
 
 === option=25: 表面 Andreev 束縛状態 (`EILENBERGER_SURFACE`)
@@ -937,7 +937,7 @@ $s^plus.minus$（`gap_sym=2`）だけは例外で, シェルを対称性から�
   [`eil_fs_kind`], [str / `None`], [フェルミ面の種類です。`None`（等方シリンダー）, モデル FS（`'iso'`, `'ellipse'`, `'tb'`, 3D は `'cyl'`, `'sphere'`, `'spheroid'`）, 実バンド（`'wannier'`）から選びます。],
   [`eil_fs_params`], [tuple], [モデル FS のパラメータです（楕円の質量 $(m_x, m_y)$, `'tb'` のホッピング, `'cyl'` の $(t, t_z)$, `'spheroid'` の $(m_x, m_y, m_z)$）。],
   [`eil_fs_nkz`], [int / `1`], [`'wannier'` や 3D モデル FS で積む $k_z$ スライス数です。$1$ は擬 2D（$k_z=0$ のみ）, 3D や $k_z$ 依存ギャップ（水平ライン節）では $16$ 以上を指定してください。],
-  [`eil_fs_traj`], [`None`/int/tuple], [渦・格子計算で軌道を間引いて高速化します。`None` で全点, `(48, 4, 8)` などで計算量を 1/10 以下に抑えられます（表面計算では使いません）。],
+  [`eil_fs_traj`], [`None`/int/tuple], [渦・格子計算で軌道を間引いて高速化します。`None` で全点, `(48, 4, 8)` などで計算量を 1/10 以下に抑えられます。`eil_fs_kind` を指定したとき（モデル FS, Wannier FS）に効き, d-vector 渦にも使えます（表面計算では使いません）。],
   [`eil_pair_gauge`], [`'trs'`], [バンドギャップ射影のゲージです。`'trs'`（スピンなし）, `'soc'`（スピン込み）, `'diag'`（比較用・旧実装）から選びます。],
   [`eil_spin_order`], [`'block'`], [`eil_pair_gauge='soc'` のときの軌道配列順です（`'block'`: 全 up の後に全 down, `'interleave'`: 軌道ごとに up/down 交互）。],
   [`eil_imp_gamma`], [float / `0.0`], [非磁性不純物の散乱率 $Gamma$ [eV] です（`0` でクリーン極限）。],
