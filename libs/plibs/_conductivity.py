@@ -293,8 +293,14 @@ def _causal_retarded(sig_c: np.ndarray, iwl: np.ndarray, zl: np.ndarray, uni_c: 
             ok[i] = causal(trial[i], uni_c[kk], near[kk])
         with np.errstate(invalid='ignore', divide='ignore'), warnings.catch_warnings():
             warnings.simplefilter('ignore', RuntimeWarning)   # all-NaN slices: k without an accepted order
-            raw = np.nanmedian(np.where(np.isfinite(trial), trial.real, np.nan), axis=0) \
-                + 1j*np.nanmedian(np.where(np.isfinite(trial), trial.imag, np.nan), axis=0)
+            # Save only rejected k-points before masking the individual orders.
+            counts = ok.sum(axis=0)
+            failed = np.flatnonzero(counts == 0)
+            if failed.size:
+                rejected = trial[:, failed]
+                rejected[~np.isfinite(rejected)] = complex(np.nan, np.nan)
+                raw = np.nanmedian(rejected.real, axis=0)+1j*np.nanmedian(rejected.imag, axis=0)
+                del rejected
             trial[~ok] = complex(np.nan, np.nan)   # a bare np.nan would leave Im = 0 in the medians
             med = np.nanmedian(trial.real, axis=0)+1j*np.nanmedian(trial.imag, axis=0)
             avg = np.nanmean(trial, axis=0)
@@ -302,15 +308,15 @@ def _causal_retarded(sig_c: np.ndarray, iwl: np.ndarray, zl: np.ndarray, uni_c: 
             sp = (np.nanmax(g0, axis=0)-np.nanmin(g0, axis=0))/np.maximum(np.abs(np.nanmedian(g0, axis=0)), 1e-300)
             sp = np.nan_to_num(np.nanmax(np.where(near[kk], sp, np.nan), axis=1))   # widest band near E_F
         res = np.where(causal(np.nan_to_num(med), uni_c[kk], near[kk])[:, None, None, None], med, avg)
-        return res, ok.sum(axis=0), sp, raw
+        if failed.size:
+            for j, k in enumerate(failed):
+                res[k] = _repair_causal(np.nan_to_num(raw[j]), zl, tol)
+        return res, counts, sp
 
     allk = np.arange(Nk)
-    raw = np.empty_like(out)
     for k0 in range(0, Nk, block):
         kk = allk[k0:k0+block]
-        out[kk], nok[kk], spread[kk], raw[kk] = ensemble(kk, orders)
-    for k in allk[nok == 0]:
-        out[k] = _repair_causal(np.nan_to_num(raw[k]), zl, tol)
+        out[kk], nok[kk], spread[kk] = ensemble(kk, orders)
     return out, nok, spread
 
 

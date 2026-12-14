@@ -1443,7 +1443,7 @@ def spectrum_on_path(k_sets: list, kmesh: int, bvec: np.ndarray, mu: float, ham_
                   f'G(k,iw_n) is built at that T, not at the current {temp:.4e} eV', flush=True)
         # Sigma(k) = sum_R Sigma(R) e^{-2pi i k.R}; Sigma is not Hermitian, so gen_ham cannot be reused
         phase = np.exp(-2j*np.pi*klist.dot(rvec_s.T))                          # [Nks,Nr]
-        selfen = np.ascontiguousarray(np.einsum('mnwr,kr->mnwk', sig_r, phase))  # [Norb,Norb,Niw,Nks]
+        selfen = np.ascontiguousarray(sig_r @ phase.T)  # [Norb,Norb,Niw,Nks]
         ham_k, overlap = flibs.gen_ham_overlap(klist, ham_r, rvec, S_r)
         if use_ir:
             green = _green_at(selfen, ham_k, mu_self, iw_grid, overlap)

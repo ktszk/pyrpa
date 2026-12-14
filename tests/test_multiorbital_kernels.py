@@ -132,12 +132,14 @@ def test_spectrum_frequency_selection():
 
     r, h = _model('two')
     om = (2*np.arange(64)+1)*np.pi*0.03
-    sig = np.zeros((2, 2, len(om), 1), complex)
+    rng = np.random.default_rng(42)
+    shape = (2, 2, len(om), len(r))
+    sig = .001*(rng.normal(size=shape)+1j*rng.normal(size=shape))
     args = ([[0., 0., 0.], [.5, 0., 0.]], 4, np.eye(3), 0., h, [], r, -2., 2., .05, 20, .03)
     with TemporaryDirectory() as tmp:
         path = Path(tmp)/'self.npz'
         for mode in ('uniform', 'ir', 'maxent'):
-            data = dict(rvec=r[:1], temp=.03, mu=0.)
+            data = dict(rvec=r, temp=.03, mu=0.)
             if mode != 'ir':
                 data.update(sigma=sig, iw=om)
             if mode != 'uniform':
@@ -153,7 +155,10 @@ def test_spectrum_frequency_selection():
                 green.assert_not_called()
                 np.testing.assert_array_equal(pade.call_args.args[1], 1j*om[::4])
             elif mode == 'uniform':
-                assert green.call_args.args[0].shape[2] == 40
+                klist = _calc._lattice.mk_klist(*args[:3])[0]
+                phase = np.exp(-2j*np.pi*klist.dot(r.T))
+                ref = np.einsum('mnwr,kr->mnwk', sig[:, :, :40], phase)
+                np.testing.assert_allclose(green.call_args.args[0], ref, atol=1e-14)
                 np.testing.assert_array_equal(pade.call_args.args[1], 1j*om[:40])
             else:
                 assert green.call_args.args[0].shape[2] == len(om)

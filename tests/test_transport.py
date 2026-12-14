@@ -618,6 +618,25 @@ def _local_sigma(Norb, iw, f):
     return sig
 
 
+def test_causal_retarded_mixed_blocks():
+    from unittest.mock import patch
+    from libs.plibs import _conductivity as C
+
+    # Only the middle point fails both orders. Its positive imaginary part
+    # is clipped after taking the median of the two rejected orders.
+    sig = np.broadcast_to(np.array([-1j, 1j, -2j])[:, None, None, None], (3, 1, 1, 4))
+    def trial(data, iw, z):
+        return np.broadcast_to(data[:, :1]+len(iw), z.shape)
+
+    zl = np.array([-.1, 0., .1, -1., 0., 1.], complex)
+    with patch.object(F, 'pade_batch', side_effect=trial):
+        out, counts, _ = C._causal_retarded(sig, 1j*np.arange(4), zl, np.ones((3, 1, 1)),
+                                            np.ones((3, 1), bool), .1, np.array([2, 4]), 2)
+    np.testing.assert_array_equal(counts, [2, 0, 2])
+    expected = np.array([3-1j, 3, 3-2j])[:, None]
+    np.testing.assert_allclose(out[:, 0, 0], np.broadcast_to(expected, (3, len(zl))))
+
+
 def test_pade_batch_reproduces_rational_functions():
     """Each row is continued at its own points.  Exactly-rational data (a
     constant or linear Sigma: the impurity and Fermi-liquid limits) must not
