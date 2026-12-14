@@ -41,11 +41,12 @@ IFORT_ARCH = $(if $(filter znver% x86-64-v3,$(ARCH)),-mavx2,$(if $(filter x86-64
 # CPUs let it use the wider kernels with, e.g.,
 #   export MKL_ENABLE_INSTRUCTIONS=AVX512   (Zen 4)   or  AVX2 (Zen 3)
 #
-# GNU Make defines FC=f77 and CXX=g++ as built-ins. An explicit compiler
-# (including one exported by a toolchain module) takes precedence.
+# The default is the first compiler found below (ifx). Only FC/CXX given on the make
+# command line override it: the environment's are ignored, because toolchain modules
+# (e.g. AOCC's) export them and would silently change the default.
 # AOCC 6.0 ships two Fortran drivers: aof (LLVM Flang based) and the classic
 # PGI-derived flang. aof comes first because a bare 'flang' may be ROCm's.
-ifneq ($(filter default undefined,$(origin FC)),)
+ifeq ($(filter command override,$(origin FC)),)
   FC := $(firstword $(foreach c,ifx ifort aof flang amdflang flang-new gfortran,$(shell command -v $(c))))
 endif
 FC_PATH := $(shell command -v $(FC))
@@ -70,7 +71,7 @@ else ifeq ($(FCFAM),ifort)
 else
   CXX_NAME := $(subst gfortran,g++,$(FCNAME))
 endif
-ifneq ($(filter default undefined,$(origin CXX)),)
+ifeq ($(filter command override,$(origin CXX)),)
   CXX := $(firstword $(wildcard $(dir $(FC_PATH))$(CXX_NAME) $(dir $(realpath $(FC_PATH)))$(CXX_NAME)) $(shell command -v $(CXX_NAME)) g++)
 endif
 CXXFLAGS_COMMON := -O3 -march=$(ARCH) -mtune=$(MTUNE) -funroll-loops -fPIC -std=c++17

@@ -30,7 +30,7 @@ contains
   end function tanh_over_r
 
   subroutine scalar_line(g,f,om,dd,t,Nw,Ns)
-    use iso_c_binding, only: c_int64_t
+    use,intrinsic:: iso_c_binding, only: c_int64_t
     integer(c_int64_t), intent(in) :: Nw,Ns
     real(c_double), intent(in) :: t
     complex(c_double), intent(in) :: om(:,:),dd(:,:)
@@ -96,15 +96,15 @@ end module riccati_step
 
 ! Only one unfolded input path per thread. om and sf may each be constant in x.
 subroutine surface_chords(g,f,amp,pout,pin,om,sf,step,ng,nc,nw,no,nsf) bind(c)
-  use iso_c_binding, only: i8=>c_int64_t, dp=>c_double
+  use,intrinsic:: iso_c_binding, only: c_int64_t,c_double
   use riccati_step, only: scalar_line
   implicit none
-  integer(i8), value :: ng,nc,nw,no,nsf
-  complex(dp), intent(in) :: amp(ng),pout(nc),pin(nc),om(nw,no),sf(nw,nsf)
-  real(dp), intent(in) :: step(nc)
-  complex(dp), intent(out) :: g(nw,nc,2*ng),f(nw,nc,2*ng)
-  complex(dp), allocatable :: freq(:,:),gap(:,:)
-  integer(i8) :: i,c
+  integer(c_int64_t), value :: ng,nc,nw,no,nsf
+  complex(c_double), intent(in) :: amp(ng),pout(nc),pin(nc),om(nw,no),sf(nw,nsf)
+  real(c_double), intent(in) :: step(nc)
+  complex(c_double), intent(out) :: g(nw,nc,2*ng),f(nw,nc,2*ng)
+  complex(c_double), allocatable :: freq(:,:),gap(:,:)
+  integer(c_int64_t) :: i,c
   allocate(freq(nw,2*ng))
   do i=1,ng
      freq(:,ng+1-i)=om(:,min(i,no))
@@ -361,16 +361,16 @@ end subroutine inv2
 
 
 module spin_chord_step
-  use iso_c_binding, only: dp=>c_double,i8=>c_int64_t
+  use,intrinsic:: iso_c_binding, only: c_int64_t,c_double
   implicit none
 contains
   subroutine matrix_line(om,path,h,t,sz,a,b,Ns)
-    integer(i8), intent(in) :: Ns
-    complex(dp), intent(in) :: om(:),path(2,2,Ns),sz(2,2)
-    real(dp), intent(in) :: h,t
-    complex(dp), intent(out) :: a(2,2,Ns),b(2,2,Ns)
-    complex(dp) :: Dmid(2,2),Nmat(4,4),Mexp(4,4)
-    integer(i8) :: i
+    integer(c_int64_t), intent(in) :: Ns
+    complex(c_double), intent(in) :: om(:),path(2,2,Ns),sz(2,2)
+    real(c_double), intent(in) :: h,t
+    complex(c_double), intent(out) :: a(2,2,Ns),b(2,2,Ns)
+    complex(c_double) :: Dmid(2,2),Nmat(4,4),Mexp(4,4)
+    integer(c_int64_t) :: i
     call bulk_root(om(1),path(:,:,1),.true.,a(:,:,1))
     do i=1,Ns-1
        Dmid=0.5d0*(path(:,:,i)+path(:,:,i+1))
@@ -393,12 +393,12 @@ end module
 subroutine spin_project(out,om,shift,path,sd,hvf,ds,ns,nc,nw,na,nr) bind(c)
   use spin_chord_step
   implicit none
-  integer(i8), value :: ns,nc,nw,na,nr
-  real(dp), value :: hvf,ds
-  complex(dp), intent(in) :: om(nw),shift(nc,ns),path(2,2,nc,ns),sd(2,2,na)
-  complex(dp), intent(out) :: out(nc,nr,na)
-  complex(dp) :: sz(2,2),eye(2,2),a(2,2,ns),b(2,2,ns),p(2,2),f(2,2),d(2,2,ns),freq(ns)
-  integer(i8) :: c,i,j,r,w
+  integer(c_int64_t), value :: ns,nc,nw,na,nr
+  real(c_double), value :: hvf,ds
+  complex(c_double), intent(in) :: om(nw),shift(nc,ns),path(2,2,nc,ns),sd(2,2,na)
+  complex(c_double), intent(out) :: out(nc,nr,na)
+  complex(c_double) :: sz(2,2),eye(2,2),a(2,2,ns),b(2,2,ns),p(2,2),f(2,2),d(2,2,ns),freq(ns)
+  integer(c_int64_t) :: c,i,j,r,w
   sz=0
   sz(1,1)=1
   sz(2,2)=-1
