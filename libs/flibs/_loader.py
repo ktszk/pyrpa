@@ -152,10 +152,11 @@ def _load_library() -> ctypes.CDLL:
         except OSError as exc:
             rejected.append(str(exc))
             continue
-        required = ('lin_eliash_v2', 'get_chi0_conv_mapped', 'bz_classify', 'bz_clip',
-                    'uniform_gap', 'uniform_gf', 'bulk_gap_native', 'superfluid_native',
+        required = ('lin_eliash_v2', 'get_chi0_conv_mapped', 'bz_classify', 'bz_clip', 'sum_fermi',
+                    'uniform_gap', 'uniform_gf', 'bulk_gap_native', 'superfluid_native', 'impurity_probe',
                     'band_diag_linear', 'symm_map', 'radial_tb', 'london_sum', 'surface_chords',
-                    'spin_project', 'cpa_overlap', 'spectral_trace', 'sampled_green')
+                    'spin_project', 'cpa_overlap', 'spectral_trace', 'sampled_green', 'gap_norms_nosym',
+                    'lin_eliash_nosym_scan')
         missing = [symbol for symbol in required if not hasattr(lib, symbol)]
         if not missing:
             return lib

@@ -40,7 +40,7 @@ def _evaluate(kind):
     k = rng.random((48, 3))
     ham = F.gen_ham(k, h, r)
     np.testing.assert_allclose(ham, ham.conj().swapaxes(1, 2), atol=1e-13)
-    eig, u = P.get_eigs(k, h, [], r)
+    eig, u = F.get_eig(ham)
     assert np.max(np.abs(u[..., 0]*u[..., 1])) > 0.05
     if soc:
         assert abs(ham[:, :2, 2:]).max() > 0.1
@@ -90,13 +90,7 @@ def _evaluate(kind):
     mesh = (3, 4, 2)
     data = sigma.transpose(1, 2, 0)[None]*(1+0.1*rng.random((24, 1, 1, 1)))
     diag = _conductivity._band_diag_linear(data, mesh, k, u)
-    projected = []
-    for point, vec in zip(k, u):
-        idx = np.floor(point*mesh).astype(int)
-        frac = point*mesh-idx
-        mat = sum(np.prod(np.where(c, frac, 1-frac))*data[np.ravel_multi_index((idx+c) % mesh, mesh)]
-                  for c in np.ndindex(2, 2, 2))
-        projected.append(np.diagonal(vec @ mat.transpose(2, 0, 1) @ vec.conj().T, axis1=1, axis2=2).T)
+    projected = T.band_diag_reference(data, mesh, k, u)
     np.testing.assert_allclose(diag, projected, atol=1e-13, rtol=1e-12)
     path = [[0., 0., 0.], [0.5, 0., 0.], [0.5, 0.5, 0.]]
     # The same metric S(k) = I + 0.035 H(k) on the symmetry path.

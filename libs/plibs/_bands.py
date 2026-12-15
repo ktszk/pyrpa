@@ -69,16 +69,32 @@ def calc_mu(eig: np.ndarray, Nk: int, fill: float, temp: float, kweight: np.ndar
     if temp <= 0:
         raise ValueError(f"calc_mu requires temp > 0, got {temp}")
 
-    if kweight is None:
-        def func(mu: float) -> np.ndarray:
-            sum_fermi = flibs.get_ffermi(eig, mu, temp).sum()
-            return (fill*Nk-sum_fermi)  # zero when total electrons equals target filling * Nk
-    else:
-        w = np.asarray(kweight, dtype=np.float64)
+    eig = np.ascontiguousarray(eig, dtype=np.float64)
+    w = None if kweight is None else np.ascontiguousarray(kweight, dtype=np.float64)
+    if w is not None and w.shape != (len(eig),):
+        raise ValueError('calc_mu: kweight must have one entry per k-point')
+    if w is not None and np.all(w == 1.0):
+        # get_emesh supplies explicit unit weights even on a uniform grid.
+        Nk, w = len(eig), None
 
-        def func(mu: float) -> np.ndarray:
-            return fill*w.sum()-(flibs.get_ffermi(eig, mu, temp).sum(axis=1)*w).sum()
-    return _solve_mu(func, eig.min(), eig.max(), temp, 'calc_mu')
+    emin, emax = eig.min(), eig.max()
+    weight = Nk if w is None else w.sum()
+    target = fill*weight
+    full = eig.size if w is None else eig.shape[1]*weight
+    # Beyond this distance 1 - tanh(|e-mu|/(2T)) < eps/4, so tanh rounds
+    # to one in float64. Avoid residual roundoff at the bracket endpoints.
+    tail = max(temp, 1.0e-12)*np.log(8.0/np.finfo(np.float64).eps)
+
+    def func(mu: float) -> float:
+        if emin-mu > tail:
+            return target
+        if mu-emax > tail:
+            return target-full
+        if w is None:
+            return target-flibs.sum_fermi(eig, mu, temp)
+        # Subtract before weighting to preserve integer fillings in a band gap.
+        return -flibs.sum_fermi(eig, mu, temp, w, offset=fill)
+    return _solve_mu(func, emin, emax, temp, 'calc_mu')
 
 
 def calc_mu_imp(eigs: np.ndarray, Nsite: int, fill: float, temp: float) -> float:
@@ -1310,6 +1326,19 @@ def get_colors(klist: np.ndarray, blist: list, mrot: np.ndarray, rvec: np.ndarra
                      "(0: no color, 1: orbital weight, 2: velocity)")
 
 
+def _fft_ham(blocks: np.ndarray, idx: np.ndarray, Nx: int, Ny: int, Nz: int) -> np.ndarray:
+    """Fourier transform H(R) or S(R) with the same Hermitian completion as gen_ham."""
+    nb = blocks.shape[1]
+    hk = np.empty((Nx*Ny*Nz, nb, nb), dtype=np.complex128)
+    # Fortran's lower triangle is the upper triangle in C order. Transform one row
+    # at a time to keep FFT scratch space linear in the number of orbitals.
+    for a in range(nb):
+        hk[:, a, a:] = _lattice._fft_mesh(blocks[:, a, a:], idx, Nx, Ny, Nz)
+        hk[:, a, a] = hk[:, a, a].real
+        hk[:, a+1:, a] = hk[:, a, a+1:].conj()
+    return hk
+
+
 def get_emesh(Nx: int, Ny: int, Nz: int, ham_r: np.ndarray, S_r: np.ndarray, rvec: np.ndarray,
               avec: np.ndarray, sw_uni: bool = False, sw_veloc: bool = False, sw_mass: bool = False) -> tuple:
     """
@@ -1326,8 +1355,26 @@ def get_emesh(Nx: int, Ny: int, Nz: int, ham_r: np.ndarray, S_r: np.ndarray, rve
     @param sw_mass: If True (requires sw_veloc=True), also compute and return inverse effective mass tensor
     @return (Nk, eig, [vk], [imass], kweight): Tuple of k-point count, eigenvalues, and optionally velocities/mass
     """
-    Nk, klist = _lattice.gen_klist(Nx, Ny, Nz, sw_pp=False)
-    eig, uni = get_eigs(klist, ham_r, S_r, rvec)
+    Nk = Nx*Ny*Nz
+    # Direct summation is cheaper for small grids and short multi-orbital hopping lists.
+    # Fractional displacements cannot be folded modulo the mesh.
+    use_fft = (Nk >= 512 and (len(rvec) >= 32 or ham_r.shape[1] == 1)
+               and np.array_equal(rvec, np.rint(rvec)))
+    if not use_fft or sw_uni or sw_veloc:
+        _, klist = _lattice.gen_klist(Nx, Ny, Nz, sw_pp=False)
+    if use_fft:
+        idx = _lattice._fold_index(np.asarray(rvec, dtype=np.int64), Nx, Ny, Nz)
+        ham_k = _fft_ham(ham_r, idx, Nx, Ny, Nz)
+        S_k = _fft_ham(S_r, idx, Nx, Ny, Nz) if S_r is not None and len(S_r) else None
+    else:
+        ham_k, S_k = flibs.gen_ham_overlap(klist, ham_r, rvec, S_r)
+    if ham_k.shape[1] == 1 and S_k is None:
+        eig = ham_k[:, 0, :].real.copy()
+        if sw_uni or sw_veloc:
+            uni = np.ones_like(ham_k)
+    else:
+        eig, uni = flibs.get_eig(ham_k, S_k)
+    del ham_k, S_k
     kweight = np.ones(len(eig), dtype=np.float64)
     if sw_veloc:
         if sw_uni:

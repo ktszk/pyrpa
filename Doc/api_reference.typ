@@ -140,7 +140,7 @@
 #text(size: 9.5pt)[#"Spin-resolved (2x2) homogeneous quasiclassical Eilenberger solver: singlet and triplet (d-vector) pairing with a Zeeman (Maki) field."]
 
 #fn("gap_matrix(channel, dvec)", "2x2 spin gap matrix Delta_hat (unit amplitude).")
-#fn("solve_gap_spin(coupling, temp, omega, wf, phif, channel, dvec, h, damp_init, eps, itemax, mix)", "Self-consistent homogeneous gap amplitude for a singlet or triplet (d-vector) channel in a Zeeman field h (Maki), via the 4x4 Nambu(x)spin g_hat.")
+#fn("solve_gap_spin(coupling, temp, omega, wf, phif, channel, dvec, h, damp_init, eps, itemax, mix)", "Self-consistent homogeneous gap amplitude for a singlet or triplet (d-vector) channel in a Zeeman field h (Maki).")
 #fn("calc_spin_pauli(Nx, Ny, Nz, wc, ham_r, S_r, rvec, avec, mu, temp, coupling, gap_sym, h_list, fs_width, kb, gap_orbital, delta0, gauge, spin_map)", "Compare the Zeeman (Maki) field response of singlet vs triplet pairing using the 2x2 spin solver: singlet and triplet d||h are Pauli-limited, triplet d perpendicular to h is Pauli-immune (equal-spin pairing).")
 #fn("chiral_channels(ell, dvec)", "Two-component basis of a CHIRAL equal-spin triplet: phi_pm(beta) = e^{+-i ell beta} carried by ONE spin matrix (unlike _default_dvector_channels, whose two channels sit on DIFFERENT spin matrices and describe a d-vector …")
 #fn("chiral_windings(m_dom, ell)", "Phase windings of the two chiral_channels around an axisymmetric vortex.")
@@ -364,6 +364,8 @@
 #fn("linearized_eliashberg_soc(chi, Gk, uni, init_delta, Vmat, sgnsig, sgnsig2, plist, slist, olist, kmap, invk, invs, invschi, Nx, Ny, Nz, temp, gap_sym, eps, itemax, arnoldi_m, overlap)", "Solve the linearized Eliashberg gap equation with spin-orbit coupling (SOC).")
 #fn("get_vdelta_nosym(chi, Vmat, olist, slist, sw_dcsub)", "Turn chi0 (from get_chi0_nosym) into the interaction IN PLACE.")
 #fn("linearized_eliashberg_nosym(Vdelta, Gk, init_delta, Vmat, olist, kmap, Nx, Ny, Nz, temp, iQ, eps, itemax, arnoldi_m)", "Solve the linearized Eliashberg equation without any symmetry (no TRS/inversion, full BZ, spin-orbital basis) for pairs (k+Q,-k) with a fixed pair momentum Q on the k-mesh.")
+#fn("linearized_eliashberg_nosym_scan(Vdelta, Gk, init_delta, Vmat, olist, kmap, Nx, Ny, Nz, temp, qlist, eps, itemax, arnoldi_m)", "Solve on the full BZ for a list of pair momenta sharing the same transformed interaction.")
+#fn("gap_norms_nosym(delta, kmap, slist, Nx, Ny, Nz, iQ)", "Squared gap norms on the full BZ using only fermion exchange for negative frequencies.")
 #fn("conv_delta_orb_to_band_nosym(delta, uni, kmap, Nx, Ny, Nz, iQ)", "Convert the lowest-w_n gap to the band basis without symmetry: Delta_band(k) = U^+(k+Q) Delta(k) U^*(-k).")
 #fn("nonlinear_eliashberg(delta_init, Gk, hamk, Smat, Cmat, olist, plist, kmap, invk, mu, temp, gap_sym, Nx, Ny, Nz, sw_sigma, sw_Vconst, eps, itemax, m_diis, gap_min, sw_amp_newton, iperm, sub_sigma, pp, overlap)", "Solve the non-linear FLEX-Eliashberg self-consistency loop (no SOC).")
 #fn("conv_delta_orb_to_band(delta, uni, invk, plist, gap_sym, iperm)", "Convert the superconducting gap function from orbital basis to band basis (without SOC).")
@@ -407,6 +409,7 @@
 #fn("gen_ham_overlap(klist, ham_r, rvec, S_r)", "H(k) and, for a non-orthogonal basis, S(k): gen_ham with the same return shape whether or not the basis has an overlap.")
 #fn("get_eig(hamk, Ovlk, sw)", "Diagonalize the k-space Hamiltonian, optionally solving the generalized eigenvalue problem.")
 #fn("get_ffermi(eig, mu, temp)", "Compute Fermi-Dirac occupation numbers from eigenvalues.")
+#fn("sum_fermi(eig, mu, temp, kweight, offset)", "Sum Fermi-Dirac occupations over bands and k-points.")
 #fn("get_vlm0(klist, ham_r, rvec)", "Compute unrotated band velocity matrices in orbital basis from real-space Hamiltonian.")
 #fn("get_vk(vk0, mrot, uni, sk0, eig)", "Transform orbital-basis velocity matrices to band-basis velocity expectation values.")
 #fn("get_vnm(vk0, mrot, uni, sk0, eig, Ovlk)", "Compute inter-band velocity matrix elements v_{nm}(k) for all band pairs and Cartesian directions.")

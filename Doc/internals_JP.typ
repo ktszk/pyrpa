@@ -140,6 +140,11 @@ SOC がある場合は Arnoldi 法を使う必要があります。べき乗法�
 
 対称性を仮定しない版（`flibs.linearized_eliashberg_nosym`）の Krylov 次元は `main.py` の `nosym_arnoldi_m` です。
 
+`plibs.calc_lin_eliash_nosym` は対運動量のリストを `flibs.linearized_eliashberg_nosym_scan` に渡します。
+同じ常伝導状態では相互作用は移行運動量 $k-k'$ にのみ依存するため, 全 $Q$ で実空間・虚時間に変換した相互作用を共有できます。
+各 $Q$ で同じ初期ギャップから独立に解き, 入力順の固有値と, 最大固有値を最初に与えた $Q$ のギャップを返します。
+変換済み相互作用の保存上限は `PYRPA_NOSYM_CACHE_MB`（既定 512 MiB）です。上限を超える場合や 0 を指定した場合は, 1 ブロックずつ変換します。
+
 == MaxEnt による解析接続（`sw_maxent`）
 
 `plibs.spectrum_on_path`（option=4）と `plibs.output_Fk`（option=16）は `sw_maxent=True`（既定 False）で Padé の代わりに MaxEnt を使います。`ana_cont` パッケージが必要です。`main.py` は Padé だけを使います。IR 基底の $Sigma$ から接続する場合, MaxEnt は `ir_eps` によらず安定です。

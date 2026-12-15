@@ -16,7 +16,7 @@ file is executed directly).  Contents:
                             band_diagonal_model, mlo_model, cylindrical_fs,
                             full_grid_dispersion
   * exact references ...... exact_chi0_1orb (Lindhard bubble)
-  * numerics .............. rel_err
+  * numerics .............. band_diag_reference, rel_err
   * physics assertions .... assert_hermitian, assert_positive_semidefinite,
                             assert_raises
   * runner ................ run_standalone (shared "no pytest needed" driver),
@@ -275,6 +275,20 @@ def exact_chi0_1orb(eps_full, qlist, mlist, temp, mu):
 # --------------------------------------------------------------------------- #
 #  numerics
 # --------------------------------------------------------------------------- #
+def band_diag_reference(data, mesh, k, u):
+    """Interpolate the periodic orbital matrix at each k and project onto the band diagonal."""
+    grid = data.reshape(*mesh, *data.shape[1:])
+    projected = []
+    for point, vec in zip(k, u):
+        x = point * mesh
+        base = np.floor(x).astype(int)
+        frac = x - base
+        mat = sum(np.prod(np.where(c, frac, 1 - frac)) * grid[tuple((base + c) % mesh)]
+                  for c in np.ndindex(2, 2, 2))
+        projected.append(np.einsum('na,abe,nb->ne', vec, mat, vec.conj()))
+    return np.array(projected)
+
+
 def rel_err(a, b):
     """max|a-b| / max|b| over the whole arrays."""
     return np.abs(np.asarray(a) - np.asarray(b)).max() / np.abs(b).max()

@@ -22,6 +22,7 @@ Runs standalone (no pytest needed):  python tests/test_eliash_nosym.py
 Also works under pytest if installed:  pytest tests/test_eliash_nosym.py
 Requires the Fortran library libfmod.so (cd libs && make FC=ifx SL=MKL).
 """
+import contextlib
 import os
 import sys
 
@@ -67,15 +68,22 @@ def _spin_half(U):
     return slist, invs, olist, site, F.gen_Vmatrix(olist, slist, site, invs, U, 0.0)
 
 
-def _nosym_lambda(Gk, olist, Vmat, kmap, Nx, Ny, temp, slist, iQ=(0, 0, 0), m=60, seed=0):
-    """chi0 -> V_Delta -> leading lambda of the nosym kernel (random complex seed)."""
+def _nosym_inputs(Gk, olist, Vmat, kmap, Nx, Ny, temp, slist, seed=0, chi=None):
+    """Build the Q-independent interaction and seed once for a set of solves."""
     rng = np.random.default_rng(seed)
-    Norb, Nkall = Gk.shape[0], Gk.shape[3]
-    init = rng.standard_normal((Norb, Norb, Nkall)) + 1j*rng.standard_normal((Norb, Norb, Nkall))
+    shape = (len(Gk), len(Gk), len(kmap))
+    init = rng.standard_normal(shape) + 1j*rng.standard_normal(shape)
     with T.silence():
-        Vd = F.get_vdelta_nosym(F.get_chi0_nosym(Gk, olist, kmap, temp, Nx, Ny, 1), Vmat, olist, slist)
-        return F.linearized_eliashberg_nosym(Vd, Gk, init, Vmat, olist, kmap, Nx, Ny, 1, temp, iQ=iQ,
-                                             eps=1e-10, arnoldi_m=m)[1]
+        if chi is None:
+            chi = F.get_chi0_nosym(Gk, olist, kmap, temp, Nx, Ny, 1)
+        vd = F.get_vdelta_nosym(chi, Vmat, olist, slist)   # overwrites chi
+    return dict(Vdelta=vd, Gk=Gk, init_delta=init, Vmat=Vmat, olist=olist, kmap=kmap, Nx=Nx, Ny=Ny, Nz=1, temp=temp)
+
+
+def _nosym_lambda(inputs, iQ=(0, 0, 0), m=60):
+    """Leading lambda of the nosym kernel at one pair momentum for inputs from _nosym_inputs."""
+    with T.silence():
+        return F.linearized_eliashberg_nosym(**inputs, iQ=iQ, eps=1e-10, arnoldi_m=m)[1]
 
 
 def _bruteforce_chi0_kernel(GF, VF, olist, temp, kmap, Nx, Ny, iQ):
@@ -164,33 +172,149 @@ def _two_orbital_dxz_dyz(t1=0.5, t2=0.05, t4=0.1):
     return rvec, np.ascontiguousarray(np.array([H[R] for R in H]))
 
 
-def _trs_solvers(rvec, ham_r, Nx, Ny, Nw, temp, mu, U, J, gs, eps=1e-10, m=80):
-    """lambda (and gap) of lin_eliash (no SOC) and lin_eliash_soc (spin-doubled) for one gap_sym."""
-    Norb = ham_r.shape[1]
-    klist, kmap, invk = F.gen_irr_k_TRS(Nx, Ny, 1)
-    olist, site = P.get_chi_orb_list(Norb, [Norb])
-    eig, uni = P.get_eigs(klist, ham_r, [], rvec)
-    Gk = F.gen_Green0(eig, uni, mu, temp, Nw)
-    Smat, Cmat = F.gen_SCmatrix(olist, site, U, J)
-    ham2, _, slist, invs = P.spin_double_model(ham_r, [])
-    ol2, site2 = P.spin_double_chiolist(olist, site, Norb)
-    eig2, uni2 = P.get_eigs(klist, ham2, [], rvec)
-    Gk2 = F.gen_Green0(eig2, uni2, mu, temp, Nw)
-    Vmat = F.gen_Vmatrix(ol2, slist, site2, invs, U, J)
+def _nosoc_pairs(grid, N, temp, Gk, uni, olist, Smat, Cmat, branches, eps=1e-10, m=80):
+    """Solve each requested channel from the same normal state. The solver overwrites chi."""
+    klist, kmap, invk = grid
+    n = len(Gk)
     with T.silence():
-        chi, _ = F.get_chi0(Smat, Cmat, Gk, olist, kmap, invk, temp, Nx, Ny, 1)
-        _, lam_n = F.linearized_eliashberg(chi, Gk, uni, P.get_initial_gap(klist, Norb, gs), Smat, Cmat, olist,
-                                           np.ones(Norb), kmap, invk, Nx, Ny, 1, temp, gs, eps=eps, arnoldi_m=m)
-        chis, sg, sg2, ischi = F.get_chi0_soc(Vmat, Gk2, ol2, slist, kmap, invk, invs, temp, Nx, Ny, 1)
-        d_s, lam_s = F.linearized_eliashberg_soc(chis, Gk2, uni2, P.get_initial_gap(klist, 2*Norb, gs), Vmat, sg,
-                                                 sg2, np.ones(2*Norb), slist, ol2, kmap, invk, invs, ischi,
-                                                 Nx, Ny, 1, temp, gs, eps=eps, arnoldi_m=m)
-    return lam_n, lam_s, dict(delta=d_s, uni=uni2, invk=invk, invs=invs, slist=slist, kmap=kmap)
+        chi, _ = F.get_chi0(Smat, Cmat, Gk, olist, kmap, invk, temp, N, N, 1)
+        return {gs: F.linearized_eliashberg(chi.copy(), Gk, uni, P.get_initial_gap(klist, n, gs),
+                                            Smat, Cmat, olist, np.ones(n), kmap, invk, N, N, 1, temp,
+                                            gs, eps=eps, arnoldi_m=m) for gs in branches}
+
+
+def _soc_pairs(grid, N, temp, Gk, uni, ol2, slist, invs, Vmat, branches, eps=1e-10, m=80):
+    """Solve each requested channel of lin_eliash_soc from the same normal state. The solver overwrites chi."""
+    klist, kmap, invk = grid
+    n = len(slist)
+    with T.silence():
+        chi, sg, sg2, isc = F.get_chi0_soc(Vmat, Gk, ol2, slist, kmap, invk, invs, temp, N, N, 1)
+        pairs = {}
+        for gs in branches:
+            seed = P.get_initial_gap(klist, n, 1 if gs > 0 else -1)
+            pairs[gs] = F.linearized_eliashberg_soc(chi.copy(), Gk, uni, seed, Vmat, sg, sg2, np.ones(n),
+                                                    slist, ol2, kmap, invk, invs, isc, N, N, 1, temp, gs,
+                                                    eps=eps, arnoldi_m=m)
+    return pairs
+
+
+def _minus_k(kmap, N):
+    """Full-list index of -k on the N x N x 1 mesh."""
+    flat = {tuple(k): i for i, k in enumerate(kmap)}
+    return np.array([flat[tuple((-k) % [N, N, 1])] for k in kmap])
+
+
+def _compare_interaction_cache(Nw, temp, dimensions):
+    """Compare a cached scan with separate uncached solves in a tilted field."""
+    from unittest.mock import patch
+
+    Nx, Ny = 6, 5
+    kmap, klist = _full_mesh(Nx, Ny)
+    eig, uni = F.get_eig(_rashba_zeeman_hk(klist, h=(0.07, 0.12, 0.15)))
+    Gk = F.gen_Green0(eig, uni, -0.3, temp, Nw)
+    slist, _, olist, _, Vmat = _spin_half(1.2)
+    inputs = _nosym_inputs(Gk, olist, Vmat, kmap, Nx, Ny, temp, slist, seed=133)
+    original = inputs['Vdelta'].copy()
+
+    for invalid in ([], [(1, 2)], [1, 2, 0]):
+        T.assert_raises(ValueError, F.linearized_eliashberg_nosym_scan, **inputs, qlist=invalid)
+    # An error after planning the FFT must leave subsequent solves usable.
+    bad = dict(inputs, init_delta=np.zeros_like(inputs['init_delta']))
+    with T.silence():
+        T.assert_raises(F.FortranError, F.linearized_eliashberg_nosym_scan, **bad, qlist=[(0, 0, 0), (1, 0, 0)])
+    for m in dimensions:
+        qlist = [(1, -2, 0), (2, 1, 0)]
+        with T.silence(), patch.dict(os.environ, PYRPA_NOSYM_CACHE_MB='0'):
+            pairs = [F.linearized_eliashberg_nosym(**inputs, iQ=q, arnoldi_m=m, itemax=5) for q in qlist]
+        # Reverse the order for Arnoldi to test selection of both the first and last gap.
+        if m:
+            qlist.reverse()
+            pairs.reverse()
+        with T.silence(), patch.dict(os.environ, PYRPA_NOSYM_CACHE_MB='8'):
+            gap, got, ibest = F.linearized_eliashberg_nosym_scan(**inputs, qlist=qlist, arnoldi_m=m, itemax=5)
+        assert np.array_equal(inputs['Vdelta'], original)
+        lam = [pair[1] for pair in pairs]
+        np.testing.assert_allclose(got, lam, atol=1e-12, rtol=1e-11)
+        assert ibest == np.argmax(lam)
+        ref = pairs[ibest][0]
+        phase = np.vdot(gap, ref)
+        np.testing.assert_allclose(gap*(phase/abs(phase)), ref, atol=1e-10, rtol=1e-9)
+
+
+def _triplet_basis(km, Nw):
+    """Basis of the odd-parity Sz=0 triplet sector, including odd-frequency admixtures."""
+    def proj(v):                                # Sz=0, spin-swap symmetric, odd parity
+        D = v.reshape(len(km), Nw, 4, 4).copy()
+        D[:, :, :2, :2] = 0
+        D[:, :, 2:, 2:] = 0
+        sw = D.copy()
+        sw[:, :, :2, 2:], sw[:, :, 2:, :2] = D[:, :, 2:, :2], D[:, :, :2, 2:]
+        D = 0.5*(D + sw)
+        return (0.5*(D - D[km])).reshape(-1)
+    u, sv, _ = np.linalg.svd(np.array([proj(e) for e in np.eye(len(km)*Nw*4*4)]).T)
+    return u[:, sv > 0.5]
+
+
+def _check_triplet(pair, K, B, invk, trim, J):
+    """Embed the spinless solver's gap in the full kernel and check the leading triplet."""
+    d, lam = pair
+    A = np.array([(1 if s == 0 else -1)*d[:, :, :, ik - 1].transpose(2, 1, 0) for ik, s, _ in invk])
+    assert np.abs(A[trim]).max() < 1e-12*np.abs(A).max()                 # odd parity at TRIM
+    Ad = np.conj(np.swapaxes(A, 2, 3))
+    assert np.linalg.norm(A - np.vdot(Ad, A)/abs(np.vdot(Ad, A))*Ad) < 1e-12*np.linalg.norm(A)
+    X = np.zeros((*A.shape[:2], 4, 4), complex)
+    X[:, :, :2, 2:] = X[:, :, 2:, :2] = A                             # Sz=0 triplet, d_z
+    x = X.reshape(-1)
+    kx = K @ x
+    assert np.linalg.norm(kx - lam*x) < 1e-10*np.linalg.norm(kx), (J, lam)
+    assert abs(lam - np.linalg.eigvals(B.conj().T @ K @ B).real.max()) < 1e-9, (J, lam)
 
 
 # --------------------------------------------------------------------------- #
 #  tests
 # --------------------------------------------------------------------------- #
+def test_gap_character_nosym_full_mesh():
+    """Independent complex amplitudes at every k, with a shuffled 3D mesh and mixed spin labels."""
+    rng = np.random.default_rng(2026)
+    mesh = (9, 8, 7)
+    kmap = np.indices(mesh).reshape(3, -1).T
+    order = rng.permutation(len(kmap))
+    slist = np.array([1, -1, -1, 1])
+    shape = (4, 4, 9, *mesh)
+    gap = rng.normal(size=shape) + 1j*rng.normal(size=shape)
+    delta = np.ascontiguousarray(gap.reshape(4, 4, 9, -1)[..., order])
+    delta.setflags(write=False)
+    total = np.sum(abs(gap)**2)
+    equal = np.sum(abs(gap[np.equal.outer(slist, slist)])**2)/total
+    for q in [(0, 0, 0), (2, -1, 3)]:
+        # Work on the rectangular mesh directly, independently of the kmap lookup.
+        neg = -gap.swapaxes(0, 1)
+        for axis, (n, shift) in enumerate(zip(mesh, q), start=3):
+            neg = np.take(neg, (-np.arange(n)-shift) % n, axis=axis)
+        even = np.sum(abs(0.5*(gap+neg))**2)/total
+        odd = np.sum(abs(0.5*(gap-neg))**2)/total
+        info = P.gap_character_nosym(delta, kmap[order], slist, *mesh, q)
+        ref = dict(even_freq=even, odd_freq=odd, equal_spin=equal, opposite_spin=1.-equal)
+        assert info.keys() == ref.keys()
+        for key in ref:
+            np.testing.assert_allclose(info[key], ref[key], atol=1e-14, rtol=1e-13)
+    np.testing.assert_array_equal(delta, gap.reshape(4, 4, 9, -1)[..., order])
+
+
+def test_gap_character_nosym_pauli_exchange():
+    """Only the exchanged pair at -k-Q contributes to the negative frequency, without conjugation."""
+    kmap, _ = _full_mesh(5, 1)
+    slist = np.array([1, -1])
+    delta = np.zeros((2, 2, 1, 5), complex)
+    delta[1, 0, 0, kmap[:, 0] == 1] = 1.+2.j
+    for sign, even in [(0, 0.5), (-1, 1.), (1, 0.)]:
+        delta[0, 1, 0, kmap[:, 0] == 3] = sign*(1.+2.j)  # -1-1 = 3 mod 5
+        info = P.gap_character_nosym(delta, kmap, slist, 5, 1, 1, (1, 0, 0))
+        assert info == dict(even_freq=even, odd_freq=1.-even, equal_spin=0., opposite_spin=1.)
+    T.assert_raises(ValueError, P.gap_character_nosym, delta, kmap+1, slist, 5, 1, 1)
+    T.assert_raises(ValueError, P.gap_character_nosym, delta, kmap, slist[:1], 5, 1, 1)
+
+
 def test_nosym_chi0_and_kernel_match_bruteforce_without_symmetry():
     """Rashba + Zeeman (no TRS, no inversion): chi0 and the leading eigenvalue of the
     nosym kernel equal an independent numpy implementation, also at finite Q."""
@@ -202,26 +326,49 @@ def test_nosym_chi0_and_kernel_match_bruteforce_without_symmetry():
     slist, invs, olist, site, Vmat = _spin_half(U)
     with T.silence():
         chi = F.get_chi0_nosym(Gk, olist, kmap, temp, Nx, Ny, 1)
+    inputs = _nosym_inputs(Gk, olist, Vmat, kmap, Nx, Ny, temp, slist, chi=chi.copy())
     GF, VF = Gk.transpose(3, 2, 1, 0), Vmat.T
-    for iQ in ((0, 0), (1, 2)):
-        chib, K = _bruteforce_chi0_kernel(GF, VF, olist, temp, kmap, Nx, Ny, iQ)
+    qlist = [(0, 0, 0), (1, 2, 0)]
+    with T.silence():
+        _, lambdas, ibest = F.linearized_eliashberg_nosym_scan(**inputs, qlist=qlist, eps=1e-10, arnoldi_m=80)
+    assert ibest == np.argmax(lambdas)
+    for iQ, lam in zip(qlist, lambdas):
+        chib, K = _bruteforce_chi0_kernel(GF, VF, olist, temp, kmap, Nx, Ny, iQ[:2])
         assert np.abs(chi.transpose(3, 2, 1, 0) - chib).max() < 1e-13
         ev = np.linalg.eigvals(K)
         lam_ref = ev[np.argmax(ev.real)]
         assert abs(lam_ref.imag) < 1e-12
-        lam = _nosym_lambda(Gk, olist, Vmat, kmap, Nx, Ny, temp, slist, iQ=(*iQ, 0), m=80)
         assert abs(lam - lam_ref.real) < 1e-11, (iQ, lam, lam_ref)
 
 
-def test_singlet_lambda_agrees_between_nosoc_soc_and_nosym_on_anisotropic_band():
-    """tx != ty mixes d and s, so the on-site pair amplitude is finite and a double-counted
-    bare term (-V instead of -V/2) would split lin_eliash_soc from lin_eliash."""
-    md = T.one_orbital_square(Nx=8, Ny=8, Nw=32, temp=0.05, mu=0.2, tx=1.0, ty=0.5)
-    U = 2.0
-    lam_n, lam_s, _ = _trs_solvers(md['rvec'], md['ham_r'], 8, 8, 32, 0.05, 0.2, U, 0.0, gs=1)
-    assert abs(lam_n - lam_s) < 1e-9, (lam_n, lam_s)
-    with T.silence():
-        res = P.calc_lin_eliash_nosym(8, 8, 1, 32, md['ham_r'], [], md['rvec'], 0.2, 0.05, md['olist'],
+def test_nosym_interaction_cache():
+    """Power iteration and a resolved Arnoldi pair, both on the same interaction."""
+    _compare_interaction_cache(8, 0.06, (0, 40))
+
+
+def test_one_orbital_singlet_and_triplet_nosoc_soc_and_nosym(tmp_path):
+    """tx != ty mixes d and s, so a double-counted bare term would split the singlet eigenvalues.
+    A p_x seed must stay in the odd-parity Sz=0 triplet sector with even frequency."""
+    N, Nw, temp, mu, U = 8, 32, 0.05, 0.2, 2.0
+    md = T.one_orbital_square(Nx=N, Ny=N, Nw=Nw, temp=temp, mu=mu, tx=1.0, ty=0.5, U=U)
+    grid = md['klist'], md['kmap'], md['invk']
+    normal = _nosoc_pairs(grid, N, temp, md['Gk'], md['uni'], md['olist'], md['Smat'], md['Cmat'], (1, -1))
+    ham2, _, slist, invs = P.spin_double_model(md['ham_r'], [])
+    ol2, site2 = P.spin_double_chiolist(md['olist'], md['site'], 1)
+    eig2, uni2 = P.get_eigs(md['klist'], ham2, [], md['rvec'])
+    Gk2 = F.gen_Green0(eig2, uni2, mu, temp, Nw)
+    Vmat = F.gen_Vmatrix(ol2, slist, site2, invs, U, 0.0)
+    soc = _soc_pairs(grid, N, temp, Gk2, uni2, ol2, slist, invs, Vmat, (1, -1))
+    for gs, tol in ((1, 1e-9), (-1, 1e-10)):
+        assert abs(normal[gs][1] - soc[gs][1]) < tol, (gs, normal[gs][1], soc[gs][1])
+    d = soc[-1][0]
+    ch = P.gap_character_nosym(d, md['kmap'], slist, N, N, 1)
+    assert ch['even_freq'] > 0.999 and ch['equal_spin'] < 1e-12
+    assert np.linalg.norm(d + d[..., _minus_k(md['kmap'], N)]) < 1e-8*np.linalg.norm(d)
+
+    lam_n = normal[1][1]
+    with contextlib.chdir(tmp_path), T.silence():
+        res = P.calc_lin_eliash_nosym(N, N, 1, Nw, md['ham_r'], [], md['rvec'], mu, temp, md['olist'],
                                       md['site'], False, U, 0.0, 1, False, arnoldi_m=80, eps=1e-10, sw_out=False)
     if res['character']['even_freq'] > 0.99:   # leading solution is the even-frequency singlet
         assert abs(res['best_lambda'] - lam_n) < 1e-8, (res['best_lambda'], lam_n)
@@ -229,7 +376,7 @@ def test_singlet_lambda_agrees_between_nosoc_soc_and_nosym_on_anisotropic_band()
         assert res['best_lambda'] > lam_n
 
 
-def test_zeeman_field_resolves_mu_at_fixed_filling():
+def test_zeeman_field_resolves_mu_at_fixed_filling(tmp_path):
     """With fill given, the nosym driver re-solves mu for the Zeeman-split bands: a vanishing
     field returns the mu of get_mu for the spinless model (spin doubling, fill per spin), and a
     finite field keeps the electron count 2*fill on the same mesh."""
@@ -239,7 +386,7 @@ def test_zeeman_field_resolves_mu_at_fixed_filling():
     run = lambda hv, f: P.calc_lin_eliash_nosym(8, 8, 1, 16, md['ham_r'], [], md['rvec'], mu0, temp, md['olist'],
                                                 md['site'], False, 1.0, 0.0, 1, False, hvec=hv, arnoldi_m=10,
                                                 sw_out=False, fill=f)
-    with T.silence():
+    with contextlib.chdir(tmp_path), T.silence():
         r_tiny = run((0.0, 0.0, 1.0e-9), fill)
         r_h = run((0.0, 0.0, h), fill)
     assert abs(r_tiny['mu']-mu0) < 1e-6
@@ -252,95 +399,22 @@ def test_zeeman_field_resolves_mu_at_fixed_filling():
     assert abs(r_h['mu']-mu0) > 1e-4                 # this band is not particle-hole symmetric: mu moves
 
 
-def test_soc_triplet_matches_nosoc_triplet_one_orbital():
-    """One orbital (frequency parity exact): a p_x seed must stay in the odd-parity Sz=0 triplet
-    sector of lin_eliash_soc (d_z seed + parity projection) and reproduce lin_eliash, instead of
-    drifting to an even-parity odd-frequency triplet."""
-    md = T.one_orbital_square(Nx=8, Ny=8, Nw=32, temp=0.05, mu=0.2, tx=1.0, ty=0.5)
-    lam_n, lam_s, info = _trs_solvers(md['rvec'], md['ham_r'], 8, 8, 32, 0.05, 0.2, 2.0, 0.0, gs=-1)
-    assert abs(lam_n - lam_s) < 1e-10, (lam_n, lam_s)
-    ch = P.gap_character_nosym(info['delta'], info['kmap'], info['slist'], 8, 8, 1)
-    assert ch['even_freq'] > 0.999 and ch['equal_spin'] < 1e-12
-    d, kmap = info['delta'], info['kmap']
-    flat = {tuple(k): i for i, k in enumerate(kmap)}
-    km = np.array([flat[tuple((-k) % np.array([8, 8, 1]))] for k in kmap])
-    assert np.linalg.norm(d + d[..., km]) < 1e-8*np.linalg.norm(d)        # odd parity
-
-
-def test_multiorbital_triplet_is_exact_eigenpair_nosoc_and_soc():
-    """Two orbitals: lin_eliash and lin_eliash_soc (p_x seed) must both return an exact eigenpair
-    of the full spin-orbital kernel in the Sz=0, odd-parity triplet sector, odd-frequency admixture
-    included, with a Hermitian (TRS-gauge) orbital gap.  Guards the TRIM parity projection of
-    lin_eliash (without it the triplet keeps a spurious component at k=-k and a wrong lambda) and
-    the real-inner-product Arnoldi of both solvers (their kernels fill components by conjugation,
-    so they are only real-linear; a complex Arnoldi gave errors up to 1e-4 in lambda)."""
+def test_multiorbital_triplet_eigenpair_and_soc_branch_tracking():
+    """Check both solvers against the full kernel at zero SOC. For finite SOC, gap_sym=±1
+    must follow the singlet/triplet branch continuously even if an odd-frequency state leads
+    the parity sector. gap_sym=-10 must follow the largest eigenvalue of the entire kernel."""
     N, Nw, temp, mu, U = 4, 4, 0.1, 0.35, 1.0
-    olist, site = P.get_chi_orb_list(2, [2])
-    ol2, site2 = P.spin_double_chiolist(olist, site, 2)
-    klist, kmap, invk = F.gen_irr_k_TRS(N, N, 1)
-    flat = {tuple(k): i for i, k in enumerate(kmap.tolist())}
-    km = np.array([flat[tuple(((-k) % np.array([N, N, 1])).tolist())] for k in kmap])
-    trim = np.all((2*kmap) % np.array([N, N, 1]) == 0, axis=1)
-    for t4, J in ((0.1, 0.3), (0.1, 0.0)):
-        rvec, ham_r = _two_orbital_dxz_dyz(t4=t4)
-        eig, uni = P.get_eigs(klist, ham_r, [], rvec)
-        Gk = F.gen_Green0(eig, uni, mu, temp, Nw)
-        Smat, Cmat = F.gen_SCmatrix(olist, site, U, J)
-        with T.silence():
-            chi, _ = F.get_chi0(Smat, Cmat, Gk, olist, kmap, invk, temp, N, N, 1)
-            d, lam = F.linearized_eliashberg(chi, Gk, uni, P.get_initial_gap(klist, 2, -1), Smat, Cmat, olist,
-                                             np.ones(2), kmap, invk, N, N, 1, temp, -1, eps=1e-12, arnoldi_m=200)
-        A = np.array([(1 if s == 0 else -1)*d[:, :, :, ik - 1].transpose(2, 1, 0) for ik, s, _ in invk])
-        assert np.abs(A[trim]).max() < 1e-12*np.abs(A).max()                 # odd parity at TRIM
-        Ad = np.conj(np.swapaxes(A, 2, 3))
-        assert np.linalg.norm(A - np.vdot(Ad, A)/abs(np.vdot(Ad, A))*Ad) < 1e-12*np.linalg.norm(A)   # Hermitian
-        ham2, _, slist, invs = P.spin_double_model(ham_r, [])
-        eig2, uni2 = P.get_eigs(kmap/np.array([N, N, 1]), ham2, [], rvec)
-        Gk2 = F.gen_Green0(eig2, uni2, mu, temp, Nw)
-        Vmat = F.gen_Vmatrix(ol2, slist, site2, invs, U, J)
-        _, K = _bruteforce_chi0_kernel(Gk2.transpose(3, 2, 1, 0), Vmat.T, ol2, temp, kmap, N, N, (0, 0))
-        X = np.zeros((len(kmap), Nw, 4, 4), complex)
-        X[:, :, :2, 2:] = A
-        X[:, :, 2:, :2] = A                                                   # Sz=0 triplet, d_z
-        x = X.reshape(-1)
-        assert np.linalg.norm(K @ x - lam*x) < 1e-10*np.linalg.norm(K @ x), (t4, J, lam)
-        _, lam_s, info = _trs_solvers(rvec, ham_r, N, N, Nw, temp, mu, U, J, gs=-1, eps=1e-12, m=200)
-        xs = np.asarray(info['delta']).transpose(3, 2, 1, 0).reshape(-1)
-        assert abs(lam_s - lam) < 1e-10, (t4, J, lam_s, lam)
-        assert np.linalg.norm(K @ xs - lam_s*xs) < 1e-10*np.linalg.norm(K @ xs), (t4, J, lam_s)
-
-        def proj(v):                                # Sz=0, spin-swap symmetric, odd parity
-            D = v.reshape(len(kmap), Nw, 4, 4).copy()
-            D[:, :, :2, :2] = 0
-            D[:, :, 2:, 2:] = 0
-            sw = D.copy()
-            sw[:, :, :2, 2:], sw[:, :, 2:, :2] = D[:, :, 2:, :2], D[:, :, :2, 2:]
-            D = 0.5*(D + sw)
-            return (0.5*(D - D[km])).reshape(-1)
-        u, sv, _ = np.linalg.svd(np.array([proj(e) for e in np.eye(K.shape[0])]).T)
-        B = u[:, sv > 0.5]
-        assert abs(lam - np.linalg.eigvals(B.conj().T @ K @ B).real.max()) < 1e-9, (t4, J, lam)
-
-
-def test_soc_branch_tracking_follows_the_nosoc_singlet_and_triplet():
-    """With SOC a parity sector holds both the (pseudospin singlet, even omega) and the
-    (pseudospin triplet, odd omega) pairing, so gap_sym=+-1 must follow the branch of that spin
-    character instead of the largest eigenvalue of the sector: taking the largest made lambda jump
-    at infinitesimal SOC (0.0511 -> 0.1871 for +1, 0.0078 -> 0.1024 for -1) rather than going over
-    to the singlet / triplet of lin_eliash.  Each result must still be an exact eigenpair of the
-    full spin-orbital kernel with the right parity, and gap_sym=-10 still takes the leading state
-    of the whole kernel."""
-    N, Nw, temp, mu, U, J = 4, 4, 0.1, 0.35, 1.0, 0.3
     rvec, ham_r = _two_orbital_dxz_dyz()
     ham0, _, slist, invs = P.spin_double_model(ham_r, [])
-    r0 = [i for i, r in enumerate(rvec) if not r.any()][0]
+    r0 = np.flatnonzero(~rvec.any(axis=1))[0]
     olist, site = P.get_chi_orb_list(2, [2])
     ol2, site2 = P.spin_double_chiolist(olist, site, 2)
-    klist, kmap, invk = F.gen_irr_k_TRS(N, N, 1)
-    Vmat = F.gen_Vmatrix(ol2, slist, site2, invs, U, J)
-    Nkall = len(kmap)
-    flat = {tuple(k): i for i, k in enumerate(kmap.tolist())}
-    km = np.array([flat[tuple(((-k) % np.array([N, N, 1])).tolist())] for k in kmap])
+    grid = klist, kmap, invk = F.gen_irr_k_TRS(N, N, 1)
+    km = _minus_k(kmap, N)
+    trim = np.all((2*kmap) % [N, N, 1] == 0, axis=1)
+    B = _triplet_basis(km, Nw)
+    eig, uni = P.get_eigs(klist, ham_r, [], rvec)
+    Gk = F.gen_Green0(eig, uni, mu, temp, Nw)
 
     def singlet_weight(X):
         ud, du = X[:, :, :2, 2:], X[:, :, 2:, :2]
@@ -351,35 +425,39 @@ def test_soc_branch_tracking_follows_the_nosoc_singlet_and_triplet():
     lam = {}
     for lso in (0.0, 1e-8, 0.2):
         ham2 = ham0.copy()
-        ham2[r0] = ham2[r0] + 0.5*lso*np.kron(np.diag([1, -1]), np.array([[0, -1j], [1j, 0]]))
-        eig, uni = P.get_eigs(klist, ham2, [], rvec)
-        Gk = F.gen_Green0(eig, uni, mu, temp, Nw)
+        ham2[r0] += 0.5*lso*np.kron(_SZ, _SY)
+        eig2, uni2 = P.get_eigs(klist, ham2, [], rvec)
+        Gk2 = F.gen_Green0(eig2, uni2, mu, temp, Nw)
         ef, uf = P.get_eigs(kmap/np.array([N, N, 1]), ham2, [], rvec)
         Gf = F.gen_Green0(ef, uf, mu, temp, Nw)
-        _, K = _bruteforce_chi0_kernel(Gf.transpose(3, 2, 1, 0), Vmat.T, ol2, temp, kmap, N, N, (0, 0))
-        for gs in (1, -1, -10):
-            with T.silence():
-                chis, sg, sg2, isc = F.get_chi0_soc(Vmat, Gk, ol2, slist, kmap, invk, invs, temp, N, N, 1)
-                d, lm = F.linearized_eliashberg_soc(chis, Gk, uni, P.get_initial_gap(klist, 4, 1 if gs > 0 else -1),
-                                                    Vmat, sg, sg2, np.ones(4), slist, ol2, kmap, invk, invs, isc,
-                                                    N, N, 1, temp, gs, eps=1e-12, arnoldi_m=200)
-            lam[lso, gs] = lm
-            x = np.asarray(d).transpose(3, 2, 1, 0).reshape(-1)
-            assert np.linalg.norm(K @ x - lm*x) < 1e-10*np.linalg.norm(K @ x), (lso, gs)   # exact eigenpair
-            X = x.reshape(Nkall, Nw, 4, 4)
-            if gs == -10:
-                assert abs(lm - np.linalg.eigvals(K).real.max()) < 1e-9, (lso, lm)
-            else:
-                p = 1 if gs > 0 else -1
-                assert np.linalg.norm(X - p*X[km]) < 1e-12*np.linalg.norm(X), (lso, gs)    # parity
-                w = singlet_weight(X)                                                      # spin character
-                assert (w > 0.5) == (gs > 0), (lso, gs, w)
+        # J=0 is an additional triplet regression at zero SOC only.
+        for J in ((0.0, 0.3) if lso == 0 else (0.3,)):
+            Vmat = F.gen_Vmatrix(ol2, slist, site2, invs, U, J)
+            _, K = _bruteforce_chi0_kernel(Gf.transpose(3, 2, 1, 0), Vmat.T, ol2, temp, kmap, N, N, (0, 0))
+            branches = (-1,) if J == 0 else (1, -1, -10)
+            soc = _soc_pairs(grid, N, temp, Gk2, uni2, ol2, slist, invs, Vmat, branches, eps=1e-12, m=200)
+            if lso == 0:
+                S, C = F.gen_SCmatrix(olist, site, U, J)
+                normal = _nosoc_pairs(grid, N, temp, Gk, uni, olist, S, C, (-1,) if J == 0 else (1, -1),
+                                      eps=1e-12, m=200)
+                _check_triplet(normal[-1], K, B, invk, trim, J)
+                for gs, (_, ln) in normal.items():
+                    assert abs(soc[gs][1] - ln) < (1e-10 if gs == -1 else 1e-9), (J, gs, soc[gs][1], ln)
+            for gs, (d, lm) in soc.items():
+                X = d.transpose(3, 2, 1, 0)
+                x = X.reshape(-1)
+                kx = K @ x
+                assert np.linalg.norm(kx - lm*x) < 1e-10*np.linalg.norm(kx), (J, lso, gs)
+                if gs == -10:
+                    assert abs(lm - np.linalg.eigvals(K).real.max()) < 1e-9, (lso, lm)
+                else:
+                    assert np.linalg.norm(X - gs*X[km]) < 1e-12*np.linalg.norm(X), (J, lso, gs)
+                    w = singlet_weight(X)
+                    assert (w > 0.5) == (gs > 0), (J, lso, gs, w)
+                    if J == 0.3:
+                        lam[lso, gs] = lm
     for gs in (1, -1):
         assert abs(lam[0.0, gs] - lam[1e-8, gs]) < 1e-7, (gs, lam[0.0, gs], lam[1e-8, gs])  # continuous
-    # and the SOC-free limit is the singlet / triplet of lin_eliash itself
-    for gs in (1, -1):
-        lam_n, _, _ = _trs_solvers(rvec, ham_r, N, N, Nw, temp, mu, U, J, gs=gs, eps=1e-12, m=200)
-        assert abs(lam[0.0, gs] - lam_n) < 1e-9, (gs, lam[0.0, gs], lam_n)
 
 
 def test_soc_band_gap_is_gauge_covariant_with_physical_parity():
@@ -387,23 +465,27 @@ def test_soc_band_gap_is_gauge_covariant_with_physical_parity():
     band pairs, for singlets and triplets; the band gap is even (singlet) / odd (triplet) in k."""
     rvec, ham_r = _two_orbital_dxz_dyz()
     rng = np.random.default_rng(1)
-    for gs, parity in ((1, 1.0), (-1, -1.0)):
-        _, _, info = _trs_solvers(rvec, ham_r, 8, 8, 32, 0.03, 0.35, 1.0, 0.3, gs=gs)
-        uni = info['uni']
+    N = 8
+    grid = klist, kmap, invk = F.gen_irr_k_TRS(N, N, 1)
+    km = _minus_k(kmap, N)
+    ham2, _, slist, invs = P.spin_double_model(ham_r, [])
+    ol2, site2 = P.spin_double_chiolist(*P.get_chi_orb_list(2, [2]), 2)
+    eig, uni = P.get_eigs(klist, ham2, [], rvec)
+    Gk = F.gen_Green0(eig, uni, 0.35, 0.03, 32)
+    Vmat = F.gen_Vmatrix(ol2, slist, site2, invs, 1.0, 0.3)
+    soc = _soc_pairs(grid, N, 0.03, Gk, uni, ol2, slist, invs, Vmat, (1, -1))
+    for gs, (delta, _) in soc.items():
         uni_b = uni.copy()
         for k in range(len(uni)):
             for j in range(0, uni.shape[1], 2):               # rows of uni[k] are the eigenvectors
                 q, _ = np.linalg.qr(rng.standard_normal((2, 2)) + 1j*rng.standard_normal((2, 2)))
                 uni_b[k][j:j+2, :] = q.T @ uni[k][j:j+2, :]
-        bA = F.conv_delta_orb_to_band_soc(info['delta'], uni, info['invk'], info['invs'], info['slist'], gs)
-        bB = F.conv_delta_orb_to_band_soc(info['delta'], uni_b, info['invk'], info['invs'], info['slist'], gs)
+        bA = F.conv_delta_orb_to_band_soc(delta, uni, invk, invs, slist, gs)
+        bB = F.conv_delta_orb_to_band_soc(delta, uni_b, invk, invs, slist, gs)
         dA = np.array([bA[n, n] for n in range(len(bA))])
         dB = np.array([bB[n, n] for n in range(len(bB))])
         assert np.abs(np.abs(dA) - np.abs(dB)).max() < 1e-12 * max(1.0, np.abs(dA).max()) + 1e-14
-        kmap = info['kmap']
-        flat = {tuple(k): i for i, k in enumerate(kmap)}
-        km = np.array([flat[tuple((-k) % np.array([8, 8, 1]))] for k in kmap])
-        assert np.linalg.norm(dA - parity*dA[:, km]) < 1e-10*np.linalg.norm(dA)
+        assert np.linalg.norm(dA - gs*dA[:, km]) < 1e-10*np.linalg.norm(dA)
 
 
 def test_fflo_pair_momentum_obeys_gauge_shift():
@@ -413,14 +495,14 @@ def test_fflo_pair_momentum_obeys_gauge_shift():
     kmap, klist = _full_mesh(Nx, Ny)
     slist, invs, olist, site, Vmat = _spin_half(U)
     A = (1, 2)
-    G = {}
+    inputs = {}
     for lab, shift in (('H', (0.0, 0.0)), ('HA', (A[0]/Nx, A[1]/Ny))):
         eig, uni = F.get_eig(_rashba_zeeman_hk(klist, tp=-0.25, alpha=0.3, h=(0, 0, 0.1), shift=shift))
-        G[lab] = F.gen_Green0(eig, uni, mu, temp, Nw)
+        g = F.gen_Green0(eig, uni, mu, temp, Nw)
+        inputs[lab] = _nosym_inputs(g, olist, Vmat, kmap, Nx, Ny, temp, slist)
     for Q in ((0, 0), (1, 1)):
-        la = _nosym_lambda(G['HA'], olist, Vmat, kmap, Nx, Ny, temp, slist, iQ=(*Q, 0), m=80)
-        lb = _nosym_lambda(G['H'], olist, Vmat, kmap, Nx, Ny, temp, slist,
-                           iQ=(Q[0] + 2*A[0], Q[1] + 2*A[1], 0), m=80)
+        la = _nosym_lambda(inputs['HA'], iQ=(*Q, 0), m=80)
+        lb = _nosym_lambda(inputs['H'], iQ=(Q[0] + 2*A[0], Q[1] + 2*A[1], 0), m=80)
         assert abs(la - lb) < 1e-9, (Q, la, lb)
 
 
@@ -442,7 +524,11 @@ def test_calc_lin_eliash_nosym_zeeman_spin_rotation_and_pauli_suppression(tmp_pa
                 lam[lab] = r['best_lambda']
                 assert r['character']['even_freq'] > 0.99
         assert os.path.exists('lambda_Q.dat') and os.path.exists('gap_nosym.npz')
-        assert len(np.loadtxt('lambda_Q.dat')) == 2
+        table = np.loadtxt('lambda_Q.dat')
+        np.testing.assert_array_equal(table[:, :3], [[0, 0, 0], [1, 0, 0]])
+        with np.load('gap_nosym.npz') as saved:
+            np.testing.assert_array_equal(saved['iQ'], table[np.argmax(table[:, -1]), :3])
+        assert abs(table[:, -1].max() - lam['z']) < 1e-8
     finally:
         os.chdir(cwd)
     assert abs(lam['x'] - lam['z']) < 1e-9, lam

@@ -30,28 +30,12 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import libs.flibs as F
+import _tools as T
 
 
 # --------------------------------------------------------------------------- #
 #  helpers
 # --------------------------------------------------------------------------- #
-def _band_diagonal_model(Nk, Norb, seed=0, Ewidth=0.6):
-    """A random band-diagonal model: eigenvalues + real band-diagonal velocity.
-
-    Returns eig [Nk,Norb], the Kubo velocity vk [Nk,Norb,Norb,3] (purely diagonal,
-    so no interband channel) and the Boltzmann velocity veloc [Nk,Norb,3] holding
-    the same diagonal entries.
-    """
-    rng = np.random.default_rng(seed)
-    eig = np.sort(rng.uniform(-Ewidth, Ewidth, size=(Nk, Norb)), axis=1).astype(np.float64)
-    vdiag = rng.standard_normal((Nk, Norb, 3))            # real band-diagonal v
-    vk = np.zeros((Nk, Norb, Norb, 3), dtype=np.complex128)
-    for n in range(Norb):
-        vk[:, n, n, :] = vdiag[:, n, :]
-    veloc = np.ascontiguousarray(vdiag, dtype=np.float64)
-    return eig, vk, veloc
-
-
 def _kubo_reference(eig, vk, ff, mu, w, idelta, temp):
     """Pure-Python mirror of calc_lij, with the symmetrized heat-current vertex
     ebar = (e_l+e_m)/2 - mu.  Index map (C-order python <-> column-major fortran):
@@ -97,7 +81,7 @@ def test_kubo_kernels():
     # Boltzmann K_n band by band when tau = 1/delta (constant) and the k-weight is uniform 1/Nk.
     Nk, Norb = 48, 3
     temp, mu, delta = 0.03, -0.02, 1.0e-3
-    eig, vk, veloc = _band_diagonal_model(Nk, Norb, seed=2)
+    eig, vk, veloc = T.band_diagonal_model(Nk, Norb, seed=2)
     ff = F.get_ffermi(eig, mu, temp)
 
     L11, L12, L22 = F.calc_Lij(eig, vk, ff, mu, 0.0, delta, temp)
@@ -117,7 +101,7 @@ def test_kubo_kernels():
     # chemical potential (calc_mu), which are all normalized by sum(kweight), not by Nk.
     Nk, Norb = 32, 2
     temp, mu, delta = 0.02, 0.0, 2.0e-3
-    eig, vk, _ = _band_diagonal_model(Nk, Norb, seed=5)
+    eig, vk, _ = T.band_diagonal_model(Nk, Norb, seed=5)
     ff = F.get_ffermi(eig, mu, temp)
     eig2, vk2, ff2 = (np.ascontiguousarray(np.concatenate([x, x])) for x in (eig, vk, ff))
     w2 = np.full(2*Nk, 0.5)
@@ -142,7 +126,7 @@ def test_kubo_kernels():
     # each frequency on the mesh.
     Nk, Norb = 32, 2
     temp, mu, delta = 0.02, 0.0, 2.0e-3
-    eig, vk, _ = _band_diagonal_model(Nk, Norb, seed=3)
+    eig, vk, _ = T.band_diagonal_model(Nk, Norb, seed=3)
     ff = F.get_ffermi(eig, mu, temp)
     wl = np.linspace(0.0, 0.4, 6)
 
@@ -154,6 +138,30 @@ def test_kubo_kernels():
         assert np.allclose(c, L22w[iw], atol=1e-10)
 
 
+def test_fermi_sum_and_chemical_potential():
+    """Check the blocked sum and the Brent root against the full occupation array."""
+    import scipy.optimize as scopt
+    import libs.plibs as P
+    rng = np.random.default_rng(82614)
+    eig = rng.normal(size=(4099, 3))  # multiple blocks and a partial last block
+    temp, fill = 0.017, 1.3
+    for w in (None, np.ones(len(eig)), rng.uniform(0.1, 1.0, 2*len(eig))[::2]):
+        def count(mu):
+            occ = F.get_ffermi(eig, mu, temp)
+            return occ.sum() if w is None else (w*occ.sum(axis=1)).sum()
+
+        target = fill*(len(eig) if w is None else w.sum())
+        ref = scopt.brentq(lambda mu: target-count(mu), eig.min()-40*temp, eig.max()+40*temp)
+        np.testing.assert_allclose(F.sum_fermi(eig, ref, temp, w), count(ref), rtol=1e-13)
+        np.testing.assert_allclose(P.calc_mu(eig, len(eig), fill, temp, w), ref, atol=1e-12, rtol=0.)
+        assert P.calc_mu(eig, len(eig), 0., temp, w) == eig.min()-40*temp
+        assert P.calc_mu(eig, len(eig), 3., temp, w) == eig.max()+40*temp
+    with np.testing.assert_raises(ValueError):
+        F.sum_fermi(eig, 0., temp, np.ones(len(eig)-1))
+    with np.testing.assert_raises(ValueError):
+        P.calc_mu(eig, len(eig), fill, temp, np.ones((len(eig), 1)))
+
+
 def test_chemical_potential_outside_flat_band():
     import libs.plibs as P
     eig = np.zeros((4, 1))
@@ -162,6 +170,8 @@ def test_chemical_potential_outside_flat_band():
         expected = temp*np.log(fill/(1.0-fill))
         mu = P.calc_mu(eig, len(eig), fill, temp)
         assert abs(mu-expected) < 1e-11
+        weights = np.array([0.1, 0.3, 0.25, 0.35])
+        assert abs(P.calc_mu(eig, len(eig), fill, temp, weights)-expected) < 1e-11
         assert abs(F.get_ffermi(eig, mu, temp).mean()-fill) < 1e-12
         assert abs(P.calc_mu_imp(eig.ravel(), len(eig), fill, temp)-expected) < 1e-11
     with np.testing.assert_raises(ValueError):
@@ -294,7 +304,7 @@ def test_tdf_energy_integral_reproduces_calc_kn():
     no hidden 1/Nk), independently of Nk.  calc_tdf used to divide by Nk a second
     time, so the tdf route under-counted sigma by exactly a factor Nk."""
     for Nk in (64, 256):
-        eig, vk, veloc = _band_diagonal_model(Nk, 1, seed=5, Ewidth=1.0)
+        eig, vk, veloc = T.band_diagonal_model(Nk, 1, seed=5, Ewidth=1.0)
         kweight = np.ones(Nk, dtype=np.float64)
         tau = np.ones_like(eig)
         temp, mu = 0.15, 0.0
@@ -559,7 +569,7 @@ def test_luttinger_volume():
 
 def test_calc_k0_band_sums_to_calc_Kn():
     """The two-fluid decomposition must be a decomposition, not a reformulation."""
-    eig, vk, veloc = _band_diagonal_model(Nk=200, Norb=4, seed=7)
+    eig, vk, veloc = T.band_diagonal_model(Nk=200, Norb=4, seed=7)
     kw = np.ones(len(eig))
     tau = np.abs(np.random.default_rng(1).standard_normal(eig.shape)) + 0.5
     K0, _, _ = F.calc_Kn(eig, veloc, kw, 0.02, 0.0, tau)
@@ -996,5 +1006,4 @@ def test_combined_hall_transport():
 #  standalone runner (no pytest required)
 # --------------------------------------------------------------------------- #
 if __name__ == '__main__':
-    import _tools
-    sys.exit(_tools.run_standalone(globals()))
+    sys.exit(T.run_standalone(globals()))

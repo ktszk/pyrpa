@@ -5,7 +5,8 @@ import libs.flibs._loader as _loader
 # Public API of this submodule; keeps `from ._x import *` in __init__.py from
 # re-exporting numpy, scipy, ctypes and the sibling packages imported above.
 __all__ = [
-    'omp_params', 'gen_ham', 'gen_ham_overlap', 'get_eig', 'get_ffermi', 'get_vlm0', 'get_vk', 'get_vnm', 'get_vnmk', 'get_veloc',
+    'omp_params', 'gen_ham', 'gen_ham_overlap', 'get_eig', 'get_ffermi', 'sum_fermi',
+    'get_vlm0', 'get_vk', 'get_vnm', 'get_vnmk', 'get_veloc',
     'get_imass0', 'get_imassk', 'get_mass', 'get_qshift', 'get_iqshift', 'gen_irr_k_TRS', 'gen_kpoint_weight',
     'mkBdGhamk', 'get_plist'
 ]
@@ -47,6 +48,14 @@ _loader._lib.get_ffermi.argtypes = [
     ctypes.POINTER(ctypes.c_int64), ctypes.POINTER(ctypes.c_int64)         # Nk, Norb
 ]
 _loader._lib.get_ffermi.restype = None
+_loader._lib.sum_fermi.argtypes = [
+    ctypes.POINTER(ctypes.c_double),  # total (out)
+    _loader.c_array(np.float64),      # eig
+    _loader.c_array(np.float64),      # kweight
+    ctypes.POINTER(ctypes.c_double), ctypes.POINTER(ctypes.c_double), ctypes.POINTER(ctypes.c_double),  # mu, temp, offset
+    ctypes.POINTER(ctypes.c_int64), ctypes.POINTER(ctypes.c_int64), ctypes.POINTER(ctypes.c_int64)  # Nk, Norb, Nweight
+]
+_loader._lib.sum_fermi.restype = None
 _loader._lib.get_vlm0.argtypes = [
     _loader.c_array(np.complex128),          # vk (out)
     _loader.c_array(np.float64),             # klist
@@ -258,6 +267,28 @@ def get_ffermi(eig: np.ndarray, mu: float, temp: float) -> np.ndarray:
     _loader._lib.get_ffermi(ffermi, eig, _loader.dbl(mu), _loader.dbl(temp),
                             _loader.i64(Nk), _loader.i64(Norb))
     return ffermi
+
+
+def sum_fermi(eig: np.ndarray, mu: float, temp: float, kweight: np.ndarray | None = None,
+              offset: float = 0.0) -> float:
+    """
+    @brief Sum Fermi-Dirac occupations over bands and k-points.
+    @param     eig: Eigenvalues [Nk, Norb] in eV
+    @param      mu: Chemical potential in eV
+    @param    temp: Temperature in eV
+    @param kweight: Optional k-point weights [Nk] (default one per point)
+    @param  offset: Reference filling subtracted at each k-point
+    @return  total: Weighted sum of sum_n f(e_nk) - offset
+    """
+    eig = np.ascontiguousarray(eig, dtype=np.float64)
+    Nk, Norb = eig.shape
+    w = np.empty(0) if kweight is None else np.ascontiguousarray(kweight, dtype=np.float64)
+    if kweight is not None and w.shape != (Nk,):
+        raise ValueError('sum_fermi: kweight must have one entry per k-point')
+    total = ctypes.c_double()
+    _loader._lib.sum_fermi(ctypes.byref(total), eig, w, _loader.dbl(mu), _loader.dbl(temp), _loader.dbl(offset),
+                           _loader.i64(Nk), _loader.i64(Norb), _loader.i64(len(w)))
+    return total.value
 
 
 def get_vlm0(klist: np.ndarray, ham_r: np.ndarray, rvec: np.ndarray) -> np.ndarray:

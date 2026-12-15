@@ -66,30 +66,7 @@ def _capture_fortran_stdout(sink):
 
 def _tiny_one_orbital_model(Nx=2, Ny=2, Nz=1, Nw=4, temp=0.1):
     """Small one-orbital tight-binding model for RPA/FLEX smoke tests."""
-    rvec = np.array(
-        [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]],
-        dtype=np.float64,
-    )
-    ham_r = np.array(
-        [[[0.0]], [[-1.0]], [[-1.0]], [[-0.5]], [[-0.5]]],
-        dtype=np.complex128,
-    )
-    klist, kmap, invk = F.gen_irr_k_TRS(Nx, Ny, Nz)
-    hamk = F.gen_ham(klist, ham_r, rvec)
-    eig, uni = F.get_eig(hamk)
-    Gk = F.gen_Green0(eig, uni, mu=0.0, temp=temp, Nw=Nw)
-    olist, site = P.get_chi_orb_list(1, [1])
-    Smat, Cmat = F.gen_SCmatrix(olist, site, U=0.0, J=0.0)
-    plist = np.array([1.0], dtype=np.float64)
-    return dict(
-        Nx=Nx, Ny=Ny, Nz=Nz, Nw=Nw, temp=temp, rvec=rvec, ham_r=ham_r,
-        klist=klist, kmap=kmap, invk=invk, hamk=hamk, eig=eig, uni=uni,
-        Gk=Gk, olist=olist, site=site, Smat=Smat, Cmat=Cmat, plist=plist,
-    )
-
-
-def _silence_stdout():
-    return contextlib.redirect_stdout(io.StringIO())
+    return T.one_orbital_square(Nx=Nx, Ny=Ny, Nz=Nz, Nw=Nw, temp=temp)
 
 
 # --------------------------------------------------------------------------- #
@@ -150,7 +127,6 @@ def test_interaction_vertex_reference_values():
     assert np.allclose(Cmat, expected_c)
 
     # Lock the orbital-dependent U/J vertex convention used by the Fortran wrapper.
-    olist, site = P.get_chi_orb_list(2, [2])
     Umat = np.full((2, 2), 1.0, dtype=np.float64)
     Jmat = np.full((2, 2), 0.2, dtype=np.float64)
     Smat_orb, Cmat_orb = F.gen_SCmatrix_orb(olist, site, Umat, Jmat)
@@ -317,7 +293,8 @@ def _soc_model(Nx=8, Ny=8, Nz=1, Nw=8, temp=0.05, U=0.8, J=0.1):
     root = pathlib.Path(__file__).resolve().parent.parent
     rvec, ham_r, Norb, _ = P.import_hoppings(str(root / 'inputs' / 'square_2orb_soc.hop'), 1)
     klist, kmap, invk = F.gen_irr_k_TRS(Nx, Ny, Nz)
-    eig, uni = F.get_eig(F.gen_ham(klist, ham_r, rvec))
+    hamk = F.gen_ham(klist, ham_r, rvec)
+    eig, uni = F.get_eig(hamk)
     mu = P.calc_mu(eig, len(klist), fill=Norb/2.0, temp=temp)
     Gk = F.gen_Green0(eig, uni, mu=mu, temp=temp, Nw=Nw)
     slist = np.ones(Norb, dtype=np.int64)
@@ -326,7 +303,7 @@ def _soc_model(Nx=8, Ny=8, Nz=1, Nw=8, temp=0.05, U=0.8, J=0.1):
     olist, site = P.get_chi_orb_list(Norb, [Norb])
     Vmat = F.gen_Vmatrix(olist, slist, site, invs, U=U, J=J)
     return dict(rvec=rvec, ham_r=ham_r, Norb=Norb, klist=klist, kmap=kmap, invk=invk,
-                eig=eig, uni=uni, Gk=Gk, slist=slist, invs=invs, olist=olist, site=site,
+                hamk=hamk, eig=eig, uni=uni, Gk=Gk, slist=slist, invs=invs, olist=olist, site=site,
                 Vmat=Vmat, plist=F.get_plist(rvec, ham_r),
                 Nx=Nx, Ny=Ny, Nz=Nz, Nw=Nw, temp=temp)
 
@@ -339,9 +316,8 @@ def test_linearized_eliashberg_arnoldi_converges_independently_of_krylov_size():
     seeded symmetry for any Krylov dimension: it restarts (Krylov-Schur) until the Ritz
     residual is below eps.  A single fixed m=10 space used to leave lambda off by ~1% here,
     and the unconverged value even changed with the OpenMP thread count."""
-    import _tools as T
     st = T.two_orbital_square(Nx=12, Ny=12, Nw=64, temp=0.05, mu=-0.5, U=1.2, J=0.15)
-    with _silence_stdout():
+    with T.silence():
         chi0, _ = F.get_chi0(st['Smat'], st['Cmat'], st['Gk'], st['olist'], st['kmap'], st['invk'],
                              st['temp'], st['Nx'], st['Ny'], st['Nz'])
         init = P.get_initial_gap(st['klist'], 2, 1)
@@ -356,27 +332,25 @@ def test_linearized_eliashberg_arnoldi_converges_independently_of_krylov_size():
     assert np.allclose(lams, lams[-1], rtol=1e-6), lams
 
 
-def _c4_square(ty, N=16, temp=0.05, mu=-0.4, U=1.6, g2=0.1, w0=0.1, Nw=64, op='c4'):
+def _c4_square(ty, N=16, temp=0.05, mu=-0.4, U=1.6, g2=0.1, w0=0.1, Nw=64):
     """One-band square lattice (t_x = 1, t_y = ty) with Hubbard U (spin fluctuations: d-wave)
     plus a k-independent phonon-like attraction (s-wave), tuned so that both channels are
     positive and close; ty != 1 breaks C4 and mixes them."""
-    rvec = np.array([[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]], dtype=np.float64)
-    ham_r = np.zeros((5, 1, 1), dtype=np.complex128)
-    ham_r[1:3, 0, 0], ham_r[3:5, 0, 0] = -1.0, -ty
-    klist, kmap, invk = F.gen_irr_k_TRS(N, N, 1)
-    eig, uni = F.get_eig(F.gen_ham(klist, ham_r, rvec))
-    Gk = F.gen_Green0(eig, uni, mu=mu, temp=temp, Nw=Nw)
-    olist, site = P.get_chi_orb_list(1, [1])
-    Smat, Cmat = F.gen_SCmatrix(olist, site, U=U, J=0.0)
+    st = T.one_orbital_square(Nx=N, Ny=N, Nw=Nw, temp=temp, mu=mu, ty=ty, U=U)
+    klist, kmap, invk = st['klist'], st['kmap'], st['invk']
+    Gk, Smat, Cmat, olist = st['Gk'], st['Smat'], st['Cmat'], st['olist']
     vj = P.boson_frequencies(temp, Nw)
     vph = (-g2*2*w0/(vj**2+w0**2))[None, None, :]
-    c4 = P.c4_kmap(kmap, N, N, 1, np.eye(3), op=op)
+    maps = {op: P.c4_kmap(kmap, N, N, 1, np.eye(3), op=op) for op in ('c4', 'mx')}
+    with T.silence():
+        chi, _ = F.get_chi0(Smat, Cmat, Gk, olist, kmap, invk, temp, N, N, 1)
 
-    def solve(seed, parity):
-        with _silence_stdout():
-            chi, _ = F.get_chi0(Smat, Cmat, Gk, olist, kmap, invk, temp, N, N, 1)
-            d, lam = F.linearized_eliashberg(chi, Gk, uni, P.get_initial_gap(klist, 1, seed), Smat, Cmat, olist,
-                                             np.ones(1), kmap, invk, N, N, 1, temp, seed, eps=1e-10, vph=vph,
+    def solve(seed, parity, op='c4'):
+        c4 = maps[op]
+        with T.silence():
+            init = P.get_initial_gap(klist, 1, seed)
+            d, lam = F.linearized_eliashberg(chi.copy(), Gk, st['uni'], init, Smat, Cmat, olist, st['plist'],
+                                             kmap, invk, N, N, 1, temp, seed, eps=1e-10, vph=vph,
                                              c4_map=(c4 if parity else None), c4_parity=parity)
         t = d[0, 0, 0, :][invk[:, 0]-1]                # Tr Delta(k, iw_0) on the full mesh
         even, odd = np.sum(np.abs(t+t[c4])**2), np.sum(np.abs(t-t[c4])**2)
@@ -390,10 +364,10 @@ def test_eliashberg_branch_selection(tmp_path):
     # C4 broken (t_y = 1.03) the two channels are one representation, so the plain solver returns
     # whichever is larger, from any seed; the branch test returns the other one on request.  In the
     # exactly symmetric model (t_y = 1) it reproduces the channel the seed already lives in.
-    solve = _c4_square(1.03)
-    l0, e0 = solve(0, 0)                              # leading: the s-like (C4-even) solution
-    lp, ep = solve(0, +1)
-    lm, em = solve(0, -1)
+    rectangular = _c4_square(1.03)
+    l0, e0 = rectangular(0, 0)                              # leading: the s-like (C4-even) solution
+    lp, ep = rectangular(0, +1)
+    lm, em = rectangular(0, -1)
     assert e0 > 0.8 and abs(lp-l0) < 1e-8*l0 and ep > 0.8
     assert 0 < lm < l0 - 1e-3 and em < 0.5            # the d-like branch, below the leading one
     solve = _c4_square(1.0)
@@ -405,9 +379,8 @@ def test_eliashberg_branch_selection(tmp_path):
     # op='mx' (k_x -> -k_x) instead of C4: B2g/A2g are odd, A1g/B1g even.  The rectangular model
     # (t_y = 1.03) keeps that mirror exactly, so a dxy seed with parity -1 returns a pure mirror-odd
     # solution below the leading (mirror-even) one, which the plain solver returns from that seed.
-    solve = _c4_square(1.03, op='mx')
-    l0, e0 = solve(3, 0)
-    lm, em = solve(3, -1)
+    l0, e0 = rectangular(3, 0, op='mx')
+    lm, em = rectangular(3, -1, op='mx')
     assert e0 > 1-1e-8 and 0 < lm < l0 - 1e-3 and em < 1e-8
 
     # A mixed px + py seed reaches both mirror branches of the rectangular model.
@@ -415,8 +388,7 @@ def test_eliashberg_branch_selection(tmp_path):
     from libs.plibs import _response
 
     n, nw, temp = 16, 32, 0.05
-    st = _tiny_one_orbital_model(Nx=n, Ny=n, Nw=nw, temp=temp)
-    st['ham_r'][3:, 0, 0] = -1.03
+    st = T.one_orbital_square(Nx=n, Ny=n, Nw=nw, temp=temp, ty=1.03)
     k = st['klist']
     seed = (np.sin(2*np.pi*k[:, 0]) + np.sin(2*np.pi*k[:, 1]))[None, :]
     mirror = P.c4_kmap(st['kmap'], n, n, 1, np.eye(3), op='mx')
@@ -462,12 +434,11 @@ def test_nonlinear_eliashberg_kernel():
     # At U = 0 one iteration leaves Delta = 0.7 Delta_seed (linear mixing pp=0.3 of Delta_new = 0) and rebuilds G from
     # it: the SC normal Green's function must be the Nambu one, G = -(iw + xi)/(w^2 + xi^2 + |Delta|^2), also for
     # |Delta| >> pi T (where the former G = G0(1 + Delta F^+) sub-iteration with the previous F was off).
-    import _tools as T
     st = T.one_orbital_square(Nx=8, Ny=8, Nw=16, temp=0.01, mu=-0.3)
     d0 = 0.2
     Gk = np.ascontiguousarray(st['Gk'].copy())
     delta0 = np.full((1, 1, st['Nw'], len(st['klist'])), d0, dtype=np.complex128)
-    with _silence_stdout():
+    with T.silence():
         F.nonlinear_eliashberg(delta0, Gk, st['hamk'], st['Smat'], st['Cmat'], st['olist'], st['plist'],
                                st['kmap'], st['invk'], mu=st['mu'], temp=st['temp'], gap_sym=0,
                                Nx=8, Ny=8, Nz=1, sw_sigma=False, sw_Vconst=True, eps=1e-14, itemax=1,
@@ -480,12 +451,11 @@ def test_nonlinear_eliashberg_kernel():
 
     # A NaN entering the loop (here one element of G) must stop it as diverged and raise, not run to itemax or pass
     # as converged: maxval skips NaN elements, so the residual alone does not see it.
-    import _tools as T
     st = T.one_orbital_square(Nx=8, Ny=8, Nw=16, temp=0.05, mu=-0.3, U=1.0)
     Gk = np.ascontiguousarray(st['Gk'].copy())
     Gk[0, 0, 0, 3] = np.nan
     delta0 = np.full((1, 1, st['Nw'], len(st['klist'])), 0.05, dtype=np.complex128)
-    with _silence_stdout():
+    with T.silence():
         T.assert_raises(RuntimeError, F.nonlinear_eliashberg, delta0, Gk, st['hamk'], st['Smat'], st['Cmat'],
                         st['olist'], st['plist'], st['kmap'], st['invk'], mu=st['mu'], temp=st['temp'], gap_sym=0,
                         Nx=8, Ny=8, Nz=1, sw_sigma=False, sw_Vconst=True, eps=1e-14, itemax=5, m_diis=1,
@@ -502,7 +472,7 @@ def test_output_gap_function_writes_expected_one_orbital_file(tmp_path):
     old = os.getcwd()
     os.chdir(tmp_path)
     try:
-        with _silence_stdout():
+        with T.silence():
             ret = P.output_gap_function(
                 st['invk'], st['kmap'], gap, st['uni'], st['plist'], gap_sym=0, Nx=st['Nx'], sw_orb=False
             )
@@ -519,63 +489,29 @@ def test_output_gap_function_writes_expected_one_orbital_file(tmp_path):
 # --------------------------------------------------------------------------- #
 #  tail-corrected chi0 (get_chi0_tail / chi0_tail_impl)
 # --------------------------------------------------------------------------- #
-def _lindhard_setup(Nx=8, Ny=8, temp=0.04, mu=0.3):
-    """One-orbital model + exact Matsubara Lindhard chi0 on all irreducible q."""
-    rvec = np.array([[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]], dtype=np.float64)
-    ham_r = np.array([[[0.0]], [[-1.0]], [[-1.0]], [[-0.5]], [[-0.5]]], dtype=np.complex128)
-    klist, kmap, invk = F.gen_irr_k_TRS(Nx, Ny, 1)
-    hamk = F.gen_ham(klist, ham_r, rvec)
-    eig, uni = F.get_eig(hamk)
-    olist, site = P.get_chi_orb_list(1, [1])
-    Smat, Cmat = F.gen_SCmatrix(olist, site, U=1.0, J=0.0)
-    ix, iy = np.meshgrid(np.arange(Nx), np.arange(Ny), indexing='ij')
-    kf = np.stack([ix.ravel()/Nx, iy.ravel()/Ny, np.zeros(Nx*Ny)], axis=1)
-    epsg = F.gen_ham(kf, ham_r, rvec)[:, 0, 0].real.reshape(Nx, Ny)
-    beta = 1.0/temp
-    x = beta*(epsg-mu)
-    fg = np.where(x > 0, np.exp(-x)/(1+np.exp(-x)), 1/(1+np.exp(x)))
-
-    def chi_exact(mlist):
-        out = np.zeros((len(klist), len(mlist)), dtype=complex)
-        for iq, q in enumerate(klist):
-            iqx = int(round(q[0]*Nx)) % Nx
-            iqy = int(round(q[1]*Ny)) % Ny
-            eq = np.roll(np.roll(epsg, -iqx, axis=0), -iqy, axis=1)
-            fq = np.roll(np.roll(fg, -iqx, axis=0), -iqy, axis=1)
-            for jm, m in enumerate(mlist):
-                de = 2j*np.pi*m*temp + epsg - eq
-                deg = (m == 0) & (np.abs(epsg-eq) < 1e-9)
-                safe = np.where(np.abs(de) < 1e-30, 1.0, de)
-                out[iq, jm] = np.where(deg, fg*(1-fg)/temp, (fq-fg)/safe).mean()
-        return out
-
-    def G0(Nw):
-        wl = (2*np.arange(Nw)+1)*np.pi*temp
-        G = 1.0/((mu+1j*wl)[None, :] - eig[:, 0][:, None])
-        return np.ascontiguousarray(G.T[None, None, :, :])
-
-    return dict(Nx=Nx, Ny=Ny, temp=temp, mu=mu, klist=klist, kmap=kmap, invk=invk,
-                hamk=hamk, eig=eig, uni=uni, olist=olist, Smat=Smat, Cmat=Cmat,
-                chi_exact=chi_exact, G0=G0)
-
-
 def test_chi0_tail_correction():
     """Tail-corrected chi0 against the exact Lindhard function, at q = 0, and the plain convolution."""
     # chi0_tail = conv[G]-conv[G0]+analytic tau reference: against the exact
     # Matsubara Lindhard function the sharp-cutoff conv error falls ~1/Nw while the
     # tail-corrected error falls ~1/Nw^2 (and is much smaller at fixed Nw).
-    st = _lindhard_setup()
+    st = T.one_orbital_square(Nw=128, temp=0.04, mu=0.3, U=1.0)
     mlist = [0, 1, 2, 3]
-    ex = st['chi_exact'](mlist)
+    ex = T.exact_chi0_1orb(st['eps_full'], st['klist'], mlist, st['temp'], st['mu'])
     errs = {}
     for Nw in (32, 128):
-        G = st['G0'](Nw)
-        with _silence_stdout():
+        G = st['Gk'][:, :, :Nw, :]
+        with T.silence():
             co, _ = F.get_chi0(st['Smat'], st['Cmat'], G, st['olist'], st['kmap'],
                                st['invk'], st['temp'], st['Nx'], st['Ny'], 1)
             cn, _ = F.get_chi0_tail(st['Smat'], st['Cmat'], G, st['eig'], st['uni'],
                                     st['olist'], st['kmap'], st['invk'], st['mu'],
                                     st['temp'], st['Nx'], st['Ny'], 1)
+            if Nw == 32:
+                # At Gamma the static tail correction gives sum f(1-f)/T exactly.
+                assert abs(cn[0, 0, 0, 0] - ex[0, 0]) < 1e-10
+                chi_conv = F.get_chi0_conv(G, st['kmap'], st['invk'], st['olist'],
+                                           st['temp'], st['Nx'], st['Ny'], 1)
+                assert np.allclose(co, chi_conv, atol=1e-12)
         eo = max(np.abs(co[0, 0, m, :]-ex[:, jm]).max() for jm, m in enumerate(mlist))
         en = max(np.abs(cn[0, 0, m, :]-ex[:, jm]).max() for jm, m in enumerate(mlist))
         errs[Nw] = (eo, en)
@@ -587,32 +523,13 @@ def test_chi0_tail_correction():
     # at Nw=128 the corrected chi0 is clearly more accurate
     assert errs[128][1] < 0.35*errs[128][0]
 
-    # At q=0, nu=0 the reference bubble tau product is constant in tau, so the
-    # tail-corrected chi0(0,0) equals sum f(1-f)/T to machine precision; the plain
-    # get_chi0_conv wrapper (refactored over chi0_conv_acc) stays consistent with
-    # get_chi0.
-    st = _lindhard_setup()
-    Nw = 32
-    G = st['G0'](Nw)
-    with _silence_stdout():
-        cn, _ = F.get_chi0_tail(st['Smat'], st['Cmat'], G, st['eig'], st['uni'],
-                                st['olist'], st['kmap'], st['invk'], st['mu'],
-                                st['temp'], st['Nx'], st['Ny'], 1)
-        co, _ = F.get_chi0(st['Smat'], st['Cmat'], G, st['olist'], st['kmap'],
-                           st['invk'], st['temp'], st['Nx'], st['Ny'], 1)
-        chi_conv = F.get_chi0_conv(G, st['kmap'], st['invk'], st['olist'],
-                                   st['temp'], st['Nx'], st['Ny'], 1)
-    ex0 = st['chi_exact']([0])[0, 0]              # q index 0 = Gamma
-    assert abs(cn[0, 0, 0, 0] - ex0) < 1e-10
-    assert np.allclose(co, chi_conv, atol=1e-12)
-
 
 def test_mkself_sw_tail_smoke():
     """FLEX loop with the tail-corrected chi0 branch converges and returns a
     finite self-energy close to (but corrected from) the sharp-cutoff one."""
     m = _tiny_one_orbital_model(Nx=4, Ny=4, Nw=16, temp=0.1)
     Smat, Cmat = F.gen_SCmatrix(m['olist'], m['site'], U=1.0, J=0.0)
-    with _silence_stdout():
+    with T.silence():
         sg1, mu1 = F.mkself(Smat, Cmat, m['kmap'], m['invk'], m['olist'], m['hamk'],
                             m['eig'], m['uni'], 0.0, 0.8, m['temp'], m['Nw'],
                             m['Nx'], m['Ny'], m['Nz'], False, False, sw_tail=False)
@@ -633,7 +550,6 @@ def test_mkself_soc_reproduces_the_nosoc_selfenergy():
     Without the subtraction Sigma came out too large by a factor set by the interaction structure
     (2x for one orbital, 1.5x for two orbitals at J=0).  A spinful model with no SOC must therefore
     reproduce mkself exactly, here also at U=0.5 so the agreement is not just second order."""
-    import _tools as T
     N, Nw, temp, fill = 4, 8, 0.1, 0.8
     m = T.one_orbital_square(Nx=N, Ny=N, Nw=Nw, temp=temp, mu=0.0, tx=1.0, ty=1.0)
     ham2, _, slist, invs = P.spin_double_model(m['ham_r'], [])
@@ -643,7 +559,7 @@ def test_mkself_soc_reproduces_the_nosoc_selfenergy():
     for U in (0.05, 0.5):
         Smat, Cmat = F.gen_SCmatrix(m['olist'], m['site'], U=U, J=0.0)
         Vmat = F.gen_Vmatrix(ol2, slist, site2, invs, U, 0.0)
-        with _silence_stdout():
+        with T.silence():
             a, mua = F.mkself(Smat, Cmat, m['kmap'], m['invk'], m['olist'], m['hamk'], m['eig'],
                               m['uni'], 0.0, fill, temp, Nw, N, N, 1, False, False,
                               eps=1e-10, scf_loop=400)
@@ -666,8 +582,8 @@ def test_sigma_seed_files(tmp_path):
     tmp_path = _tmp_root / 'regrid_sigma_bin_roundtrip_and_reseed'
     tmp_path.mkdir()
     import scipy.io as scio
-    m = _tiny_one_orbital_model(Nx=4, Ny=4, Nw=32, temp=0.1)
-    Smat, Cmat = F.gen_SCmatrix(m['olist'], m['site'], U=1.0, J=0.0)
+    m = T.one_orbital_square(Nx=4, Ny=4, Nw=32, temp=0.1, U=1.0)
+    Smat, Cmat = m['Smat'], m['Cmat']
 
     def run_mkself(temp, Nw, sw_out, sw_in):
         return F.mkself(Smat, Cmat, m['kmap'], m['invk'], m['olist'], m['hamk'],
@@ -683,8 +599,9 @@ def test_sigma_seed_files(tmp_path):
     olddir = os.getcwd()
     os.chdir(tmp_path)
     try:
-        with _silence_stdout():
+        with T.silence():
             run_mkself(0.1, 32, sw_out=True, sw_in=False)
+            seed = pathlib.Path('sigma.bin').read_bytes()
             orig = read_sigma_bin(32)
             # temp_old/Norb/Nw_old are auto-detected from the metadata footer
             Nk, Nw2 = P.regrid_sigma_bin(temp_new=0.1)
@@ -695,14 +612,14 @@ def test_sigma_seed_files(tmp_path):
         assert (new[:, :, 0, 0].imag <= 1e-12).all()          # causality
         # explicit values contradicting the footer must be rejected
         try:
-            with _silence_stdout():
+            with T.silence():
                 P.regrid_sigma_bin(0.1, 0.1, Norb=1, Nw_old=16)
             raise AssertionError("wrong Nw_old must be rejected by the footer check")
         except ValueError:
             pass
         # cool + enlarge Nw (impossible with raw reuse), index-map-like w_scale
-        with _silence_stdout():
-            run_mkself(0.1, 32, sw_out=True, sw_in=False)
+        with T.silence():
+            pathlib.Path('sigma.bin').write_bytes(seed)
             P.regrid_sigma_bin(temp_new=0.08, Nw_new=48, w_scale=0.1 / 0.08)
             sg, mu_s = run_mkself(0.08, 48, sw_out=False, sw_in=True)
         assert np.isfinite(sg).all() and np.isfinite(mu_s)
@@ -716,21 +633,10 @@ def test_sigma_seed_files(tmp_path):
     # left byte-identical.
     tmp_path = _tmp_root / 'auto_regrid_sigma_seed'
     tmp_path.mkdir()
-    import scipy.io as scio
     import libs.plibs._calc as PC
-    m = _tiny_one_orbital_model(Nx=4, Ny=4, Nw=32, temp=0.1)
-    Smat, Cmat = F.gen_SCmatrix(m['olist'], m['site'], U=1.0, J=0.0)
-
-    def run_mkself(temp, Nw, sw_out, sw_in):
-        return F.mkself(Smat, Cmat, m['kmap'], m['invk'], m['olist'], m['hamk'],
-                        m['eig'], m['uni'], 0.0, 0.8, temp, Nw,
-                        m['Nx'], m['Ny'], m['Nz'], sw_out, sw_in, eps=1.0e-6)
-
-    olddir = os.getcwd()
     os.chdir(tmp_path)
     try:
-        with _silence_stdout():
-            run_mkself(0.1, 32, sw_out=True, sw_in=False)
+        pathlib.Path('sigma.bin').write_bytes(seed)
         meta = PC._read_sigma_bin_meta()
         assert meta is not None
         temp0, Nw0, Norb0, Nk0 = meta
@@ -738,18 +644,18 @@ def test_sigma_seed_files(tmp_path):
 
         # matching Nw: the seed must not be touched
         before = pathlib.Path('sigma.bin').read_bytes()
-        with _silence_stdout():
+        with T.silence():
             PC._auto_regrid_sigma_seed(0.1, 32)
         assert pathlib.Path('sigma.bin').read_bytes() == before
 
         # Nw mismatch (cool + enlarge): re-gridded in place, footer updated,
         # and the seed is then accepted by mkself via sw_in
-        with _silence_stdout():
+        with T.silence():
             PC._auto_regrid_sigma_seed(0.08, 48)
         meta = PC._read_sigma_bin_meta()
         assert (round(meta[1]), round(meta[3])) == (48, round(Nk0))
         assert abs(meta[0] - 0.08) < 1e-12
-        with _silence_stdout():
+        with T.silence():
             sg, mu_s = run_mkself(0.08, 48, sw_out=False, sw_in=True)
         assert np.isfinite(sg).all() and np.isfinite(mu_s)
         assert np.abs(sg).max() > 0
@@ -765,7 +671,7 @@ def test_sigma_seed_files(tmp_path):
             f.write_record(flat)
         assert PC._read_sigma_bin_meta() is None
         before = pathlib.Path('sigma.bin').read_bytes()
-        with _silence_stdout():
+        with T.silence():
             PC._auto_regrid_sigma_seed(0.1, 64)
         assert pathlib.Path('sigma.bin').read_bytes() == before
     finally:
@@ -776,7 +682,6 @@ def test_sigma_seed_files(tmp_path):
     # footer check.  Both are now Python exceptions raised before the Fortran reader runs.
     tmp_path = _tmp_root / 'flex_seed_is_checked_before_fortran_reads_it'
     tmp_path.mkdir()
-    m = _tiny_one_orbital_model()
 
     def flex(N, sw_out, sw_in):
         with T.silence():
@@ -944,37 +849,34 @@ def test_chi0_superconducting_state():
 
     # Delta -> 0 must give the normal-state chi0 element by element, also when H(k)
     # is complex and the orbital pair order matters (the hole part swaps it).
-    Nk, klist, hamk, olist = _complex_two_orbital()
-    mu, temp, idelta = -0.5, 0.02, 2.0e-3
+    temp = 0.02
     eig, uni = F.get_eig(hamk)
-    wl = np.array([0.0, 1.0e-3])
+    ff = F.get_ffermi(eig, mu, temp)
     dk = np.broadcast_to(1e-9 * np.eye(2, dtype=np.complex128), (Nk, 2, 2)).copy()
     eb, ub = F.get_eig(F.mkBdGhamk(hamk - mu * np.eye(2), dk))
     for q in ([0.25, 0.0, 0.0], [0.5, 0.5, 0.0]):
         qs = F.get_qshift(klist, np.array(q))
-        normal = F.get_chi_irr(uni, eig, F.get_ffermi(eig, mu, temp), qs, olist, wl, idelta, temp)
+        normal = F.get_chi_irr(uni, eig, ff, qs, olist, wl, idelta, temp)
         sc = _sc_bubble(ub, eb, temp, qs, olist, wl, idelta)
         assert np.abs(sc - normal).max() < 1e-6 * np.abs(normal).max()
 
     # A full s-wave gap far above T must suppress the uniform static spin response
     # (Yosida) on a complex multi-orbital H(k) too, and the dynamic q-summed response
     # at w0 << 2Delta must be small and non-negative (it is a relaxation rate).
-    Nk, klist, hamk, olist = _complex_two_orbital()
-    mu, temp, idelta, d0 = -0.5, 0.01, 2.0e-3, 0.15
-    eig, uni = F.get_eig(hamk)
+    temp, d0 = 0.01, 0.15
+    ff = F.get_ffermi(eig, mu, temp)
     dk = np.broadcast_to(d0 * np.eye(2, dtype=np.complex128), (Nk, 2, 2)).copy()
     eb, ub = F.get_eig(F.mkBdGhamk(hamk - mu * np.eye(2), dk))
-    wl = np.array([0.0, 1.0e-3])
     def tr(c):
         return F.get_tr_chi(c, c, olist)[1]
     qs = F.get_qshift(klist, np.zeros(3))
-    k_n = tr(F.get_chi_irr(uni, eig, F.get_ffermi(eig, mu, temp), qs, olist, wl, idelta, temp))[0].real
+    k_n = tr(F.get_chi_irr(uni, eig, ff, qs, olist, wl, idelta, temp))[0].real
     k_s = tr(_sc_bubble(ub, eb, temp, qs, olist, wl, idelta))[0].real
     assert k_s < 0.02 * k_n
     r_n = r_s = 0.0
     for q in klist[::7]:
         qs = F.get_qshift(klist, q)
-        r_n += tr(F.get_chi_irr(uni, eig, F.get_ffermi(eig, mu, temp), qs, olist, wl, idelta, temp))[1].imag
+        r_n += tr(F.get_chi_irr(uni, eig, ff, qs, olist, wl, idelta, temp))[1].imag
         r_s += tr(_sc_bubble(ub, eb, temp, qs, olist, wl, idelta))[1].imag
     assert -1e-3 * r_n < r_s < 0.1 * r_n
 
@@ -1037,31 +939,25 @@ def test_static_phi0():
     Nk, klist, eig, uni = _half_filled_square()
     mu, olist = 0.0, np.array([[1, 1]], dtype=np.int64)
     assert (np.abs(eig[:, 0] - mu) < 1e-12).sum() > 0        # FS hits mesh points
-    for temp in (0.1, 0.02):
-        ff = F.get_ffermi(eig, mu, temp)
-        for q in ([0., 0., 0.], [0.5, 0.5, 0.]):
-            qs = F.get_iqshift(klist, np.array(q))
+    temps = np.array([0.1, 0.05, 0.02, 0.01])
+    phi = []
+    for q in ([0., 0., 0.], [0.5, 0.5, 0.]):
+        qs = F.get_iqshift(klist, np.array(q))
+        kq = qs - 1
+        s = (eig[:, 0] - mu) + (eig[kq, 0] - mu)
+        big = np.abs(s) > 1e-12
+        for temp in (temps if q[0] == 0 else temps[::2]):
+            ff = F.get_ffermi(eig, mu, temp)
             got = F.get_phi_irr(uni, eig, ff, qs, olist, np.array([0.0]),
                                 1.0e-3, mu, temp)[0, 0, 0]
-            kq = qs - 1
-            s = (eig[:, 0] - mu) + (eig[kq, 0] - mu)
-            big = np.abs(s) > 1e-12
             p = np.where(big, (1.0 - ff[kq, 0] - ff[:, 0]) / np.where(big, s, 1.0),
                          ff[:, 0] * (1 - ff[:, 0]) / temp)
             assert abs(got.real - p.mean()) < 1e-7
             assert abs(got.imag) < 1e-12
+            if q[0] == 0:
+                phi.append(got.real)
 
-    # The Cooper channel must not saturate: phi0(0,0) has to keep growing as
-    # T falls (BCS log).  Dropping the Fermi-surface pairs made it level off.
-    Nk, klist, eig, uni = _half_filled_square()
-    mu, olist = 0.0, np.array([[1, 1]], dtype=np.int64)
-    qs = F.get_iqshift(klist, np.zeros(3))
-    temps = np.array([0.1, 0.05, 0.02, 0.01])
-    phi = []
-    for temp in temps:
-        ff = F.get_ffermi(eig, mu, temp)
-        phi.append(F.get_phi_irr(uni, eig, ff, qs, olist, np.array([0.0]),
-                                 1.0e-3, mu, temp)[0, 0, 0].real)
+    # The q=0 Cooper bubble keeps growing as T falls (BCS log).
     phi = np.array(phi)
     assert (np.diff(phi) > 0).all()                          # monotonically growing
     # growth per decade of 1/T must not shrink (a saturating phi would)
@@ -1275,10 +1171,9 @@ def test_trs_expansion_of_g_chi0_and_filling():
 
     # get_chi0 rebuilds half the BZ through G(-k,iw)=G(k,iw)^T.  Feeding it G on the full
     # grid with every k its own representative bypasses that branch entirely; both must agree.
-    st = _multiorbital_trs_model()
     Nx, Ny, Nz, Nw, Norb = st['Nx'], st['Ny'], st['Nz'], st['Nw'], st['Norb']
     Nkall, kmap, invk = st['Nkall'], st['kmap'], st['invk']
-    with _silence_stdout():
+    with T.silence():
         chi_a, _ = F.get_chi0(st['Smat'], st['Cmat'], st['Gk'], st['olist'],
                               kmap, invk, st['temp'], Nx, Ny, Nz)
         kfull = np.ascontiguousarray(kmap / np.array([Nx, Ny, Nz]))
@@ -1457,31 +1352,14 @@ def test_gap_seed_harmonics():
 #  shifted every later argument and made the call raise, but nothing called it.
 #  These mirror the non-SOC tests above so the two paths stay in step.
 # --------------------------------------------------------------------------- #
-def test_soc_chi0_tables_and_spin_rotation():
-    """SOC chi0 returns its four tables, and chisxx / chisyy follow chiszz under spin rotations."""
-    # chi0 with SOC hands back the sign tables and the inverse orbital map.
-    st = _soc_model()
-    with _silence_stdout():
-        chi, sgnsig, sgnsig2, invschi = F.get_chi0_soc(
-            st['Vmat'], st['Gk'], st['olist'], st['slist'], st['kmap'], st['invk'],
-            st['invs'], st['temp'], st['Nx'], st['Ny'], st['Nz'],
-        )
-    Nchi, Norb = len(st['olist']), st['Norb']
-    assert chi.shape == (Nchi, Nchi, st['Nw'], len(st['klist']))
-    assert sgnsig.shape == (Norb, Norb)
-    assert sgnsig2.shape == (Nchi, Nchi)
-    assert invschi.shape == (Nchi,)
-    assert np.isfinite(chi).all()
-    # invschi is a 1-based permutation of the orbital-pair index
-    assert sorted(invschi.tolist()) == list(range(1, Nchi + 1))
-
+def test_soc_spin_rotation():
+    """chisxx / chisyy follow chiszz under spin rotations."""
     # chisxx / chisyy of get_chis_chic_soc are tied to the established chiszz: rotating the spin
     # frame of the whole model by pi/2 about y (x) carries S^x (S^y) into S^z, so chiszz of the rotated
     # model must equal chisxx (chisyy) of the original, and a pi/2 turn about z swaps xx and yy (the
     # Kanamori vertex is spin-rotation invariant).  An L.S-like on-site SOC with its axis in the xz
     # plane makes all three channels different, so none of this holds by accident.  Without SOC the
     # channels coincide and chispm = <S^-S^+> = 2 chiszz.
-    import _tools as T
     root = pathlib.Path(__file__).resolve().parent.parent
     rvec, ham_r, Norb, _ = P.import_hoppings(str(root / 'inputs' / 'square_2orb_soc.hop'), 1)
     rvec = np.vstack([rvec, [[0.0, 0.0, 0.0]]])
@@ -1506,7 +1384,8 @@ def _soc_spin_channels(rvec, ham_r, Nx=8, Nw=8, temp=0.05, U=0.8, J=0.1):
     """Static RPA spin channels of get_chis_chic_soc for a spinful model [up orbs, down orbs]."""
     Norb = ham_r.shape[1]
     klist, kmap, invk = F.gen_irr_k_TRS(Nx, Nx, 1)
-    eig, uni = F.get_eig(F.gen_ham(klist, ham_r, rvec))
+    hamk = F.gen_ham(klist, ham_r, rvec)
+    eig, uni = F.get_eig(hamk)
     mu = P.calc_mu(eig, len(klist), fill=Norb/2.0, temp=temp)
     Gk = F.gen_Green0(eig, uni, mu=mu, temp=temp, Nw=Nw)
     slist = np.ones(Norb, dtype=np.int64)
@@ -1514,7 +1393,7 @@ def _soc_spin_channels(rvec, ham_r, Nx=8, Nw=8, temp=0.05, U=0.8, J=0.1):
     invs = np.concatenate([np.arange((Norb + 1)//2, Norb), np.arange((Norb + 1)//2)]) + 1
     olist, site = P.get_chi_orb_list(Norb, [Norb])
     Vmat = F.gen_Vmatrix(olist, slist, site, invs, U=U, J=J)
-    with _silence_stdout():
+    with T.silence():
         chi, *_ = F.get_chi0_soc(Vmat, Gk, olist, slist, kmap, invk, invs, temp, Nx, Nx, 1)
     return dict(zip(('c', 'zz', 'pm', 'xx', 'yy'), F.get_chis_chic_soc(chi, Vmat, olist, slist, invs)))
 
@@ -1572,7 +1451,7 @@ def test_correlated_subspace_chiolist_matches_the_full_basis():
     siB = np.ones(1, dtype=np.int64)
     SB, CB = F.gen_SCmatrix(olB, siB, U, 0.0)
     out = {}
-    with _silence_stdout():
+    with T.silence():
         for lab, ol, si, S, C in (('A', olA, siA, SA, CA), ('B', olB, siB, SB, CB)):
             chi, _ = F.get_chi0(S, C, Gk, ol, kmap, invk, temp, N, N, 1)
             g, lam = F.linearized_eliashberg(chi.copy(), Gk, uni, P.get_initial_gap(klist, 3, 1), S, C, ol,
@@ -1607,7 +1486,7 @@ def test_correlated_subspace_chiolist_matches_the_full_basis():
     siB = np.ones(4, dtype=np.int64)
     VB = F.gen_Vmatrix(olB, slist, siB, invs, U, 0.0)
     out = {}
-    with _silence_stdout():
+    with T.silence():
         for lab, ol, si, V in (('A', olA, siA, VA), ('B', olB, siB, VB)):
             chi, sg, sg2, isc = F.get_chi0_soc(V, Gk, ol, slist, kmap, invk, invs, temp, N, N, 1)
             ch = F.get_chis_chic_soc(chi, V, ol, slist, invs)
@@ -1630,7 +1509,7 @@ def test_correlated_subspace_chiolist_matches_the_full_basis():
     assert np.abs(sB[np.ix_(p, list(range(Norb)))]).max() == 0.0
 
 
-def test_linearized_eliashberg_soc_returns_the_printed_lambda_and_a_finite_gap():
+def test_soc_chi0_tables_and_linearized_eliashberg_soc():
     """The SOC solver must return (gap, lambda) like the non-SOC one, both finite, and lambda
     must be exactly the eigenvalue the Fortran driver prints.
 
@@ -1638,13 +1517,24 @@ def test_linearized_eliashberg_soc_returns_the_printed_lambda_and_a_finite_gap()
     solver runs.  The driver runs two eigenvalue passes and prints 'eliash=' after each; the
     PHYSICAL eigenvalue is the last one, and that is what has to come back.
     """
+    # chi0 with SOC hands back the sign tables and the inverse orbital map.
     st = _soc_model()
-    log = {}
-    with _capture_fortran_stdout(log):
+    with T.silence():
         chi, sgnsig, sgnsig2, invschi = F.get_chi0_soc(
             st['Vmat'], st['Gk'], st['olist'], st['slist'], st['kmap'], st['invk'],
             st['invs'], st['temp'], st['Nx'], st['Ny'], st['Nz'],
         )
+    Nchi, Norb = len(st['olist']), st['Norb']
+    assert chi.shape == (Nchi, Nchi, st['Nw'], len(st['klist']))
+    assert sgnsig.shape == (Norb, Norb)
+    assert sgnsig2.shape == (Nchi, Nchi)
+    assert invschi.shape == (Nchi,)
+    assert np.isfinite(chi).all()
+    # invschi is a 1-based permutation of the orbital-pair index
+    assert sorted(invschi.tolist()) == list(range(1, Nchi + 1))
+
+    log = {}
+    with _capture_fortran_stdout(log):
         init_delta = P.get_initial_gap(st['klist'], st['Norb'], 1)
         out = F.linearized_eliashberg_soc(
             chi, st['Gk'], st['uni'], init_delta, st['Vmat'], sgnsig, sgnsig2,
@@ -1731,11 +1621,6 @@ def test_get_chi_orb_list_raises_on_an_inconsistent_site_profile():
         raise AssertionError('site_prof not adding up to Norb must raise')
     ol, site = P.get_chi_orb_list(10, [5, 5])
     assert len(ol) == 50 and ol.flags['F_CONTIGUOUS'] and set(site.tolist()) == {1, 6}
-
-
-# --------------------------------------------------------------------------- #
-#  standalone runner (no pytest required)
-# --------------------------------------------------------------------------- #
 
 
 # --------------------------------------------------------------------------- #
@@ -1828,12 +1713,17 @@ def test_nonorthogonal_flex_normal_and_soc_match_scaled_orthogonal_model():
     assert T.rel_err(s2, scale*s1) < 1e-7
 
 
-def test_nonorthogonal_multiorbital_flex_soc_matches_nosoc():
-    n, temp, fill = 4, 0.1, 0.8
-    m = T.two_orbital_square(Nx=n, Ny=n, Nw=16, temp=temp, mu=-0.2, U=0.5, J=0.05)
+def _two_orbital_overlap(m):
     sr = np.zeros_like(m['ham_r'])
     sr[0] = [[1.2, 0.15], [0.15, 0.9]]
     sr[1] = sr[2] = [[0.08, 0.02], [0.02, -0.03]]
+    return sr
+
+
+def test_nonorthogonal_multiorbital_flex_soc_matches_nosoc():
+    n, temp, fill = 4, 0.1, 0.8
+    m = T.two_orbital_square(Nx=n, Ny=n, Nw=16, temp=temp, mu=-0.2, U=0.5, J=0.05)
+    sr = _two_orbital_overlap(m)
     ham, overlap = F.gen_ham(m['klist'], m['ham_r'], m['rvec'], Ovl_r=sr)
     eig, uni = F.get_eig(ham, overlap)
     ham2_r, sr2, slist, invs = P.spin_double_model(m['ham_r'], sr)
@@ -2016,7 +1906,7 @@ def test_saved_sigma_and_gap_files(tmp_path):
 def test_nonorthogonal_flex_with_soc_matches_scaled_orthogonal_model():
     n, nw, temp, scale, u, j = 4, 12, 0.1, 1.5, 0.4, 0.05
     m = _soc_model(Nx=n, Ny=n, Nw=nw, temp=temp, U=u, J=j)
-    ham = F.gen_ham(m['klist'], m['ham_r'], m['rvec'])
+    ham = m['hamk']
     ham_scaled = np.ascontiguousarray(scale*ham)
     overlap = np.ascontiguousarray(np.broadcast_to(scale*np.eye(m['Norb']), ham.shape), dtype=np.complex128)
     eig, uni = F.get_eig(ham_scaled, overlap)
@@ -2037,9 +1927,7 @@ def test_nonorthogonal_chi0_tail_correction_is_second_order():
     With the identity in its place the tail-corrected chi0 stays O(1/Nw) on an MLO basis."""
     n, temp, mu = 8, 0.1, -0.2
     m = T.two_orbital_square(Nx=n, Ny=n, Nw=16, temp=temp, mu=mu, U=0.5, J=0.05)
-    sr = np.zeros_like(m['ham_r'])
-    sr[0] = [[1.2, 0.15], [0.15, 0.9]]
-    sr[1] = sr[2] = [[0.08, 0.02], [0.02, -0.03]]
+    sr = _two_orbital_overlap(m)
     ham, overlap = F.gen_ham(m['klist'], m['ham_r'], m['rvec'], Ovl_r=sr)
     eig, uni = F.get_eig(ham, overlap)
 
@@ -2079,9 +1967,7 @@ def test_nonorthogonal_flex_is_covariant_under_an_orbital_rescaling():
     A FLEX that dropped S from G^-1 (the pre-MLO code) breaks this, unlike the scalar-overlap checks above."""
     n, temp, fill, nw = 4, 0.1, 0.8, 32
     m = T.two_orbital_square(Nx=n, Ny=n, Nw=16, temp=temp, mu=-0.2, U=1.0, J=0.1)
-    sr = np.zeros_like(m['ham_r'])
-    sr[0] = [[1.2, 0.15], [0.15, 0.9]]
-    sr[1] = sr[2] = [[0.08, 0.02], [0.02, -0.03]]
+    sr = _two_orbital_overlap(m)
     w = np.array([0.4, 1.6])
     fac = np.array([w[a-1]*w[b-1] for a, b in m['olist']])
     models = {'norm': (m['ham_r'], sr, m['Smat'], m['Cmat']),
@@ -2220,5 +2106,4 @@ def test_epa_phonon_pairing(tmp_path):
 
 
 if __name__ == '__main__':
-    import _tools
-    sys.exit(_tools.run_standalone(globals()))
+    sys.exit(T.run_standalone(globals()))

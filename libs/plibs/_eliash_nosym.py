@@ -9,7 +9,7 @@ The Fortran kernels are in libs/src/f_eliash_nosym.f90.
 
 Flow of calc_lin_eliash_nosym:
   H(k) (+ Zeeman) on the full mesh -> G0 -> chi0 (once) -> V_Delta (once)
-  -> for every pair momentum Q in qlist: lin_eliash_nosym -> lambda(Q)
+  -> lin_eliash_nosym_scan over qlist -> lambda(Q) and the gap at the first maximum
 """
 import numpy as np
 import libs.flibs as flibs
@@ -39,9 +39,15 @@ def spin_double_model(ham_r: np.ndarray, S_r: np.ndarray) -> tuple:
     @return   invs: 1-based index of the opposite-spin partner [2*Norb] int64
     """
     Norb = ham_r.shape[1]
-    eye2 = np.eye(2)
-    ham_r2 = np.ascontiguousarray(np.array([np.kron(eye2, h) for h in ham_r], dtype=np.complex128))
-    S_r2 = S_r if len(S_r) == 0 else np.ascontiguousarray(np.array([np.kron(eye2, s) for s in S_r]))
+
+    def double_blocks(blocks: np.ndarray) -> np.ndarray:
+        out = np.zeros((len(blocks), 2*Norb, 2*Norb), dtype=np.complex128)
+        out[:, :Norb, :Norb] = blocks
+        out[:, Norb:, Norb:] = blocks
+        return out
+
+    ham_r2 = double_blocks(ham_r)
+    S_r2 = S_r if len(S_r) == 0 else double_blocks(S_r)
     slist = np.concatenate([np.ones(Norb), -np.ones(Norb)]).astype(np.int64)
     invs = np.concatenate([np.arange(Norb, 2*Norb), np.arange(Norb)]).astype(np.int64) + 1
     return ham_r2, S_r2, slist, invs
@@ -124,6 +130,17 @@ def nosym_initial_gap(klist: np.ndarray, slist: np.ndarray, invs: np.ndarray, ga
     return init
 
 
+def _full_mesh_bands(Nx: int, Ny: int, Nz: int, ham_r: np.ndarray, S_r: np.ndarray,
+                     rvec: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Return the full BZ bands in the kmap order used by the gap and its seed."""
+    # Only the complete mesh is used, without identifying k and -k.
+    _, kmap, _ = flibs.gen_irr_k_TRS(Nx, Ny, Nz)
+    _, klist, eig, uni, _ = _bands.get_emesh(Nx, Ny, Nz, ham_r, S_r, rvec, None, sw_uni=True)
+    # get_emesh varies kz fastest, whereas kmap varies kx fastest.
+    order = np.ravel_multi_index(kmap.T, (Nx, Ny, Nz))
+    return kmap, klist[order], eig[order], uni[order]
+
+
 def _stoner_nosym(chi0: np.ndarray, Vmat: np.ndarray, kmap: np.ndarray) -> tuple[float, np.ndarray]:
     """Max over q of Re eig(-chi0(q,0) V) (same quantity as ckchi in the SOC code) and its q."""
     mats = -np.einsum('nl,lmq->qnm', Vmat, chi0[:, :, 0, :])  # (V chi0)^T has the same spectrum
@@ -146,15 +163,8 @@ def gap_character_nosym(delta: np.ndarray, kmap: np.ndarray, slist: np.ndarray, 
     @param    iQ: Pair momentum in integer mesh units
     @return  info: dict with relative weights 'even_freq', 'odd_freq', 'equal_spin', 'opposite_spin'
     """
-    N = np.array([Nx, Ny, Nz])
-    flat = {tuple(k): i for i, k in enumerate(kmap)}
-    kmq = np.array([flat[tuple((-k - np.asarray(iQ)) % N)] for k in kmap])
-    dneg = -np.swapaxes(delta, 0, 1)[:, :, :, kmq]    # Delta(-iw) in the same storage
-    tot = np.sum(np.abs(delta)**2)
-    even = np.sum(np.abs(0.5*(delta + dneg))**2)/tot
-    odd = np.sum(np.abs(0.5*(delta - dneg))**2)/tot
-    same = np.equal.outer(slist, slist)                 # [b,a]: same spin label
-    eq = np.sum(np.abs(delta[same])**2)/tot
+    norms = flibs.gap_norms_nosym(delta, kmap, slist, Nx, Ny, Nz, iQ)
+    even, odd, eq = norms[1:]/norms[0]
     return {'even_freq': float(even), 'odd_freq': float(odd), 'equal_spin': float(eq), 'opposite_spin': float(1.0 - eq)}
 
 
@@ -172,7 +182,8 @@ def calc_lin_eliash_nosym(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray,
     The model is put on the full k-mesh in the spin-orbital basis (a spinless model is spin-doubled
     first), the Zeeman term h.sigma is added, and chi0 -> V_Delta is built ONCE (RPA, bare G).  The
     gap equation is then solved for each pair momentum Q in qlist; pairs are (k+Q,-k), Q is an integer
-    mesh vector, Q=(iQ0/Nx, iQ1/Ny, iQ2/Nz).
+    mesh vector, Q=(iQ0/Nx, iQ1/Ny, iQ2/Nz). The transformed interaction is shared across
+    Q when it fits in PYRPA_NOSYM_CACHE_MB (default 512 MiB).
 
     Side effects: 'lambda_Q.dat' gets one line per Q (iQ, Q in reciprocal-lattice units, lambda).
     With sw_out the gap of the Q with the largest lambda is saved to 'gap_nosym.npz' (orbital basis
@@ -239,10 +250,7 @@ def calc_lin_eliash_nosym(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray,
             mu = mu_h
     qlist = [(0, 0, 0)] if qlist is None else [tuple(int(x) for x in q) for q in qlist]
 
-    # full-BZ mesh: kmap of gen_irr_k_TRS is the complete [0,N)^3 grid
-    _, kmap, _ = flibs.gen_irr_k_TRS(Nx, Ny, Nz)
-    klist = kmap / np.array([Nx, Ny, Nz], dtype=np.float64)
-    eig, uni = _bands.get_eigs(klist, ham_s, S_s, rvec)
+    kmap, klist, eig, uni = _full_mesh_bands(Nx, Ny, Nz, ham_s, S_s, rvec)
     Gk = flibs.gen_Green0(eig, uni, mu, temp, Nw)
     if orb_dep:
         Vmat = flibs.gen_Vmatrix_orb(olist, slist, site_s, invs, Umat_s, Jmat_s)
@@ -258,14 +266,11 @@ def calc_lin_eliash_nosym(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray,
     Vdelta = flibs.get_vdelta_nosym(chi, Vmat, olist, slist)  # pairing channel; in place
     init = nosym_initial_gap(klist, slist, invs, gap_sym) if init_delta is None else init_delta
 
-    lambdas, best = [], None
-    for iQ in qlist:
-        delta, lam = flibs.linearized_eliashberg_nosym(Vdelta, Gk, init, Vmat, olist, kmap, Nx, Ny, Nz, temp,
-                                                       iQ=iQ, eps=eps, arnoldi_m=arnoldi_m)
+    delta, lambdas, ibest = flibs.linearized_eliashberg_nosym_scan(Vdelta, Gk, init, Vmat, olist, kmap, Nx, Ny, Nz,
+                                                                   temp, qlist, eps=eps, arnoldi_m=arnoldi_m)
+    best_iQ, best_lambda = qlist[ibest], float(lambdas[ibest])
+    for iQ, lam in zip(qlist, lambdas):
         print(f'iQ = {iQ}: lambda_eliash = {lam:.6f}', flush=True)
-        lambdas.append(lam)
-        if best is None or lam > best[1]:
-            best = (iQ, lam, delta)
     try:
         with open('lambda_Q.dat', 'w') as f:
             f.write(f'# iQx iQy iQz  Qx Qy Qz (r.l.u.)  lambda   h=({hvec[0]} {hvec[1]} {hvec[2]}) eV\n')
@@ -274,16 +279,16 @@ def calc_lin_eliash_nosym(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray,
                         f'{lam:14.8f}\n')
     except OSError as e:
         print(f"Error: Failed to write 'lambda_Q.dat': {e}", flush=True)
-    print(f'best iQ = {best[0]}, lambda_eliash = {best[1]:.6f}', flush=True)
-    char = gap_character_nosym(best[2], kmap, slist, Nx, Ny, Nz, best[0])
+    print(f'best iQ = {best_iQ}, lambda_eliash = {best_lambda:.6f}', flush=True)
+    char = gap_character_nosym(delta, kmap, slist, Nx, Ny, Nz, best_iQ)
     print(f"gap character: even-freq {char['even_freq']:.4f}, odd-freq {char['odd_freq']:.4f}; "
           f"equal-spin {char['equal_spin']:.4f}, opposite-spin {char['opposite_spin']:.4f}", flush=True)
     if char['odd_freq'] > 0.5:
         print('Warning: the leading solution is mainly ODD-frequency (excluded by the TRS solvers); '
               'check the even-frequency candidates among the Ritz values', flush=True)
     if sw_out:
-        _output_gap_nosym(best[2], uni, kmap, Nx, Ny, Nz, best[0], slist, invs)
-    return {'qlist': qlist, 'lambda': np.array(lambdas), 'best_iQ': best[0], 'best_lambda': best[1],
+        _output_gap_nosym(delta, uni, kmap, Nx, Ny, Nz, best_iQ, slist, invs)
+    return {'qlist': qlist, 'lambda': lambdas, 'best_iQ': best_iQ, 'best_lambda': best_lambda,
             'stoner': stoner, 'stoner_q': stoner_q, 'character': char, 'mu': mu}
 
 

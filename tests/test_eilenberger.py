@@ -8,6 +8,7 @@ Also works under pytest if installed:  pytest tests/test_eilenberger.py
 Requires the Fortran library libfmod.so (cd libs && make).
 The longest tests are marked slow and skipped by default; add --runslow to run them.
 """
+from functools import lru_cache
 import os
 import sys
 
@@ -41,21 +42,6 @@ import _tools
 # --------------------------------------------------------------------------- #
 #  helpers
 # --------------------------------------------------------------------------- #
-def _cyl(Nb=120, gap_sym='d'):
-    """Synthetic cylindrical FS: uniform weights and the normalized form factor."""
-    beta = np.linspace(0.0, 2.0 * np.pi, Nb, endpoint=False)
-    wf = np.ones(Nb)
-    if gap_sym == 's':
-        phi = np.ones(Nb)
-    elif gap_sym == 'd':
-        phi = np.sqrt(2.0) * np.cos(2.0 * beta)
-    elif gap_sym == 'dxy':
-        phi = np.sqrt(2.0) * np.sin(2.0 * beta)
-    else:
-        raise ValueError(gap_sym)
-    return wf, phi
-
-
 def _ref_chord(om, dd, hvf, ds):
     """Pure-Python reference for one scalar chord (the deleted _integrate_vec/_chord_gf
     algorithm), to guard the Fortran riccati_chords.  om, dd are [Ns, Nw]."""
@@ -103,8 +89,8 @@ def test_anderson_theorem_vs_AG():
     wc, T = 0.5, 5e-4
     om = E.matsubara(T, wc)
     g_imp = 5.0e-4
-    wf_s, phi_s = _cyl(gap_sym='s')
-    wf_d, phi_d = _cyl(gap_sym='d')
+    wf_s, phi_s = _tools.cylindrical_fs(gap_sym='s')
+    wf_d, phi_d = _tools.cylindrical_fs(gap_sym='d')
     Ds0 = E.solve_gap(T, wf_s, phi_s, om, 0.0, 1e8, 0.5)
     Ds1 = E.solve_gap(T, wf_s, phi_s, om, g_imp, 1e8, 0.5)
     Dd0 = E.solve_gap(T, wf_d, phi_d, om, 0.0, 1e8, 0.5)
@@ -115,10 +101,47 @@ def test_anderson_theorem_vs_AG():
     assert Dd1 / Dd0 < Ds1 / Ds0
 
 
+def test_pairing_eigenvalue_probe():
+    """Check the clean and dirty Tc probes against the full anomalous propagator."""
+    from unittest.mock import patch
+
+    def reference(temp, w, p, om, rate, cimp, coupling, method, h=0., damp_probe=1e-6):
+        _, f = E.solve_quasiclassical(om + 1j * h, p * damp_probe, w, rate, cimp, method)
+        return E.gap_kernel(f, p, w, temp, coupling) / damp_probe
+
+    # Nonuniform weights and s+d mixing give a nonzero anomalous self-energy.
+    wf, phi = _tools.cylindrical_fs(257)
+    wf[::3] *= 2.5
+    phi += 0.2
+    om = E.matsubara(0.001, 0.3)
+    p = phi.astype(complex)
+    for cimp in (0., 0.5, 1e8):
+        for method, h in [('normalization', 0.), ('normalization', 0.002), ('riccati', 0.)]:
+            args = (0.001, wf, p, om, 0.0005, cimp, -0.7, method, h, 0.0002)
+            np.testing.assert_allclose(E.pairing_eigenvalue(*args), reference(*args), rtol=2e-13)
+
+    # The propagator is independent of the coupling, including its sign.
+    w = np.array([2., 1., 4., 3.])
+    p = np.array([1., 0., 0.3j, -1.2+0.4j])
+    om = E.matsubara(0.002, 0.2)
+    for rate, h, method in [(0., 0., 'normalization'), (0.001, 0., 'normalization'),
+                            (0., 0.003, 'normalization'), (0., 0., 'riccati')]:
+        args = (0.002, w, p, om, rate, 0.5)
+        ref = reference(*args, 1., method, h, 0.0007)
+        for coupling in (0.7, -0.3):
+            got = E.pairing_eigenvalue(*args, coupling, method, h, 0.0007)
+            np.testing.assert_allclose(got, coupling * ref, rtol=1e-13)
+
+    args = (wf, phi, 0.0005, 0.5, 0.6, 0.5, 0.0001, 0.05)
+    tc = E.find_tc(*args)
+    with patch.object(E, 'pairing_eigenvalue', reference):
+        assert tc == E.find_tc(*args) and tc > 0
+
+
 def test_tc_bcs_ratio():
     """Weak-coupling BCS gap ratio 2 Delta0 / kTc ~ 3.53 (Delta0/Tc ~ 1.76)."""
     wc = 0.3
-    wf, phi = _cyl(gap_sym='s')
+    wf, phi = _tools.cylindrical_fs(gap_sym='s')
     Tc = E.find_tc(wf, phi, 0.0, 1e8, 0.4, wc, 1e-5, 0.05)
     assert Tc > 0
     D0 = E.solve_gap(0.02 * Tc, wf, phi, E.matsubara(0.02 * Tc, wc), 0.0, 1e8, 0.4)
@@ -160,20 +183,16 @@ def test_surface_d110():
     # the bulk; the non-sign-changing d[100] stays close to flat.
     wc, T = 0.5, 5e-4
     om = E.matsubara(T, wc)
-    x, D110, Db = S.solve_surface(0.5, T, om, 'd', np.pi / 4, Nbeta=24, Lxi=8, nper=10)
-    x, D100, Db2 = S.solve_surface(0.5, T, om, 'd', 0.0, Nbeta=24, Lxi=8, nper=10)
+    x110, D110, Db = S.solve_surface(0.5, T, om, 'd', np.pi / 4, Nbeta=24, Lxi=8, nper=10)
+    x100, D100, Db2 = S.solve_surface(0.5, T, om, 'd', 0.0, Nbeta=24, Lxi=8, nper=10)
     assert D110[0] / Db < 0.1                 # strongly suppressed at the surface
     assert D110[-1] / Db > 0.95               # heals to bulk
     assert D100[0] / Db2 > 0.8                 # [100] surface barely suppressed
 
-    # d[110] has a zero-energy surface bound state (large N(0,0)); d[100] does not.
-    wc, T = 0.5, 5e-4
-    om = E.matsubara(T, wc)
-    x, D110, Db = S.solve_surface(0.5, T, om, 'd', np.pi / 4, Nbeta=24, Lxi=8, nper=10)
+    # Compare the surface LDOS using each solution's own grid.
     w = np.linspace(-2 * Db, 2 * Db, 41)
-    n110 = S.surface_ldos(D110, x, w, 'd', np.pi / 4, ix=0, Dbulk=Db, Nbeta=48)
-    x, D100, Db2 = S.solve_surface(0.5, T, om, 'd', 0.0, Nbeta=24, Lxi=8, nper=10)
-    n100 = S.surface_ldos(D100, x, w, 'd', 0.0, ix=0, Dbulk=Db2, Nbeta=48)
+    n110 = S.surface_ldos(D110, x110, w, 'd', np.pi / 4, ix=0, Dbulk=Db, Nbeta=48)
+    n100 = S.surface_ldos(D100, x100, w, 'd', 0.0, ix=0, Dbulk=Db2, Nbeta=48)
     i0 = np.argmin(np.abs(w))
     assert n110[i0] > 5.0                      # zero-bias peak
     assert n110[i0] > 3.0 * n100[i0]           # absent for [100]
@@ -182,7 +201,7 @@ def test_surface_d110():
 # --------------------------------------------------------------------------- #
 #  vortex / lattice
 # --------------------------------------------------------------------------- #
-def test_vortex_core_peak():
+def test_vortex_core_peak_and_supercurrent():
     """Order parameter vanishes at the vortex core and a CdGM zero-energy peak sits
     there (N(core,0) well above the bulk N=1)."""
     wc, T = 0.5, 8e-4
@@ -192,6 +211,15 @@ def test_vortex_core_peak():
     assert abs(Psi[ic, ic]) / Db < 0.05       # |Psi|->0 at the core
     n0 = V.vortex_ldos2d(Psi, xg, xi, np.array([0.0]), 'd', Db, nbeta=36)[ic, ic, 0]
     assert n0 > 5.0                            # core bound-state peak
+    # The current peaks near a coherence length and circulates with a single sign.
+    jx, jy = V.vortex_current2d(Psi, xg, xi, om, T, 'd', nbeta=18)
+    rho, jphi = V.vortex_current_profile(jx, jy, xg)
+    ipk = np.argmax(np.abs(jphi))
+    assert abs(jphi[0]) < 0.05 * abs(jphi[ipk])    # ~0 at the core
+    assert 0.5 < rho[ipk] / xi < 2.5               # peak near xi
+    s = np.sign(jphi[ipk])
+    assert np.all(jphi[1:] * s > -0.02 * abs(jphi[ipk]))   # single-sign circulation
+    assert abs(jphi[-1]) < abs(jphi[ipk])          # decays outward
 
 
 def test_multivortex_supercell_reduces():
@@ -199,12 +227,12 @@ def test_multivortex_supercell_reduces():
     vortex cell DOS (the structure factor selects the primitive reciprocal lattice)."""
     wc, T = 0.5, 8e-4
     om = E.matsubara(T, wc)
-    n0 = []
+    n0, areas = [], []
     for nfl, Ng in ((1, 14), (4, 28)):
         st = V.solve_lattice(0.6, T, om, gap_sym='d', field=0.2, kappa=5.0, Ng=Ng, nbeta=12, nflux=nfl)
-        assert abs(st['S'] / nfl - V.solve_lattice(0.6, T, om, gap_sym='d', field=0.2,
-                   kappa=5.0, Ng=14, nbeta=12, nflux=1)['S']) < 1e-6 * st['S']   # area/vortex fixed
+        areas.append(st['S'] / nfl)
         n0.append(float(V.lattice_dos(st, 'd', np.array([0.0]), nbeta=48, delta=0.02 * st['Dbulk'])[0]))
+    np.testing.assert_allclose(areas[1], areas[0], rtol=1e-6)
     assert abs(n0[0] - n0[1]) < 0.03 * n0[0]            # same DOS as the primitive cell
 
 
@@ -382,8 +410,9 @@ def test_lattice_symmetry_wannier_fs_rotation():
                                 kappa=None, itemax=60, mix=0.4, eps=1e-3, theta0=th, fs=fm)
         return V.lattice_free_energy(st, 0.6, T, om, gs, nbeta=16, theta0=th, fs=fm)
     for gs in ('s', 'd'):
-        dsym = abs(Fth(gs, 0.0) - Fth(gs, np.pi / 2))    # C4 rotation: must be invariant
-        dnon = abs(Fth(gs, 0.0) - Fth(gs, np.pi / 4))    # non-symmetry: must change
+        f0 = Fth(gs, 0.0)
+        dsym = abs(f0 - Fth(gs, np.pi / 2))    # C4 rotation: must be invariant
+        dnon = abs(f0 - Fth(gs, np.pi / 4))    # non-symmetry: must change
         assert dsym < 1e-10
         assert dnon > 1e-4 and dnon > 1e5 * dsym
 
@@ -465,7 +494,7 @@ def test_lattice_sc_grid_convergent():
 
 
 # --------------------------------------------------------------------------- #
-#  condensation free energy / supercurrent (je observables)
+#  condensation free energy
 # --------------------------------------------------------------------------- #
 def test_condensation_energy():
     """Homogeneous condensation energy: negative, coupling-independent, and vanishing at Tc."""
@@ -488,22 +517,6 @@ def test_condensation_energy():
     assert abs(dO_hi) < 0.1 * abs(dO_lo)
 
 
-def test_vortex_supercurrent_circulates():
-    """The vortex supercurrent vanishes at the core, peaks near a coherence length,
-    circulates with a single sign, and decays outward."""
-    wc, T = 0.5, 8e-4
-    om = E.matsubara(T, wc)
-    xg, Psi, Db, xi = V.solve_vortex2d(0.6, T, om, 'd', Lxi=7, ngrid=31, nbeta=18)
-    jx, jy = V.vortex_current2d(Psi, xg, xi, om, T, 'd', nbeta=18)
-    rho, jphi = V.vortex_current_profile(jx, jy, xg)
-    ipk = np.argmax(np.abs(jphi))
-    assert abs(jphi[0]) < 0.05 * abs(jphi[ipk])    # ~0 at the core
-    assert 0.5 < rho[ipk] / xi < 2.5               # peak near xi
-    s = np.sign(jphi[ipk])
-    assert np.all(jphi[1:] * s > -0.02 * abs(jphi[ipk]))   # single-sign circulation
-    assert abs(jphi[-1]) < abs(jphi[ipk])          # decays outward
-
-
 # --------------------------------------------------------------------------- #
 #  model Fermi surface
 # --------------------------------------------------------------------------- #
@@ -516,7 +529,7 @@ def test_model_fs_basics_and_cylinder_limit():
     assert abs(fi['nf'].sum() - 1.0) < 1e-12
     assert fi['vabs'].std() / fi['vabs'].mean() < 1e-6     # |v_F| isotropic
     D_fs = E.bulk_gap_fs(0.6, T, om, fi, 's')
-    wf, phi = _cyl(gap_sym='s')
+    wf, phi = _tools.cylindrical_fs(gap_sym='s')
     D_cyl = E.solve_gap(T, wf, phi, om, 0.0, 1e8, 0.6)
     assert abs(D_fs - D_cyl) / D_cyl < 0.02
 
@@ -876,12 +889,31 @@ def test_chiral_pip_gap_sym_minus3():
 # --------------------------------------------------------------------------- #
 #  spin: Pauli limiting vs triplet immunity
 # --------------------------------------------------------------------------- #
+def test_spin_gap_against_matrix_projection():
+    """Compare the scalar channels and general triplets with the full 4x4 propagator."""
+    T, h = 0.002, 0.003
+    om = E.matsubara(T, 0.06)
+    wf = np.array([1., 2., 4., 3.])
+    phi = np.array([1., 0., 1j, -1.2+0.4j])
+    for channel, dvec in [('singlet', (0, 0, 1)), ('triplet', (0, 0, 1)), ('triplet', (1, 0, 0)),
+                          ('triplet', (1, 0, 1)), ('triplet', (1, 0.4j, 0))]:
+        s = SP.gap_matrix(channel, dvec)
+        damp = 0.004
+        for _ in range(3):
+            _, f = SP._ghat_homogeneous(np.r_[om, -om], phi * damp, s, h)
+            projected = np.einsum('ab,kwab->kw', s.conj(), f) / np.vdot(s, s).real
+            update = 0.8 * T * np.average(phi.conj() * projected.sum(axis=1), weights=wf).real
+            damp = 0.7 * damp + 0.3 * update
+        got = SP.solve_gap_spin(0.8, T, om, wf, phi, channel, dvec, h, damp_init=0.004, eps=0., itemax=3, mix=0.3)
+        np.testing.assert_allclose(got, damp, atol=1e-15, rtol=1e-12)
+
+
 def test_pauli_singlet_vs_triplet_immunity():
     """A Zeeman field suppresses the singlet gap (Pauli) but not a triplet with the
     d-vector perpendicular to the field (equal-spin pairing)."""
     wc, T = 0.5, 6e-4
     om = E.matsubara(T, wc)
-    wf, phi = _cyl(Nb=64, gap_sym='s')
+    wf, phi = _tools.cylindrical_fs(Nb=64, gap_sym='s')
     D0 = SP.solve_gap_spin(0.6, T, om, wf, phi, 'singlet', h=0.0, damp_init=2e-3)
     h = 0.7 * D0                               # below the Chandrasekhar-Clogston jump
     Ds = SP.solve_gap_spin(0.6, T, om, wf, phi, 'singlet', h=h, damp_init=D0)
@@ -1045,9 +1077,10 @@ def test_chiral_harmonics_and_eliashberg_seed_guard():
     d, dxy = p.gap_symms(k, 1, 1)[0], p.gap_symms(k, 1, 3)[0]
     assert np.allclose(p.gap_symms(k, 1, 6)[0], d + 1j * dxy)
     dxz, dyz = p.gap_symms(k, 1, 4)[0], p.gap_symms(k, 1, 5)[0]
-    assert np.allclose(p.gap_symms(k, 1, 7)[0], dxz + 1j * dyz)
-    assert p.gap_symms(k, 1, 7)[0][1] == 0.0                   # kz=0 -> horizontal node
-    assert abs(p.gap_symms(k, 1, 7)[0][0]) > 0.1
+    chiral = p.gap_symms(k, 1, 7)[0]
+    assert np.allclose(chiral, dxz + 1j * dyz)
+    assert chiral[1] == 0.0                   # kz=0 -> horizontal node
+    assert abs(chiral[0]) > 0.1
     for gs in (6, 7, -3):
         try:
             p.get_initial_gap(k, 1, gs)
@@ -1058,8 +1091,23 @@ def test_chiral_harmonics_and_eliashberg_seed_guard():
     # continuum counterpart: d+id is e^{2 i beta}, already <|phi|^2>=1
     beta = np.linspace(0.0, 2.0 * np.pi, 32, endpoint=False)
     assert E._gap_sym_str(6) == 'd+id'
-    assert abs(np.mean(np.abs(E.form_factor(beta, 'd+id')) ** 2) - 1.0) < 1e-12
-    assert np.abs(E.form_factor(beta, 'd+id') - np.exp(2j * beta)).max() < 1e-12
+    ff = E.form_factor(beta, 'd+id')
+    assert abs(np.mean(np.abs(ff) ** 2) - 1.0) < 1e-12
+    assert np.abs(ff - np.exp(2j * beta)).max() < 1e-12
+
+
+@lru_cache(maxsize=2)
+def _fes_mesh(n):
+    """Shared, read-only FeS band data for the 3D Fermi-surface checks."""
+    import libs.plibs as p
+    base = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'inputs', 'FeS')
+    if not os.path.exists(base + '_hr.dat'):
+        _tools.skip('FeS_hr.dat not found')
+    rvec, ham_r, Norb, _ = p.import_hoppings(base, 2)
+    _, klist, eig, uni, _ = p.get_emesh(n, n, 8, ham_r, [], rvec, np.eye(3), sw_uni=True)
+    for arr in (rvec, ham_r, klist, eig, uni):
+        arr.setflags(write=False)
+    return rvec, ham_r, Norb, klist, eig, uni, float(np.quantile(eig, 0.6))
 
 
 def test_wannier_fs_kz_stack():
@@ -1067,15 +1115,7 @@ def test_wannier_fs_kz_stack():
     decisive check is the one that motivated it: a k_z-dependent gap (7 = dxz+idyz)
     is IDENTICALLY ZERO on the single k_z=0 slice the FS used to be pinned to, and
     only becomes finite once the k_z stacking is on."""
-    import libs.plibs as p
-    base = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                        'inputs', 'FeS')
-    if not os.path.exists(base + '_hr.dat'):
-        _tools.skip(f'{os.path.basename(base)}_hr.dat not found')
-    rvec, ham_r, Norb, Nr = p.import_hoppings(base, 2)
-    import libs.plibs._bands as _bands
-    _, _, eig, _, _ = _bands.get_emesh(12, 12, 8, ham_r, [], rvec, np.eye(3), sw_uni=True)
-    mu = float(np.quantile(eig.ravel(), 0.6))
+    rvec, ham_r, _, _, _, _, mu = _fes_mesh(12)
     f1 = E.build_wannier_fs(rvec, ham_r, [], np.eye(3), mu, mesh=60, nkz=1, gap_sym=7)
     f3 = E.build_wannier_fs(rvec, ham_r, [], np.eye(3), mu, mesh=60, nkz=12, gap_sym=7)
     assert f1['nkz'] == 1 and f3['nkz'] == 12
@@ -1104,15 +1144,7 @@ def test_build_fs_band_projection_3d():
     depend on k_z and change sign between sheets.  Invariants: Delta=I is band
     uniform; an orbital-selective Delta tracks the orbital weight; delta0 gives the
     phenomenological per-sheet s+- signs the harmonic route used to be unable to."""
-    import libs.plibs as p
-    base = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                        'inputs', 'FeS')
-    if not os.path.exists(base + '_hr.dat'):
-        _tools.skip(f'{os.path.basename(base)}_hr.dat not found')
-    rvec, ham_r, Norb, Nr = p.import_hoppings(base, 2)
-    import libs.plibs._bands as _bands
-    _, klist, eig, uni, _ = _bands.get_emesh(16, 16, 8, ham_r, [], rvec, np.eye(3), sw_uni=True)
-    mu = float(np.quantile(eig.ravel(), 0.6))
+    _, _, Norb, klist, eig, uni, mu = _fes_mesh(16)
     # Delta = I -> band uniform (and hence exactly the normalized constant)
     wf, phi = E.build_fs(eig, klist, mu, 0, 2e-2, uni=uni, gap_orbital=np.eye(Norb))
     assert np.abs(phi.imag).max() < 1e-12
@@ -1179,16 +1211,14 @@ def test_superfluid_density_zz():
     flat = E.build_model_fs('tb', Nth=90, params=1.0, nkz=8)
     D, rxx, ryy, rzz = E.superfluid_density_fs(lam, T, wc, flat, 's')
     assert D > 0 and rxx > 0 and rzz == 0.0                 # no v_z -> no c-axis response
+    aniso = []
     for tz in (0.3, 0.6):
         fc = E.build_model_fs('cyl', Nth=90, nkz=16, params=(1.0, tz))
+        aniso.append(np.sqrt((fc['nf'] * fc['vx'] ** 2).sum() / (fc['nf'] * fc['vz'] ** 2).sum()))
         D, rxx, ryy, rzz = E.superfluid_density_fs(lam, T, wc, fc, 's')
         assert abs(rxx - ryy) < 1e-9                        # C4
         assert 0.0 < rzz and abs(rzz - rxx) < 1e-6          # s wave: same T dependence
-    # stronger warping -> less anisotropic
-    a3 = E.build_model_fs('cyl', Nth=90, nkz=16, params=(1.0, 0.3))
-    a6 = E.build_model_fs('cyl', Nth=90, nkz=16, params=(1.0, 0.6))
-    aniso = lambda f: np.sqrt((f['nf'] * f['vx'] ** 2).sum() / (f['nf'] * f['vz'] ** 2).sum())
-    assert aniso(a3) > aniso(a6) > 1.0
+    assert aniso[0] > aniso[1] > 1.0                       # stronger warping -> less anisotropic
 
 
 @_tools.slow
@@ -1226,18 +1256,10 @@ def test_pauli_and_spin_accept_the_projected_gap():
     gap_orbital/delta0/gauge arguments as calc_eilenberger, and must reproduce the gap
     that build_fs + solve_gap give for the same projection."""
     import inspect
-    import libs.plibs as p
     for fn in (E.calc_pauli_limit, SP.calc_spin_pauli):
         got = set(inspect.signature(fn).parameters)
         assert {'gap_orbital', 'delta0', 'gauge', 'spin_map'} <= got, fn.__name__
-    base = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                        'inputs', 'FeS')
-    if not os.path.exists(base + '_hr.dat'):
-        _tools.skip(f'{os.path.basename(base)}_hr.dat not found')
-    rvec, ham_r, Norb, Nr = p.import_hoppings(base, 2)
-    import libs.plibs._bands as _bands
-    _, klist, eig, uni, _ = _bands.get_emesh(12, 12, 8, ham_r, [], rvec, np.eye(3), sw_uni=True)
-    mu = float(np.quantile(eig.ravel(), 0.6))
+    rvec, ham_r, Norb, klist, eig, uni, mu = _fes_mesh(12)
     D = np.eye(Norb); D[4, 4] = D[Norb - 1, Norb - 1] = -1.0
     T, om = 2e-4, E.matsubara(2e-4, 0.5)
     wf, phi = E.build_fs(eig, klist, mu, 0, 2e-2, uni=uni, gap_orbital=D)

@@ -53,6 +53,7 @@ Used from the test files (directly in tests/) as `import _tools as T`.
 - **Exact references** — analytic results free of the Matsubara cutoff error
   - `exact_chi0_1orb(eps_full, qlist, mlist, temp, mu)` — Lindhard bubble (the code's sign convention, χ>0)
 - **Numerical helpers**
+  - `band_diag_reference(data, mesh, k, u)` — NumPy reference for periodic trilinear interpolation and projection onto the band diagonal
   - `rel_err(a, b)`
 - **Physical assertions** — one-line checks of properties the physics must satisfy
   - `assert_hermitian(m)` / `assert_positive_semidefinite(m)` — e.g. the static χs/χc matrices
@@ -86,5 +87,4 @@ if __name__ == '__main__':
 
 Mark long tests with `@T.slow` (`_tools.slow`). Under pytest, standalone and `run_all.py` alike they are
 skipped by default and run only with `--runslow` (this works without pytest too).
-At present 4 of the 54 tests in `test_eilenberger.py` are marked `@T.slow`; they alone take about 70% of that file's run
-time, so the default run takes roughly half or less (prior benchmark at 57 tests: 854 s → 53 default tests in 394 s).
+Four long-running tests in `test_eilenberger.py` use this marker.

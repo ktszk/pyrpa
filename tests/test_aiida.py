@@ -5,6 +5,7 @@ bulk, surface and vortex solutions), and the workflows record the provenance of 
 on a temporary profile (nothing stored); skipped without aiida-core.
 """
 import contextlib
+from functools import lru_cache
 import os
 import sys
 import tempfile
@@ -64,6 +65,7 @@ def _workdir():
             os.chdir(cwd)
 
 
+@lru_cache(maxsize=1)
 def _direct_normal_state(mu):
     """The RPA/FLEX ingredients without AiiDA (as pyrpa_aiida._normal_state)."""
     rvec, ham_r, Norb, _ = P.import_hoppings(HOP, 1)
@@ -72,8 +74,23 @@ def _direct_normal_state(mu):
     eig, uni = F.get_eig(hamk)
     olist, site = P.get_chi_orb_list(Norb, [Norb])
     Smat, Cmat = F.gen_SCmatrix(olist, site, U=U, J=0.0)
-    return dict(rvec=rvec, ham_r=ham_r, Norb=Norb, klist=klist, kmap=kmap, invk=invk, hamk=hamk, eig=eig,
-                uni=uni, olist=olist, Smat=Smat, Cmat=Cmat, mu=mu)
+    st = dict(rvec=rvec, ham_r=ham_r, Norb=Norb, klist=klist, kmap=kmap, invk=invk, hamk=hamk, eig=eig,
+              uni=uni, olist=olist, Smat=Smat, Cmat=Cmat, mu=mu)
+    for value in st.values():
+        if isinstance(value, np.ndarray):
+            value.setflags(write=False)
+    return st
+
+
+@lru_cache(maxsize=1)
+def _direct_flex(mu):
+    """Both workflows use the same square-lattice FLEX reference at a given mu."""
+    st = _direct_normal_state(mu)
+    with T.silence():
+        sigma, mu_self = F.mkself(st['Smat'], st['Cmat'], st['kmap'], st['invk'], st['olist'], st['hamk'],
+                                  st['eig'], st['uni'], mu, FILL, TEMP, NW, *MESH, False, False)
+    sigma.setflags(write=False)
+    return sigma, mu_self
 
 
 def _model_inputs():
@@ -96,7 +113,6 @@ def test_aiida_model_loading(tmp_path):
     assert abs(mu.value-ref) < 1e-12
 
     # aiida load wannier90 single file
-    pa = _setup()
     path = tmp_path/'any-name.dat'
     path.write_text('Wannier90 test\n1\n3\n1 2 1\n'
                     '0 0 0 1 1 0.5 0.0\n'
@@ -162,8 +178,6 @@ def test_aiida_lattice_handling():
     assert np.allclose(captured[1], ref)
 
     # aiida lattice provenance and eliashberg seed
-    pa = _setup()
-    avec, _ = P.get_ptv(np.array([4., 4., 4.]), np.array([90., 90., 90.]), 1)
     lattice = orm.Dict({'avec': avec.tolist(), 's_rcut': 4.0})
     seen = []
     initial_gap = P.get_initial_gap
@@ -186,7 +200,6 @@ def test_aiida_lattice_handling():
     assert np.allclose(seed, initial_gap(*args, **kwargs))
 
     # aiida rejects invalid lattice
-    pa = _setup()
     for lattice in (
         {'avec': [[1, 0], [0, 1]]},
         {'avec': [[1, 0, 0], [0, 1, 0], [0, 0, 0]]},
@@ -253,10 +266,7 @@ def test_aiida_flex_workflow_matches_mkself_and_records_provenance():
     with T.silence():
         res, node = pa.flex_workflow.run_get_node(**_model_inputs())
     assert node.is_finished_ok
-    st = _direct_normal_state(res['mu'].value)
-    with T.silence():
-        sigma, mu_self = F.mkself(st['Smat'], st['Cmat'], st['kmap'], st['invk'], st['olist'], st['hamk'],
-                                  st['eig'], st['uni'], st['mu'], FILL, TEMP, NW, *MESH, False, False)
+    sigma, mu_self = _direct_flex(res['mu'].value)
     assert abs(res['mu_self'].value-mu_self) < 1e-12
     assert np.allclose(res['sigma'].get_array('sigma'), sigma, rtol=0, atol=1e-12)
     # provenance: the FLEX step consumed the hoppings and the mu that the earlier steps produced
@@ -277,8 +287,7 @@ def test_aiida_rpa_and_flex_eliashberg_match_flibs():
         st = _direct_normal_state(res['mu'].value)
         with T.silence():
             if use_flex:
-                sigma, mu = F.mkself(st['Smat'], st['Cmat'], st['kmap'], st['invk'], st['olist'], st['hamk'],
-                                     st['eig'], st['uni'], st['mu'], FILL, TEMP, NW, *MESH, False, False)
+                sigma, mu = _direct_flex(st['mu'])
                 Gk = F.gen_green(sigma, st['hamk'], mu, TEMP)
             else:
                 mu = st['mu']
@@ -324,7 +333,6 @@ def test_aiida_eilenberger_steps():
     assert len(res['f_avg'].get_array('omega')) == len(res['f_avg'].get_array('f_avg'))
 
     # aiida eliashberg gap feeds eilenberger
-    pa = _setup()
     lattice = orm.Dict({'avec': np.eye(3).tolist()})
     with T.silence():
         res, node = pa.eliashberg_eilenberger_workflow.run_get_node(
@@ -342,7 +350,6 @@ def test_aiida_eilenberger_steps():
     assert np.array_equal(eil.inputs.hoppings.get_array('avec'), np.eye(3))
 
     # aiida eilenberger surface and vortex match plibs
-    pa = _setup()
     kw = dict(coupling=orm.Float(EIL['coupling']), temp=orm.Float(EIL['temp']), wc=orm.Float(EIL['wc']))
     beta = np.pi/4   # d-wave [110]: suppressed surface gap, zero-energy bound state
     with T.silence():

@@ -447,9 +447,13 @@ def _homogeneous_gf(wt: np.ndarray, Dt: np.ndarray, method: str = 'normalization
     return wt[None, :] / R, Dt / R
 
 
+_IMPURITY_EPS = 1.0e-10
+_IMPURITY_LIMIT = 2000
+
+
 def solve_quasiclassical(omega: np.ndarray, Delta: np.ndarray, wf: np.ndarray,
                          gamma: float, cimp: float, method: str = 'normalization',
-                         eps: float = 1.0e-10, itemax: int = 2000) -> tuple[np.ndarray, np.ndarray]:
+                         eps: float = _IMPURITY_EPS, itemax: int = _IMPURITY_LIMIT) -> tuple[np.ndarray, np.ndarray]:
     """
     @brief Solve the homogeneous Eilenberger equation with a self-consistent
     non-magnetic T-matrix impurity self-energy, for a *fixed* gap.
@@ -572,6 +576,15 @@ def pairing_eigenvalue(temp: float, wf: np.ndarray, phif: np.ndarray,
     @param damp_probe: small probe gap amplitude [eV] of the linear response
     @return lambda_lin: linearized pairing eigenvalue at temp (> 1 below Tc)
     """
+    if h == 0.0 and method == 'normalization' and np.isrealobj(omega) and damp_probe > 0.0:
+        if gamma == 0.0 and np.all(wf >= 0.0):
+            # Apply the coupling after the unmixed update to preserve signed eigenvalues.
+            update = solve_gap(temp, wf, phif, omega, gamma, cimp, 1.0, damp_init=damp_probe, itemax=1, mix=1.0)
+            return coupling * update / damp_probe
+        if gamma > 0.0 and not np.any(np.imag(phif)):
+            projected = _kernels.impurity_probe(omega, np.real(phif), wf, gamma, cimp, damp_probe,
+                                                _IMPURITY_EPS, _IMPURITY_LIMIT)
+            return coupling * 2.0 * temp * projected / damp_probe
     Delta = phif * damp_probe
     _, f = solve_quasiclassical(omega + 1j * h, Delta, wf, gamma, cimp, method)
     return gap_kernel(f, phif, wf, temp, coupling) / damp_probe

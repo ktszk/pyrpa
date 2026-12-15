@@ -268,6 +268,29 @@ def test_gap_from_eliashberg_io(tmp_path):
     # the wrong sign would give Delta(-k); confirm the test can actually tell them apart
     assert np.abs(exact_iw0 - exact_iw0[_minus_k_index(kfull)]).max() > 1.0e-3
 
+    # The stored gap is Delta(0)*(1 - c w_n^2); the w_n->0 fit must recover Delta(0)
+    # exactly, while reading iw_0 keeps a visible O((pi T)^2) error.
+    fit = P.gap_from_eliashberg(kfull, f'{d}/gap_wannier', sw_extrapolate=True,
+                                n_points=4, order=1, verbose=False)
+    scale = np.abs(exact_w0).max()
+    assert np.abs(fit - exact_w0).max() < 1.0e-9 * scale        # fit is exact for this model
+    assert np.abs(got - exact_w0).max() > 1.0e-3 * scale        # iw_0 is measurably biased
+
+    # gap_max sets the maximum ON the Fermi surface when eig/mu are supplied, and the
+    # zone-wide maximum otherwise -- the two differ for an anisotropic gap.
+    eps = -2.0 * (np.cos(2 * np.pi * kfull[:, 0]) + np.cos(2 * np.pi * kfull[:, 1]))
+    eig = np.repeat(eps[:, None], 2, axis=1)
+    target = 0.03
+    zone = P.gap_from_eliashberg(kfull, f'{d}/gap_wannier', gap_max=target, verbose=False)
+    assert abs(np.abs(zone).max() - target) < 1.0e-12
+    fs = P.gap_from_eliashberg(kfull, f'{d}/gap_wannier', eig=eig, mu=-0.5,
+                               gap_max=target, verbose=False)
+    _, gmax_fs, _ = P.fermi_surface_gap(eig, -0.5, fs)
+    assert abs(gmax_fs - target) < 1.0e-12
+    # unscaled keeps the stored amplitude
+    raw = P.gap_from_eliashberg(kfull, f'{d}/gap_wannier', verbose=False)
+    assert np.abs(raw).max() > 1.0e-6 and abs(np.abs(raw).max() - target) > 1.0e-6
+
     # A triplet gap on the irreducible k-points must be exported with the solvers' own
     # rule Delta(-k) = -P Delta(k) P.  A real p_x gap 2 sin(2 pi k_x) used to come back from
     # gap_wannier with Delta(-k) = Delta(k)^*, i.e. even in k and wrong on half the zone.
@@ -290,37 +313,6 @@ def test_gap_from_eliashberg_io(tmp_path):
     got = P.gap_from_eliashberg(kfull, str(tmp_path / 'gap_wannier'), sw_extrapolate=False,
                                 verbose=False)[:, 0, 0]
     assert np.abs(got - 2.0 * np.sin(2.0 * np.pi * kfull[:, 0])).max() < 1.0e-10
-
-    # The stored gap is Delta(0)*(1 - c w_n^2); the w_n->0 fit must recover Delta(0)
-    # exactly, while reading iw_0 keeps a visible O((pi T)^2) error.
-    tmp_path = _tmp_root / 'gap_from_eliashberg_extrapolates_away_the_matsubara_bias'
-    tmp_path.mkdir()
-    d, exact_iw0, exact_w0, kfull = _write_gap_wannier(tmp_path)
-    fit = P.gap_from_eliashberg(kfull, f'{d}/gap_wannier', sw_extrapolate=True,
-                                n_points=4, order=1, verbose=False)
-    raw = P.gap_from_eliashberg(kfull, f'{d}/gap_wannier', sw_extrapolate=False,
-                                verbose=False)
-    scale = np.abs(exact_w0).max()
-    assert np.abs(fit - exact_w0).max() < 1.0e-9 * scale        # fit is exact for this model
-    assert np.abs(raw - exact_w0).max() > 1.0e-3 * scale        # iw_0 is measurably biased
-
-    # gap_max sets the maximum ON the Fermi surface when eig/mu are supplied, and the
-    # zone-wide maximum otherwise -- the two differ for an anisotropic gap.
-    tmp_path = _tmp_root / 'gap_from_eliashberg_rescales_to_the_fermi_surface'
-    tmp_path.mkdir()
-    d, _, _, kfull = _write_gap_wannier(tmp_path)
-    eps = -2.0 * (np.cos(2 * np.pi * kfull[:, 0]) + np.cos(2 * np.pi * kfull[:, 1]))
-    eig = np.repeat(eps[:, None], 2, axis=1)
-    target = 0.03
-    zone = P.gap_from_eliashberg(kfull, f'{d}/gap_wannier', gap_max=target, verbose=False)
-    assert abs(np.abs(zone).max() - target) < 1.0e-12
-    fs = P.gap_from_eliashberg(kfull, f'{d}/gap_wannier', eig=eig, mu=-0.5,
-                               gap_max=target, verbose=False)
-    _, gmax_fs, _ = P.fermi_surface_gap(eig, -0.5, fs)
-    assert abs(gmax_fs - target) < 1.0e-12
-    # unscaled keeps the stored amplitude
-    raw = P.gap_from_eliashberg(kfull, f'{d}/gap_wannier', verbose=False)
-    assert np.abs(raw).max() > 1.0e-6 and abs(np.abs(raw).max() - target) > 1.0e-6
 
     # The loaded gap must be a drop-in for the gap_sym one: same layout, and it must
     # reproduce the normal state above Tc.
@@ -402,12 +394,6 @@ def test_energy_scale_diagnostic():
     _, gmax_big, _ = P.fermi_surface_gap(eig, -0.4, d_wave)
     assert gmax_big > 0.8 * D0
 
-    # nmr scale check uses the fermi surface gap
-    N = 96
-    Nk, klist = P.gen_klist(N, N, 1, sw_pp=False)
-    kx, ky = klist[:, 0], klist[:, 1]
-    eig = (-2.0 * (np.cos(2 * np.pi * kx) + np.cos(2 * np.pi * ky))).reshape(Nk, 1)
-    d_wave = _gap(np.cos(2 * np.pi * kx) - np.cos(2 * np.pi * ky), Nk, 0.05)
     # Judged against max|Delta|=0.05 this broadening looks fine; judged against the gap
     # actually present on the (pi,pi) pocket it is over-smeared, and only the second
     # reading is physical.
@@ -441,74 +427,42 @@ def test_energy_scale_diagnostic():
 # --------------------------------------------------------------------------- #
 #  physics: Knight shift
 # --------------------------------------------------------------------------- #
-def test_knight_shift():
-    """Knight shift: singlet vanishes, triplet survives, line nodes stay finite at low T."""
-    # K_s/K_n -> 0 for a singlet (Yosida) but stays finite in the channel
-    # perpendicular to the d-vector (sw_spsym=True).
-    N = 192
+def test_knight_shift_and_hebel_slichter_peak_for_full_gap():
+    """Use the same s-wave sweep for the Knight shift and the relaxation peak."""
+    N, D0 = 192, 0.05
     hamk, klist, olist, Smat, mu = _square_lattice(N)
     Nk = len(klist)
-    D0 = 0.05
     tc = P.bcs_temp_c(D0)
     q, m = P.nmr_qmesh(N, N, 1, 4, 4, 1)
     hf = m * P.hyperfine_form_factor(q)
+
+    def sweep(gap, reduced_t, triplet=False):
+        return P.nmr_sweep(hamk, gap, klist, q, mu, reduced_t * tc, tc, Smat, olist, idelta=1.0e-3,
+                           sw_spsym=triplet, hf_weight=hf, verbose=False)
+
     dk = _gap(np.ones(Nk), Nk, D0)
-    temps = np.array([0.12, 1.05]) * tc
-
-    sing = P.nmr_sweep(hamk, dk, klist, q, mu, temps, tc, Smat, olist,
-                       idelta=1.0e-3, sw_spsym=False, hf_weight=hf, verbose=False)
-    trip = P.nmr_sweep(hamk, dk, klist, q, mu, temps, tc, Smat, olist,
-                       idelta=1.0e-3, sw_spsym=True, hf_weight=hf, verbose=False)
-
-    assert sing['K_ratio'][0] < 0.02          # Yosida: gone at T/Tc = 0.12
+    temps = np.r_[0.12, np.linspace(0.15, 1.02, 10), 1.05]
+    sing = sweep(dk, temps)
+    trip = sweep(dk, temps[[0, -1]], triplet=True)
+    assert sing['K_ratio'][0] < 0.02          # Yosida suppression at T/Tc = 0.12
     assert trip['K_ratio'][0] > 0.80          # transverse channel survives
-    # above Tc the gap is identically zero, so both must return exactly the normal state
-    assert abs(sing['K_ratio'][1] - 1.0) < 1.0e-12
-    assert abs(trip['K_ratio'][1] - 1.0) < 1.0e-12
-    assert sing['gap_ratio'][1] == 0.0
+    for result in (sing, trip):
+        assert abs(result['K_ratio'][-1] - 1.0) < 1.0e-12
+        assert result['gap_ratio'][-1] == 0.0
 
-    # A d-wave gap leaves a Fermi surface at the nodes, so K ~ T does not
-    # collapse the way the fully gapped s-wave one does.
-    N = 192
-    hamk, klist, olist, Smat, mu = _square_lattice(N)
-    Nk = len(klist)
+    # Compare with the nodal d-wave gap at T/Tc = 0.15.
     kx, ky = klist[:, 0], klist[:, 1]
-    D0 = 0.05
-    tc = P.bcs_temp_c(D0)
-    q, m = P.nmr_qmesh(N, N, 1, 4, 4, 1)
-    hf = m * P.hyperfine_form_factor(q)
-    temps = np.array([0.15]) * tc
-
-    s = P.nmr_sweep(hamk, _gap(np.ones(Nk), Nk, D0), klist, q, mu, temps, tc, Smat,
-                    olist, idelta=1.0e-3, hf_weight=hf, verbose=False)
-    d = P.nmr_sweep(hamk, _gap(np.cos(2 * np.pi * kx) - np.cos(2 * np.pi * ky), Nk, D0),
-                    klist, q, mu, temps, tc, Smat, olist, idelta=1.0e-3,
-                    hf_weight=hf, verbose=False)
-    assert d['K_ratio'][0] > 5.0 * s['K_ratio'][0]
+    d = sweep(_gap(np.cos(2 * np.pi * kx) - np.cos(2 * np.pi * ky), Nk, D0), temps[1:2])
+    assert d['K_ratio'][0] > 5.0 * sing['K_ratio'][1]
     assert 0.05 < d['K_ratio'][0] < 0.6
 
-
-# --------------------------------------------------------------------------- #
-#  physics: 1/(T1 T)
-# --------------------------------------------------------------------------- #
-def test_hebel_slichter_peak_for_full_gap():
-    """A fully gapped singlet must overshoot the normal state just below Tc
-    (case-I coherence factor + the BCS density-of-states pile-up)."""
-    N = 192
-    hamk, klist, olist, Smat, mu = _square_lattice(N)
-    Nk = len(klist)
-    D0 = 0.05
-    tc = P.bcs_temp_c(D0)
-    q, m = P.nmr_qmesh(N, N, 1, 4, 4, 1)
-    hf = m * P.hyperfine_form_factor(q)
-    temps = np.linspace(0.15, 1.02, 10) * tc
-    r = P.nmr_sweep(hamk, _gap(np.ones(Nk), Nk, D0), klist, q, mu, temps, tc, Smat,
-                    olist, idelta=1.0e-3, hf_weight=hf, verbose=False)
-    peak = np.nanmax(r['R_ratio'])
-    t_peak = r['t_red'][np.nanargmax(r['R_ratio'])]
-    assert peak > 1.3                          # a real coherence peak, not just noise
-    assert 0.5 < t_peak < 1.0                  # located just below Tc
-    assert r['R_ratio'][0] < 0.5 * peak        # and it collapses on cooling
+    # The singlet coherence peak just below Tc collapses on cooling.
+    relaxation = sing['R_ratio'][1:-1]
+    peak = np.nanmax(relaxation)
+    t_peak = sing['t_red'][1:-1][np.nanargmax(relaxation)]
+    assert peak > 1.3
+    assert 0.5 < t_peak < 1.0
+    assert relaxation[0] < 0.5 * peak
 
 
 def test_line_nodes_give_power_law_relaxation():
@@ -552,9 +506,10 @@ def test_normal_state_limits():
     D0 = 0.05
     tc = P.bcs_temp_c(D0)
     q, m = P.nmr_qmesh(N, N, 1, 4, 4, 1)
+    hf = m * P.hyperfine_form_factor(q)
     r = P.nmr_sweep(hamk, _gap(np.ones(Nk), Nk, D0), klist, q, mu,
                     np.array([1.1, 2.0]) * tc, tc, Smat, olist, idelta=4.0e-3,
-                    hf_weight=m * P.hyperfine_form_factor(q), verbose=False)
+                    hf_weight=hf, verbose=False)
     assert np.allclose(r['K_sc'], r['K_n'])
     assert np.allclose(r['R_sc'], r['R_n'])
     assert np.allclose(r['K_ratio'], 1.0)
@@ -562,14 +517,10 @@ def test_normal_state_limits():
 
     # Delta(0)=0 with a forced Tc: the BdG bubble must reproduce the normal-state
     # bubble at every temperature, checking the GG/FF split has no leftover offset.
-    N = 48
-    hamk, klist, olist, Smat, mu = _square_lattice(N)
-    Nk = len(klist)
-    q, m = P.nmr_qmesh(N, N, 1, 4, 4, 1)
     dk = np.zeros((Nk, 1, 1), dtype=np.complex128)
     tc = 0.02
     r = P.nmr_sweep(hamk, dk, klist, q, mu, np.array([0.3, 0.7]) * tc, tc, Smat, olist,
-                    idelta=4.0e-3, hf_weight=m * P.hyperfine_form_factor(q), verbose=False)
+                    idelta=4.0e-3, hf_weight=hf, verbose=False)
     # gap_ratio is non-zero (T < Tc) so the SC branch really did run
     assert np.all(r['gap_ratio'] > 0.0)
     assert np.allclose(r['K_ratio'], 1.0, atol=1.0e-8)

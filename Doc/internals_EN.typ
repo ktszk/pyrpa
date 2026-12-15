@@ -139,6 +139,13 @@ With SOC the Arnoldi method is required. The power method has no branch tracking
 
 The Krylov dimension of the symmetry-free version (`flibs.linearized_eliashberg_nosym`) is `nosym_arnoldi_m` in `main.py`.
 
+`plibs.calc_lin_eliash_nosym` sends the list of pair momenta to `flibs.linearized_eliashberg_nosym_scan`.
+For a fixed normal state, the momentum dependence of the interaction is through the transfer $k-k'$.
+The scan shares the transformed interaction across all $Q$ and starts each solve independently from the same seed.
+It returns the eigenvalues in input order and the gap at the first maximum.
+`PYRPA_NOSYM_CACHE_MB` limits storage of the transformed interaction (default 512 MiB).
+When the active blocks exceed this limit or the limit is zero, the solver transforms one block at a time.
+
 == MaxEnt analytic continuation (`sw_maxent`)
 
 `plibs.spectrum_on_path` (option=4) and `plibs.output_Fk` (option=16) use MaxEnt instead of Padé with `sw_maxent=True` (default False); the `ana_cont` package is required. `main.py` uses Padé only. For a $Sigma$ on the IR basis, MaxEnt is stable regardless of `ir_eps`.

@@ -17,7 +17,9 @@ and the 2x2 spin gap matrix
     singlet : Delta_hat = i sigma_y                       (Delta = phi(k) Damp)
     triplet : Delta_hat = (d_hat . sigma) i sigma_y       (d-vector along d_hat).
 
-The matrix square root is taken by eigendecomposition of N_hat^2 (batched over
+For the three channels in calc_spin_pauli the 4x4 problem splits into scalar
+spin sectors handled by solve_gap. For general d-vectors the matrix square
+root is taken by eigendecomposition of N_hat^2 (batched over
 Fermi-surface points and Matsubara frequencies).  The normal (g) and anomalous
 (f) 2x2 blocks of g_hat give the DOS and the gap equation (projected onto the
 pairing channel).  This reproduces singlet Pauli limiting and, for triplet,
@@ -146,8 +148,11 @@ def solve_gap_spin(coupling: float, temp: float, omega: np.ndarray, wf: np.ndarr
                    eps: float = 1e-8, itemax: int = 400, mix: float = 0.5) -> float:
     """
     @brief Self-consistent homogeneous gap amplitude for a singlet or triplet
-    (d-vector) channel in a Zeeman field h (Maki), via the 4x4 Nambu(x)spin g_hat.
+    (d-vector) channel in a Zeeman field h (Maki).
     Gap equation: Damp = lambda * T sum_n < phi* tr(Shat^dag f)/tr(Shat^dag Shat) >.
+    For real omega, the singlet and the triplets with dvec exactly (0, 0, 1) (d || h) or
+    (1, 0, 0) (d _|_ h) reduce to scalar spin sectors solved by _eilenberger.solve_gap;
+    every other case uses the 4x4 Nambu(x)spin g_hat.
     @param  coupling: dimensionless separable pairing coupling lambda
     @param      temp: temperature k_B*T [eV]
     @param     omega: positive Matsubara frequencies [Nw] (the -omega half is added internally)
@@ -162,6 +167,15 @@ def solve_gap_spin(coupling: float, temp: float, omega: np.ndarray, wf: np.ndarr
     @param       mix: linear-mixing factor for the self-consistency update
     @return Damp [eV]
     """
+    # For singlet and d along z, the two blocks have frequencies w +/- i h.
+    # For d along x, i h is a multiple of the identity in each equal-spin
+    # block and drops out of the anomalous propagator on the Matsubara axis.
+    opposite = channel == 'singlet' or (channel == 'triplet' and np.array_equal(dvec, (0, 0, 1)))
+    equal = channel == 'triplet' and np.array_equal(dvec, (1, 0, 0))
+    if (opposite or equal) and np.isrealobj(omega):
+        return _eilenberger.solve_gap(temp, wf, phif, omega, 0.0, 1.0e8, coupling, h=h if opposite else 0.0,
+                                      damp_init=damp_init, eps=eps, itemax=itemax, mix=mix)
+
     Shat = gap_matrix(channel, dvec)
     trSS = np.trace(np.conj(Shat).T @ Shat).real               # tr(S^dag S)
     Sd = np.conj(Shat).T

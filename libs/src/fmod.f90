@@ -1865,6 +1865,68 @@ subroutine get_ffermi(ffermi,eig,mu,temp,Nk,Norb) bind(C)
   !$omp end parallel do
 end subroutine get_ffermi
 
+subroutine sum_fermi(total,eig,kweight,mu,temp,offset,Nk,Norb,Nweight) bind(C)
+  !> Sum the occupations for one trial chemical potential without storing ffermi.
+  !!@param  total,out: weighted sum of the band occupations minus offset at each k
+  !!@param     eig,in: energies at k-points, with the band index varying fastest
+  !!@param kweight,in: optional weights of the k-points
+  !!@param      mu,in: chemical potential
+  !!@param    temp,in: temperature
+  !!@param  offset,in: reference filling per k-point
+  !!@param      Nk,in: number of k-points
+  !!@param    Norb,in: number of orbitals
+  !!@param Nweight,in: 0 for unit weights, Nk otherwise
+  use,intrinsic:: iso_c_binding, only:c_int64_t,c_double
+  implicit none
+  integer(c_int64_t),intent(in):: Nk,Norb,Nweight
+  real(c_double),intent(in):: mu,temp,offset
+  real(c_double),intent(in),dimension(Norb*Nk):: eig
+  real(c_double),intent(in),dimension(Nweight):: kweight
+  real(c_double),intent(out):: total
+
+  integer(c_int64_t),parameter:: block_size=2048
+  integer(c_int64_t) i,j,k,lo,hi
+  real(c_double) itemp,part,occ
+  real(c_double),dimension((Nk+block_size-1)/block_size):: blocks
+
+  itemp=0.5d0/max(temp,1.0d-12)
+  ! Fixed blocks keep the summation order independent of the OpenMP thread count.
+  !$omp parallel do if(Nk>block_size) private(i,j,lo,hi,part,occ)
+  do k=1,size(blocks)
+     lo=(k-1)*block_size
+     hi=min(k*block_size,Nk)
+     part=0.0d0
+     if(Nweight==0)then
+        !$omp simd reduction(+:part)
+        do i=lo*Norb+1,hi*Norb
+           part=part+(0.5d0-0.5d0*tanh((eig(i)-mu)*itemp))
+        end do
+        !$omp end simd
+     else if(Norb==1)then
+        !$omp simd reduction(+:part) private(occ)
+        do i=lo+1,hi
+           occ=0.5d0-0.5d0*tanh((eig(i)-mu)*itemp)
+           part=part+kweight(i)*(occ-offset)
+        end do
+        !$omp end simd
+     else
+        do i=lo+1,hi
+           occ=0.0d0
+           !$omp simd reduction(+:occ)
+           do j=(i-1)*Norb+1,i*Norb
+              occ=occ+(0.5d0-0.5d0*tanh((eig(j)-mu)*itemp))
+           end do
+           !$omp end simd
+           part=part+kweight(i)*(occ-offset)
+        end do
+     end if
+     blocks(k)=part
+  end do
+  !$omp end parallel do
+  total=sum(blocks)
+  if(Nweight==0) total=total-offset*Nk
+end subroutine sum_fermi
+
 subroutine get_imass0(imk,klist,ham_r,rvec,Nk,Nr,Norb) bind(C)
   use constant
   use,intrinsic:: iso_c_binding, only:c_int32_t,c_int64_t,c_double

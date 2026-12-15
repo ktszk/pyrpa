@@ -33,6 +33,7 @@ def _bind(name, *args):
 _bulk = _bind('bulk_gap_native', F, F, F, F, Int, Int, Real, Real, Real, Int, Real)
 _density = _bind('superfluid_native', F, F, F, Int, Int, Real)
 _gf = _bind('uniform_gf', Z, Z, Z, Z, F, Int, Int, Real, Real, Int, Real, Int)
+_probe = _bind('impurity_probe', F, F, F, F, Int, Int, Real, Real, Real, Real, Int)
 _gap = _bind('uniform_gap', F, Z, Z, F, Int, Int, Real, Real, Int, Real, Int, Real, Real, Real, Int)
 _project = _bind('band_diag_linear', Z, Z, Z, I, F, Int, Int, Int, Int, Int)
 _symmetry = _bind('symm_map', I, I, I, I, I, Int, Int)
@@ -45,14 +46,22 @@ def _vector(a, dtype):
     return v
 
 
-def _fields(omega, phi, weights):
-    om = _vector(omega, complex)
-    p = _vector(phi, complex)
+def _fields(omega, phi, weights, dtype=complex):
+    om = _vector(omega, dtype)
+    p = _vector(phi, dtype)
     w = _vector(weights, float)
     norm = w.sum()
     if len(w) != len(p) or not np.isfinite(norm) or norm <= 0:
         raise ValueError('need one weight per FS point and a positive weight sum')
     return om, p, w / norm
+
+
+def impurity_probe(omega, phi, weights, gamma, cimp, probe, eps, itemax):
+    """Sum <phi f> over positive frequencies for a real zero-field impurity probe."""
+    om, p, w = _fields(omega, phi, weights, float)
+    projected = np.empty(1, dtype=float)
+    _probe(projected, om, p, w, len(p), len(om), gamma, cimp, probe, eps, itemax)
+    return float(projected[0])
 
 
 def uniform_gf(omega, delta, weights, gamma, cimp, method, eps, itemax):

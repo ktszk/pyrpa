@@ -326,6 +326,18 @@ subroutine mkfk_trs_nsoc(fk,Gk,delta,Nk,Nw,Norb)
   integer(c_int32_t) i,j,l,m
   complex(c_double),dimension(Norb,Norb):: cmat1
 
+  ! One orbital: keep the same real diagonal as in the Hermitian completion below.
+  if(Norb==1)then
+     !$omp parallel do collapse(2) private(i,j)
+     do j=1,Nw
+        do i=1,Nk
+           fk(i,j,1,1)=-dble(Gk(i,j,1,1)*delta(i,j,1,1)*conjg(Gk(i,j,1,1)))
+        end do
+     end do
+     !$omp end parallel do
+     return
+  end if
+
   !$omp parallel do collapse(2) private(i,j,l,m,cmat1)
   do j=1,Nw
      do i=1,Nk

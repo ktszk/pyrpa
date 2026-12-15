@@ -53,6 +53,7 @@ python tests/run_all.py --runslow       # slow マーカー付きも含めて全
 - **厳密参照解** — Matsubara カットオフ誤差を含まない解析解
   - `exact_chi0_1orb(eps_full, qlist, mlist, temp, mu)` — Lindhard 泡 (コードの符号規約 χ>0)
 - **数値ヘルパー**
+  - `band_diag_reference(data, mesh, k, u)` — 軌道行列の周期的な三線形補間とバンド対角成分への射影を NumPy で検算
   - `rel_err(a, b)`
 - **物理アサーション** — 「物理として成立すべき性質」を一行で検査
   - `assert_hermitian(m)` / `assert_positive_semidefinite(m)` — 静的 χs/χc 行列など
@@ -86,5 +87,4 @@ if __name__ == '__main__':
 
 時間のかかるテストは `@T.slow` (`_tools.slow`) を付ける。pytest・単体実行・`run_all.py` のいずれでも既定では
 スキップされ、`--runslow` を付けたときだけ実行される (pytest の無い環境でも使える)。
-現在は `test_eilenberger.py` の全 54 本のうち 4 本が対象。これだけでファイル全体の実行時間の約 7 割を占めるため,
-既定の実行はおおよそ半分以下になります（57 本時点の実測例: 全 57 本 854 s → 既定 53 本 394 s）。
+`test_eilenberger.py` では、計算時間の長い 4 件にこの指定を付けている。

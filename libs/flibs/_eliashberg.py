@@ -8,7 +8,8 @@ from libs.flibs._green import _overlap_arg
 __all__ = [
     'linearized_eliashberg', 'linearized_eliashberg_soc', 'nonlinear_eliashberg', 'conv_delta_orb_to_band',
     'conv_delta_orb_to_band_soc', 'gen_Fk', 'gen_Fk_soc', 'get_initial_delta', 'get_band_to_orb_delta', 'remap_gap',
-    'get_vdelta_nosym', 'linearized_eliashberg_nosym', 'conv_delta_orb_to_band_nosym'
+    'get_vdelta_nosym', 'linearized_eliashberg_nosym', 'linearized_eliashberg_nosym_scan',
+    'gap_norms_nosym', 'conv_delta_orb_to_band_nosym'
 ]
 
 # --- ctypes signatures: set once at import.
@@ -93,6 +94,24 @@ _loader._lib.lin_eliash_nosym.argtypes = [
     ctypes.POINTER(ctypes.c_double)                             # lambda_out (out)
 ]
 _loader._lib.lin_eliash_nosym.restype = None
+# The scan passes [Nq, 3] in the iQ slot and returns all eigenvalues and the first maximum.
+_loader._lib.lin_eliash_nosym_scan.argtypes = _loader._lib.lin_eliash_nosym.argtypes[:-1] + [
+    ctypes.POINTER(ctypes.c_int64),   # Nq
+    _loader.c_array(np.float64),      # lambda_q (out)
+    ctypes.POINTER(ctypes.c_int64)    # ibest (out, 1-based)
+]
+_loader._lib.lin_eliash_nosym_scan.restype = None
+_loader._lib.gap_norms_nosym.argtypes = [
+    _loader.c_array(np.float64),     # norms (out)
+    _loader.c_array(np.complex128),  # delta
+    _loader.c_array(np.int64),       # kmap
+    _loader.c_array(np.int64),       # slist
+    _loader.c_array(np.int64),       # iQ
+    ctypes.POINTER(ctypes.c_int64), ctypes.POINTER(ctypes.c_int64),           # Norb, Nkall
+    ctypes.POINTER(ctypes.c_int64), ctypes.POINTER(ctypes.c_int64),           # Nw, Nx
+    ctypes.POINTER(ctypes.c_int64), ctypes.POINTER(ctypes.c_int64)            # Ny, Nz
+]
+_loader._lib.gap_norms_nosym.restype = None
 _loader._lib.conv_delta_orb_to_band_nosym.argtypes = [
     _loader.c_array(np.complex128),  # deltab (out)
     _loader.c_array(np.complex128),  # delta
@@ -363,6 +382,8 @@ def linearized_eliashberg_nosym(Vdelta: np.ndarray, Gk: np.ndarray, init_delta: 
     @brief Solve the linearized Eliashberg equation without any symmetry (no TRS/inversion, full BZ,
     spin-orbital basis) for pairs (k+Q,-k) with a fixed pair momentum Q on the k-mesh.
     No singlet/triplet projection is applied: the leading eigenvalue of the full kernel is returned.
+    The transformed interaction is reused within this solve if its active blocks fit in
+    PYRPA_NOSYM_CACHE_MB (MiB, default 512). Set it to 0 to keep only the block map.
     @param     Vdelta: Pairing interaction from get_vdelta_nosym [Nchi, Nchi, Nw, Nkall] complex128 (read only)
     @param         Gk: Green's function on the full k-grid [Norb, Norb, Nw, Nkall] complex128
     @param init_delta: Orbital-basis initial gap, frequency independent [Norb, Norb, Nkall] complex128
@@ -379,17 +400,91 @@ def linearized_eliashberg_nosym(Vdelta: np.ndarray, Gk: np.ndarray, init_delta: 
     @return     delta: Linearized gap function [Norb, Norb, Nw, Nkall] complex128 (w_n > 0)
     @return lambda_eliash: Physical (largest real part) Eliashberg eigenvalue (>1 means T<Tc)
     """
-    Norb, Nchi = len(Gk), len(olist)
-    Nkall, Nw = len(kmap), len(Gk[0, 0])
-    delta = np.zeros((Norb, Norb, Nw, Nkall), dtype=np.complex128)
-    lambda_out = ctypes.c_double(0.0)
+    delta, lambdas, _ = linearized_eliashberg_nosym_scan(Vdelta, Gk, init_delta, Vmat, olist, kmap, Nx, Ny, Nz,
+                                                         temp, [iQ], eps, itemax, arnoldi_m)
+    return delta, float(lambdas[0])
+
+
+def linearized_eliashberg_nosym_scan(Vdelta: np.ndarray, Gk: np.ndarray, init_delta: np.ndarray, Vmat: np.ndarray,
+                                    olist: np.ndarray, kmap: np.ndarray, Nx: int, Ny: int, Nz: int, temp: float,
+                                    qlist: list | np.ndarray, eps: float = 1.0e-5, itemax: int = 300,
+                                    arnoldi_m: int = 30) -> tuple[np.ndarray, np.ndarray, int]:
+    """
+    @brief Solve on the full BZ for a list of pair momenta sharing the same transformed interaction.
+    Each solve starts from init_delta. The cache is local to this call and bounded by PYRPA_NOSYM_CACHE_MB.
+    @param     Vdelta: Pairing interaction from get_vdelta_nosym [Nchi, Nchi, Nw, Nkall] complex128 (read only)
+    @param         Gk: Green's function on the full k-grid [Norb, Norb, Nw, Nkall] complex128
+    @param init_delta: Orbital-basis initial gap, frequency independent [Norb, Norb, Nkall] complex128
+    @param       Vmat: SOC-type interaction matrix [Nchi, Nchi] float64
+    @param      olist: Orbital-pair list of chi [Nchi, 2] int64 (1-based)
+    @param       kmap: Integer mesh coordinates of each k-point [Nkall, 3] int64
+    @param   Nx,Ny,Nz: k-grid dimensions
+    @param       temp: Temperature in eV
+    @param      qlist: Pair momenta in integer mesh units [Nq, 3] int64
+    @param        eps: Convergence tolerance
+    @param     itemax: Maximum number of iterations (power method)
+    @param  arnoldi_m: Krylov subspace dimension (0 = power method, >0 = Arnoldi)
+    @return     delta: Gap function at the first maximum of lambdas [Norb, Norb, Nw, Nkall] complex128 (w_n > 0)
+    @return   lambdas: Physical Eliashberg eigenvalue of each Q in input order [Nq] float64
+    @return     ibest: Zero-based index of the first maximum in lambdas
+    """
+    qlist = np.ascontiguousarray(qlist, dtype=np.int64)
+    if qlist.ndim != 2 or qlist.shape[1] != 3 or len(qlist) == 0:
+        raise ValueError('linearized_eliashberg_nosym_scan: qlist must contain at least one three-component '
+                         'pair momentum')
+    if arnoldi_m <= 0 and itemax <= 0:
+        raise ValueError('linearized_eliashberg_nosym_scan: the power method needs at least one iteration')
+    olist = np.asfortranarray(olist, dtype=np.int64)
+    Norb, ncol, Nw, Nkall = Gk.shape
+    Nchi = len(olist)
     init = np.ascontiguousarray(init_delta, dtype=np.complex128)
-    _loader._lib.lin_eliash_nosym(delta, Vdelta, Gk, init, Vmat, olist, kmap, np.asarray(iQ, dtype=np.int64),
-                                  _loader.dbl(temp), _loader.dbl(eps), _loader.i64(Nkall), _loader.i64(Nw),
-                                  _loader.i64(Nchi), _loader.i64(Norb), _loader.i64(Nx), _loader.i64(Ny),
-                                  _loader.i64(Nz), _loader.i64(itemax), _loader.i64(arnoldi_m),
-                                  ctypes.byref(lambda_out))
-    return delta, lambda_out.value
+    if Norb != ncol or min(Norb, Nw, Nchi) <= 0 or init.shape != (Norb, Norb, Nkall):
+        raise ValueError('linearized_eliashberg_nosym_scan: init_delta and Gk must use the same spin-orbitals '
+                         'and k-points')
+    if olist.shape != (Nchi, 2) or Vmat.shape != (Nchi, Nchi) or Vdelta.shape != (Nchi, Nchi, Nw, Nkall):
+        raise ValueError('linearized_eliashberg_nosym_scan: inconsistent interaction and orbital-pair dimensions')
+    if min(Nx, Ny, Nz) <= 0 or Nkall != Nx*Ny*Nz or kmap.shape != (Nkall, 3):
+        raise ValueError('linearized_eliashberg_nosym_scan: Gk and kmap must be on the full mesh')
+    if np.any(kmap < 0) or np.any(kmap >= (Nx, Ny, Nz)) or np.any(olist < 1) or np.any(olist > Norb):
+        raise ValueError('linearized_eliashberg_nosym_scan: kmap or olist index out of range')
+    delta = np.empty_like(Gk, dtype=np.complex128, order='C')
+    lambdas = np.empty(len(qlist), dtype=np.float64)
+    ibest = ctypes.c_int64()
+    _loader._lib.lin_eliash_nosym_scan(delta, Vdelta, Gk, init, Vmat, olist, kmap, qlist, _loader.dbl(temp),
+                                       _loader.dbl(eps), _loader.i64(Nkall), _loader.i64(Nw), _loader.i64(Nchi),
+                                       _loader.i64(Norb), _loader.i64(Nx), _loader.i64(Ny), _loader.i64(Nz),
+                                       _loader.i64(itemax), _loader.i64(arnoldi_m), _loader.i64(len(qlist)),
+                                       lambdas, ctypes.byref(ibest))
+    return delta, lambdas, ibest.value-1
+
+
+def gap_norms_nosym(delta: np.ndarray, kmap: np.ndarray, slist: np.ndarray, Nx: int, Ny: int, Nz: int,
+                    iQ: tuple | np.ndarray = (0, 0, 0)) -> np.ndarray:
+    """
+    @brief Squared gap norms on the full BZ using only fermion exchange for negative frequencies.
+    @param   delta: Positive-frequency gap [Norb, Norb, Nw, Nkall] complex128
+    @param    kmap: Integer mesh coordinates [Nkall, 3] int64
+    @param   slist: Spin label of each orbital [Norb] int64
+    @param Nx,Ny,Nz: k-grid dimensions
+    @param      iQ: Pair momentum in integer mesh units
+    @return  norms: Total, even-frequency, odd-frequency and equal-spin squared norms
+    """
+    delta = np.ascontiguousarray(delta, dtype=np.complex128)
+    kmap = np.ascontiguousarray(kmap, dtype=np.int64)
+    slist = np.ascontiguousarray(slist, dtype=np.int64)
+    iQ = np.ascontiguousarray(iQ, dtype=np.int64)
+    Norb, ncol, Nw, Nkall = delta.shape
+    mesh = (Nx, Ny, Nz)
+    if Norb != ncol or slist.shape != (Norb,) or iQ.shape != (3,):
+        raise ValueError('gap_norms_nosym: delta must be square, with one spin label per orbital and a 3-vector iQ')
+    if min(mesh) <= 0 or Nkall != Nx*Ny*Nz or kmap.shape != (Nkall, 3):
+        raise ValueError('gap_norms_nosym: delta and kmap must be on the full mesh')
+    if np.any(kmap < 0) or np.any(kmap >= mesh):
+        raise ValueError('gap_norms_nosym: kmap coordinates outside the mesh')
+    norms = np.empty(4, dtype=np.float64)
+    _loader._lib.gap_norms_nosym(norms, delta, kmap, slist, iQ, _loader.i64(Norb), _loader.i64(Nkall),
+                                _loader.i64(Nw), _loader.i64(Nx), _loader.i64(Ny), _loader.i64(Nz))
+    return norms
 
 
 def conv_delta_orb_to_band_nosym(delta: np.ndarray, uni: np.ndarray, kmap: np.ndarray, Nx: int, Ny: int, Nz: int,

@@ -29,16 +29,9 @@ def test_flex_projection():
     for mesh in [(2, 3, 1), (3, 2, 4)]:
         shape = (*mesh, 3, 3, 6)
         sig = rng.normal(size=shape) + 1j*rng.normal(size=shape)
-        result = _conductivity._band_diag_linear(sig.reshape(-1, 3, 3, 6), mesh, k, u)
-        for i, v in enumerate(k):
-            x = v * mesh
-            base = np.floor(x).astype(int)
-            frac = x-base
-            mat = np.zeros((3, 3, 6), complex)
-            for c in np.ndindex(2, 2, 2):
-                mat += np.prod(np.where(c, frac, 1-frac))*sig[tuple((base+c) % mesh)]
-            ref = np.einsum('na,abe,nb->ne', u[i], mat, u[i].conj())
-            np.testing.assert_allclose(result[i], ref, atol=1e-13)
+        data = sig.reshape(-1, 3, 3, 6)
+        result = _conductivity._band_diag_linear(data, mesh, k, u)
+        np.testing.assert_allclose(result, T.band_diag_reference(data, mesh, k, u), atol=1e-13)
 
 
 def test_uniform_impurities():

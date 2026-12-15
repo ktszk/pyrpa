@@ -125,21 +125,9 @@ def build_tau(tau_mode: str, units: _units.Units, eig: np.ndarray, mu: float, te
     raise ValueError(f"unknown tau_mode '{tau_mode}' (use 'const', 'e2', 'dos', 'epa' or 'flex')")
 
 
-def _fold_index(rvec_s: np.ndarray, Nx: int, Ny: int, Nz: int) -> np.ndarray:
-    '''Flat index of R mod (Nx, Ny, Nz) on the C-ordered mesh of gen_klist(sw_pp=False).'''
-    return ((rvec_s[:, 0] % Nx)*Ny+rvec_s[:, 1] % Ny)*Nz+rvec_s[:, 2] % Nz
-
-
 def _sigma_k(sig_w: np.ndarray, idx: np.ndarray, Nx: int, Ny: int, Nz: int) -> np.ndarray:
-    '''
-    Sigma(k) = sum_R Sigma(R) e^{-2 pi i k.R} [Nk, Norb, Norb] at the points of the (Nx, Ny, Nz)
-    mesh, for ONE frequency sig_w [Norb, Norb, Nr]: at k = m/N the phase depends on R only through
-    R mod N (idx, from _fold_index), so folding R onto the mesh and one FFT give that sum exactly.
-    '''
-    Norb, _, Nr = sig_w.shape
-    buf = np.zeros((Nx*Ny*Nz, Norb*Norb), dtype=np.complex128)
-    np.add.at(buf, idx, sig_w.reshape(Norb*Norb, Nr).T)
-    return np.fft.fftn(buf.reshape(Nx, Ny, Nz, Norb*Norb), axes=(0, 1, 2)).reshape(-1, Norb, Norb)
+    """Sigma(k) [Nk, Norb, Norb] for one frequency sig_w [Norb, Norb, Nr]."""
+    return _lattice._fft_mesh(sig_w.transpose(2, 0, 1), idx, Nx, Ny, Nz)
 
 
 def _band_diag_linear(sig_m: np.ndarray, mesh: tuple, klist: np.ndarray, uni: np.ndarray) -> np.ndarray:
@@ -177,7 +165,7 @@ def _sigma_band_diag(sig_r: np.ndarray, rvec_s: np.ndarray, uni: np.ndarray, Nx:
     (U = uni[k]^H).  Sigma(k) = sum_R Sigma(R) e^{-2 pi i k.R} (as spectrum_on_path).
     '''
     Norb, _, Nw, Nr = sig_r.shape
-    idx = _fold_index(rvec_s, Nx, Ny, Nz)
+    idx = _lattice._fold_index(rvec_s, Nx, Ny, Nz)
     snn = np.empty((Nx*Ny*Nz, Norb, Nw), dtype=np.complex128)
     for n in range(Nw):   # one frequency at a time: Sigma(k) itself is Nk*Norb^2 per frequency
         sk = _sigma_k(sig_r[:, :, n, :], idx, Nx, Ny, Nz)
@@ -390,7 +378,7 @@ def flex_quasiparticles(eig: np.ndarray, Nx: int, Ny: int, Nz: int, ham_r: np.nd
     egrid = de*temp*np.arange(-Ng, Ng+1)
     zl = np.concatenate([[-h, 0.0, h], egrid]).astype(np.complex128)
     mx, my, mz = _self_mesh(npz, fname)
-    idx = _fold_index(rvec_s, mx, my, mz)
+    idx = _lattice._fold_index(rvec_s, mx, my, mz)
     sig_c = np.stack([_sigma_k(sig_r[:, :, n, :], idx, mx, my, mz) for n in range(Npd)], axis=-1)
     _, klist_c = _lattice.gen_klist(mx, my, mz, sw_pp=False)
     eig_c, uni_c = _bands.get_eigs(klist_c, ham_r, S_r, rvec)

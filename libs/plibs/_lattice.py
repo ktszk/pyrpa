@@ -379,6 +379,20 @@ def gen_klist(Nx: int, Ny: int, Nz: int | None = None, sw_pp: bool = True, kz: f
     return len(klist), klist
 
 
+def _fold_index(rvec: np.ndarray, Nx: int, Ny: int, Nz: int) -> np.ndarray:
+    """Flat index of integer R modulo the periodic mesh in gen_klist(sw_pp=False) order."""
+    return ((rvec[:, 0] % Nx)*Ny + rvec[:, 1] % Ny)*Nz + rvec[:, 2] % Nz
+
+
+def _fft_mesh(blocks: np.ndarray, idx: np.ndarray, Nx: int, Ny: int, Nz: int) -> np.ndarray:
+    """Sum blocks[R,...] exp(-2 pi i k.R) on a full periodic mesh, including repeated R mod N."""
+    shape = (Nx*Ny*Nz, *blocks.shape[1:])
+    buf = np.zeros(shape, dtype=np.complex128)
+    np.add.at(buf, idx, blocks)
+    grid = buf.reshape(Nx, Ny, Nz, *blocks.shape[1:])
+    return np.fft.fftn(grid, axes=(0, 1, 2)).reshape(shape)
+
+
 def mk_klist(k_list: np.ndarray | list, N: int, bvec: np.ndarray) -> tuple[np.ndarray, np.ndarray, list]:
     """
     @brief This function generates k-point list for symmetry line

@@ -49,6 +49,39 @@ def test_wannier90_orbital_indices_and_fourier_phase(tmp_path):
     assert not np.allclose(actual[0], actual[0].T)
 
 
+def test_emesh_fft_matches_direct_sum():
+    """Complex blocks, aliased positive/negative R, and a non-orthogonal basis."""
+    mesh = (13, 9, 5)
+    rng = np.random.default_rng(531)
+    r = rng.integers(-15, 16, size=(45, 3)).astype(float)
+    r[:3] = [[0, 0, 0], mesh, -np.array(mesh)]
+    h = rng.normal(size=(45, 3, 3)) + 1j * rng.normal(size=(45, 3, 3))
+    s = h * 0.001
+    s[0] = np.eye(3)
+    nk, k = P.gen_klist(*mesh, sw_pp=False)
+    hk, sk = F.gen_ham(k, h, r, s)
+    for overlap, metric in [([], None), (s, sk)]:
+        n, kl, e, u, kw = P.get_emesh(*mesh, h, overlap, r, np.eye(3), sw_uni=True)
+        assert n == nk and np.array_equal(k, kl) and np.all(kw == 1)
+        np.testing.assert_allclose(e, F.get_eig(hk, metric)[0], atol=2e-12)
+        np.testing.assert_allclose(u @ hk, e[:, :, None] * (u if metric is None else u @ metric), atol=2e-12)
+        np.testing.assert_allclose(P.get_emesh(*mesh, h, overlap, r, None)[1], e, atol=2e-12)
+
+
+def test_emesh_one_band_and_fractional_displacements():
+    """The one-band shortcut needs a unit metric. Fractional R still uses its exact phase."""
+    mesh = (32, 19, 1)
+    r = np.array([[0., 0., 0.], [-1., 1., 0.], [1., -1., 0.]])
+    h = np.array([0.3, -0.5+0.2j, -0.5-0.2j])[:, None, None]
+    s = np.array([1.1, 0.02, 0.02], complex)[:, None, None]
+    for scale in (1., 0.5):
+        for overlap in (None, s):
+            _, k, e, u, _ = P.get_emesh(*mesh, h, overlap, r * scale, None, sw_uni=True)
+            er, ur = P.get_eigs(k, h, overlap, r * scale)
+            np.testing.assert_allclose(e, er, atol=2e-14)
+            np.testing.assert_allclose(u, ur, atol=2e-14)
+
+
 # --------------------------------------------------------------------------- #
 #  1st Brillouin zone of the 3D Fermi-surface plot
 # --------------------------------------------------------------------------- #
@@ -245,50 +278,32 @@ def _random_klist(Nk=12, seed=7):
 # --------------------------------------------------------------------------- #
 def test_mlo_group_velocity():
     """Band velocity in the MLO basis: S-orthonormal eigenvectors, finite difference, interband matrix."""
-    # get_eig_mlo returns C with C^H S C = 1 -- the normalization get_veloc_mlo
-    # assumes when it subtracts eps * (C^H dS/dk C).  numpy sees the Fortran arrays
-    # transposed, so the Fortran C is uni[i].T and the check reads
-    # uni S uni^H = 1 on the numpy side (row b of uni[i] = eigenvector of band b).
-    rvec, ham_r, S_r, Norb, _ = _mlo_model(seed=1)
-    klist = _random_klist()
-    _, Sk = F.gen_ham(klist, ham_r, rvec, Ovl_r=S_r)
-    _, uni = _eig_uni(klist, ham_r, S_r, rvec)
-    for i in range(len(klist)):
-        gram = uni[i] @ Sk[i] @ uni[i].conj().T
-        assert np.abs(gram - np.eye(Norb)).max() < 1e-10
-
-    # v_n = (C^H dH/dk C)_nn - eps_n (C^H dS/dk C)_nn reproduces d eps_n/dk.
-    rvec, ham_r, S_r, _, _ = _mlo_model(seed=2)
     klist = _random_klist()
     mrot = np.eye(3)
-    eig, uni = _eig_uni(klist, ham_r, S_r, rvec)
+    rvec, ham_r, S_r, Norb, _ = _mlo_model(seed=1)
+    hk, sk = F.gen_ham(klist, ham_r, rvec, Ovl_r=S_r)
+    _, uni = F.get_eig(hk, sk)
+    # In C order each eigenvector is a row.
+    gram = uni @ sk @ uni.conj().swapaxes(1, 2)
+    assert np.abs(gram - np.eye(Norb)).max() < 1e-10
 
+    rvec, ham_r, S_r, _, _ = _mlo_model(seed=2)
+    eig, uni = _eig_uni(klist, ham_r, S_r, rvec)
     v = F.get_veloc(klist, ham_r, rvec, mrot, uni, S_r, eig)
     fd = _fd_velocity(klist, ham_r, S_r, rvec)
     assert np.abs(v - fd).max() < 1e-5 * max(1.0, np.abs(fd).max())
 
-    # The interband routine must reduce to get_veloc_mlo on the band diagonal:
-    # v_nn = H~_nn - eps_n S~_nn = d eps_n/dk.  get_vnm_mlo reaches it through the
-    # Loewdin route (G = C^H dX/dk X C with X = S^1/2), i.e. a different sequence of
-    # zgemm/zheev than get_veloc_mlo, so the two agree to roundoff rather than bitwise
-    # -- hence a relative tolerance.
-    rvec, ham_r, S_r, Norb, _ = _mlo_model(seed=3)
-    klist = _random_klist()
-    mrot = np.eye(3)
+    # The Loewdin interband matrix gives the group velocity on its diagonal.
+    rvec, ham_r, S_r, _, _ = _mlo_model(seed=3)
     eig, uni = _eig_uni(klist, ham_r, S_r, rvec)
-
     v = F.get_veloc(klist, ham_r, rvec, mrot, uni, S_r, eig)
     vnm = F.get_vnmk(klist, ham_r, rvec, mrot, uni, S_r, eig)
     diag = np.einsum('knni->kni', vnm).real
     assert np.abs(diag - v).max() < 1e-12 * max(1.0, np.abs(v).max())
 
-    # H~ is Hermitian and the Loewdin correction enters as -(G E + E G^H), which is
-    # Hermitian by construction, so the interband velocity matrix stays Hermitian in the
-    # band indices.
     rvec, ham_r, S_r, _, _ = _mlo_model(seed=4)
-    klist = _random_klist()
     eig, uni = _eig_uni(klist, ham_r, S_r, rvec)
-    vnm = F.get_vnmk(klist, ham_r, rvec, np.eye(3), uni, S_r, eig)
+    vnm = F.get_vnmk(klist, ham_r, rvec, mrot, uni, S_r, eig)
     assert np.abs(vnm - vnm.conj().transpose(0, 2, 1, 3)).max() < 1e-12
 
 
@@ -410,10 +425,8 @@ def test_imass_orthogonal_basis():
     assert np.abs(imass - fd)[ok].max() < 1e-3 * max(1.0, np.abs(fd)[ok].max())
 
     # d2/dk_a dk_b is symmetric, so the tensor must be too (both bases).
-    for seed, use_S in ((12, False), (12, True)):
-        rvec, ham_r, S_r, _, _ = T.mlo_model(seed=seed)
-        S = S_r if use_S else None
-        klist = _klist()
+    rvec, ham_r, S_r, _, _ = T.mlo_model(seed=12)
+    for S in (None, S_r):
         eig, uni = _eig_uni(klist, ham_r, S if S is not None else [], rvec)
         imass = F.get_mass(klist, ham_r, rvec, np.eye(3), uni, True, S, eig)
         assert np.abs(imass - imass.transpose(0, 1, 3, 2)).max() < 1e-10
@@ -422,7 +435,6 @@ def test_imass_orthogonal_basis():
     # convention of get_veloc (the wrappers pass mrot to Fortran in Fortran order, so the
     # result does not depend on the memory layout of the array).
     rvec, ham_r, _, _, _ = T.mlo_model(seed=13)
-    klist = _klist()
     eig, uni = _eig_uni(klist, ham_r, [], rvec)
     mrot = np.ascontiguousarray([[1.0, 0.2, 0.0],
                                  [0.0, 1.1, 0.0],
@@ -442,7 +454,6 @@ def test_imass_orthogonal_basis():
     ham_r = np.zeros((len(rvec), 2, 2), dtype=np.complex128)
     for j in range(1, len(rvec)):
         ham_r[j] = -0.5 * np.eye(2)
-    klist = _klist()
     eig, uni = _eig_uni(klist, ham_r, [], rvec)
     assert np.abs(eig[:, 0] - eig[:, 1]).max() < 1e-12          # really degenerate
     imass = F.get_mass(klist, ham_r, rvec, np.eye(3), uni, True, None, eig)
@@ -473,7 +484,6 @@ def test_imass_mlo_basis():
     rvec, ham_r, _, Norb, Nr = T.mlo_model(seed=15)
     S_r = np.zeros((Nr, Norb, Norb), dtype=np.complex128)
     S_r[np.argmin(np.abs(rvec).sum(axis=1))] = np.eye(Norb)     # S(R=0)=1, else 0
-    klist = _klist()
     eig, uni = _eig_uni(klist, ham_r, S_r, rvec)
 
     m_mlo = F.get_mass(klist, ham_r, rvec, np.eye(3), uni, True, S_r, eig)
@@ -700,8 +710,11 @@ def test_energy_grid_interpolation_matches_direct_diagonalisation():
     """The interpolated sweep must reproduce the exact one it replaces."""
     tz, mu = 0.1, -3.0
     rvec, ham_r = _cubic_tb(tz=tz)
-    direct = sorted(e['area'] for e in
-                    _extremal_orbits(rvec, ham_r, np.eye(3), mu, 0.0, 0.0))
+    # The reduction keeps both belly and neck and drops neighbouring zone copies.
+    ext = _extremal_orbits(rvec, ham_r, np.eye(3), mu, 0.0, 0.0)
+    assert len(ext) == 2
+    assert all('_key' not in e for e in ext)
+    direct = sorted(e['area'] for e in ext)
     egrid = P.build_fs_energy_grid(rvec, ham_r, [], mu, mesh=80)
     assert egrid is not None and egrid['bands'] == [0]
     interp = sorted(e['area'] for e in
@@ -790,14 +803,6 @@ def test_extremal_orbit_reduction():
         out = P.dedup_extremal_orbits(order, bvec, tol_k=0.05, bhat=bhat)
         assert len(out) == 1
         assert np.allclose(out[0]['cen3d'], 0.0), out[0]['cen3d']
-
-    # Belly and neck of one tube differ by 35% here, but the reduction must keep
-    # both while folding away the copies the scan sees in neighbouring zones.
-    tz, mu = 0.1, -3.0
-    rvec, ham_r = _cubic_tb(tz=tz)
-    ext = _extremal_orbits(rvec, ham_r, np.eye(3), mu, 0.0, 0.0)
-    assert len(ext) == 2
-    assert all('_key' not in e for e in ext)
 
 
 def test_closed_and_open_orbits():

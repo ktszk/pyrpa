@@ -110,6 +110,55 @@ contains
     end do
   end subroutine
 
+  ! Real zero-field normalization probe for Tc. Keep the global stopping rule
+  ! of impurity_fields and contract <phi f> without storing g and f on the mesh.
+  subroutine impurity_probe(projected,om,phi,w,nf,nw,rate,c,probe,eps,limit) bind(c)
+    integer(c_int64_t), value :: nf,nw,limit
+    real(c_double), value :: rate,c,probe,eps
+    real(c_double), intent(in) :: om(nw),phi(nf),w(nf)
+    real(c_double), intent(out) :: projected
+    real(c_double) :: wt(nw),sf(nw),d(nf),by_freq(nw)
+    real(c_double) :: ag,af,x,rinv,pref,wn,fn,err,part
+    integer(c_int64_t) :: i,j,it
+
+    d=probe*phi
+    wt=om
+    sf=0
+    do it=1,limit
+       err=0
+       !$omp parallel do if(nf*nw>=omp_min_points) private(i,ag,af,x,rinv,pref,wn,fn) reduction(max:err)
+       do j=1,nw
+          ag=0
+          af=0
+          !$omp simd private(x,rinv) reduction(+:ag,af)
+          do i=1,nf
+             x=d(i)+sf(j)
+             rinv=1d0/sqrt(wt(j)**2+x*x)
+             ag=ag+w(i)*wt(j)*rinv
+             af=af+w(i)*x*rinv
+          end do
+          pref=rate*(c*c+1)/(c*c+ag*ag+af*af)
+          wn=om(j)+pref*ag
+          fn=pref*af
+          err=max(err,abs(wn-wt(j)),abs(fn-sf(j)))
+          wt(j)=wn
+          sf(j)=fn
+       end do
+       if(err<eps) exit
+    end do
+    !$omp parallel do if(nf*nw>=omp_min_points) private(i,x,part)
+    do j=1,nw
+       part=0
+       !$omp simd reduction(+:part) private(x)
+       do i=1,nf
+          x=d(i)+sf(j)
+          part=part+w(i)*phi(i)*x/sqrt(wt(j)**2+x*x)
+       end do
+       by_freq(j)=part
+    end do
+    projected=sum(by_freq)
+  end subroutine
+
   subroutine uniform_gf(g,f,om,d,w,nf,nw,rate,c,method,eps,limit) bind(c)
     integer(c_int64_t), value :: nf,nw,method,limit
     real(c_double), value :: rate,c,eps

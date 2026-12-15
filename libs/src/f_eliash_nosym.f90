@@ -177,8 +177,30 @@ subroutine mkfk_nosym(fk,Gk,delta,ikq,ikm,Nkall,Nw,Norb)
   complex(c_double),intent(in),dimension(Nkall,Nw,Norb,Norb):: Gk,delta
   complex(c_double),intent(out),dimension(Nkall,Nw,Norb,Norb):: fk
 
-  integer(c_int32_t) i,j
+  integer(c_int32_t) i,j,a,b
+  complex(c_double),dimension(2,2):: tmp2
   complex(c_double),dimension(Norb,Norb):: cmat1,gmat2
+
+  ! One orbital with spin: retain the full 2x2 matrices at k+Q and -k.
+  if(Norb==2)then
+     !$omp parallel do collapse(2) private(i,j,a,b,tmp2)
+     do j=1,Nw
+        do i=1,Nkall
+           do b=1,2
+              do a=1,2
+                 tmp2(a,b)=Gk(ikq(i),j,a,1)*delta(i,j,1,b)+Gk(ikq(i),j,a,2)*delta(i,j,2,b)
+              end do
+           end do
+           do b=1,2
+              do a=1,2
+                 fk(i,j,a,b)=-tmp2(a,1)*conjg(Gk(ikm(i),j,1,b))-tmp2(a,2)*conjg(Gk(ikm(i),j,2,b))
+              end do
+           end do
+        end do
+     end do
+     !$omp end parallel do
+     return
+  end if
 
   !$omp parallel do collapse(2) private(i,j,cmat1,gmat2)
   do j=1,Nw
@@ -193,18 +215,25 @@ subroutine mkfk_nosym(fk,Gk,delta,ikq,ikm,Nkall,Nw,Norb)
   !$omp end parallel do
 end subroutine mkfk_nosym
 
-subroutine mkdelta_nosym(newdelta,fk,Vdelta,Vmat,kmap,ikmq,olist,Nkall,Nw,Nchi,Norb,Nx,Ny,Nz)
+subroutine mkdelta_nosym(newdelta,fk,Vdelta,Vmat,kmap,ikmq,ichi,iv,vr,nslot,ready,&
+     tmpdel,tmp,fr,Nkall,Nw,Nchi,Norb,Nx,Ny,Nz)
   !> new gap function Delta_{l1 m2}(k) = sum_q V^{ml}(q) F_{l2 m1}(k-q)  (weight T/N applied by caller)
-  !> F_{ab}(r,tau) is transformed once per orbital pair and reused for every chi pair,
-  !> so one call costs Nchi^2 + 2*Norb^2 FFTs instead of 3*Nchi^2.  Pairs (l,m) whose V_Delta
-  !> block and bare vertex vanish (e.g. spin-flip blocks when Sz is conserved) are skipped.
+  !> Transform F_{ab}(r,tau) once per orbital pair. The interaction is fixed for the
+  !> entire Q scan, so only the first iteration needs its transforms if they fit in vr.
   !!@param newdelta,out: new gap function
   !!@param       fk,in: anomalous green function
   !!@param   Vdelta,in: pairing interaction V_Delta (full BZ, v_n>=0)
   !!@param     Vmat,in: bare vertex (w_n=>inf limit of V_Delta is -Vmat/2)
   !!@param     kmap,in: integer mesh coordinates of each k-point
   !!@param     ikmq,in: full-list index of -k-Q (Pauli partner of k)
-  !!@param    olist,in: orbital pair of each chi index
+  !!@param     ichi,in: chi index of each orbital pair (0 if absent)
+  !!@param       iv,in: slot of each interaction block (0 if negligible)
+  !!@param    vr,inout: transformed interaction blocks or one scratch block
+  !!@param    nslot,in: number of slots in vr
+  !!@param    ready,in: vr already holds all active blocks
+  !!@param tmpdel,inout: FFT work array, overwritten on each application of the kernel
+  !!@param    tmp,inout: FFT scratch array, overwritten on each application of the kernel
+  !!@param     fr,inout: F_ab(r,tau) of every orbital pair, overwritten on each application of the kernel
   !!@param    Nkall,in: Number of all k-points
   !!@param       Nw,in: Number of Matsubara frequencies
   !!@param     Nchi,in: Number of chi index
@@ -218,41 +247,22 @@ subroutine mkdelta_nosym(newdelta,fk,Vdelta,Vmat,kmap,ikmq,olist,Nkall,Nw,Nchi,N
   integer(c_int64_t),intent(in):: Nkall,Nw,Nchi,Norb,Nx,Ny,Nz
   integer(c_int64_t),intent(in),dimension(3,Nkall):: kmap
   integer(c_int64_t),intent(in),dimension(Nkall):: ikmq
-  integer(c_int64_t),intent(in),dimension(Nchi,2):: olist
+  integer(c_int32_t),intent(in),dimension(Norb,Norb):: ichi
+  integer(c_int32_t),intent(in),dimension(Nchi,Nchi):: iv
+  integer(c_int64_t),intent(in):: nslot
+  logical,intent(in):: ready
+  complex(c_double),intent(inout):: vr(0:Nx-1,0:Ny-1,0:Nz-1,fg_nt(Nw),nslot)
+  complex(c_double),intent(inout),dimension(0:Nx-1,0:Ny-1,0:Nz-1,fg_nt(Nw)):: tmpdel,tmp
+  complex(c_double),intent(inout):: fr(0:Nx-1,0:Ny-1,0:Nz-1,fg_nt(Nw),Norb,Norb)
   real(c_double),intent(in),dimension(Nchi,Nchi):: Vmat
   complex(c_double),intent(in),dimension(Nkall,Nw,Nchi,Nchi):: Vdelta
   complex(c_double),intent(in),dimension(Nkall,Nw,Norb,Norb):: fk
   complex(c_double),intent(out),dimension(Nkall,Nw,Norb,Norb):: newdelta
 
-  integer(c_int32_t) i,j,k,n,l,m,a,b,c,d
+  integer(c_int32_t) i,j,k,n,l,m,a,b,c,d,slot
   integer(c_int64_t) jp,jm
-  integer(c_int32_t),dimension(Norb,Norb):: ichi
-  real(c_double) vmax
-  logical,dimension(Nchi,Nchi):: nzv
-  complex(c_double),allocatable,dimension(:,:,:,:):: tmpVdelta,tmpdel,tmp
-  complex(c_double),allocatable,dimension(:,:,:,:,:,:):: fr
   complex(c_double),dimension(Norb,Norb):: static_sum   ! IR: raw sum of F_ab over (k, w), for the bare vertex
   complex(c_double) static_corr
-
-  ! ichi(a,b): chi index of orbital pair (a,b), 0 if the pair is not in olist
-  ! nzv(m,l): block (m,l) of V_Delta contributes (relative cut far below FFT round-off)
-  vmax=max(maxval(abs(Vdelta)),maxval(abs(Vmat)))
-  !$omp parallel do private(l,m)
-  do l=1,Nchi
-     do m=1,Nchi
-        nzv(m,l)=(abs(Vmat(m,l))>1.0d-14*vmax .or. maxval(abs(Vdelta(:,:,m,l)))>1.0d-14*vmax &
-             .or. maxval(abs(Vdelta(:,:,l,m)))>1.0d-14*vmax)
-     end do
-  end do
-  !$omp end parallel do
-  ichi(:,:)=0
-  do l=1,Nchi
-     ichi(olist(l,1),olist(l,2))=l
-  end do
-  allocate(tmpVdelta(0:Nx-1,0:Ny-1,0:Nz-1,fg_nt(Nw)),tmpdel(0:Nx-1,0:Ny-1,0:Nz-1,fg_nt(Nw)),&
-       tmp(0:Nx-1,0:Ny-1,0:Nz-1,fg_nt(Nw)))
-  allocate(fr(0:Nx-1,0:Ny-1,0:Nz-1,fg_nt(Nw),Norb,Norb))
-  call fg_plans_init(tmpVdelta,tmp,Nx,Ny,Nz,Nw)
 
   ! F_ab(r,tau) for every orbital pair
   do b=1,Norb
@@ -262,16 +272,13 @@ subroutine mkdelta_nosym(newdelta,fk,Vdelta,Vmat,kmap,ikmq,olist,Nkall,Nw,Nchi,N
            jp=fg_pos(FG_FERMION,j)
            jm=fg_neg(FG_FERMION,j,Nw)
            do i=1,Nkall
-              tmpdel(kmap(1,i),kmap(2,i),kmap(3,i),jp)=fk(i,j,a,b)
-              tmpdel(kmap(1,i),kmap(2,i),kmap(3,i),jm)=-fk(ikmq(i),j,b,a) !F_ab(k,-iw)=-F_ba(-k-Q,iw)
+              fr(kmap(1,i),kmap(2,i),kmap(3,i),jp,a,b)=fk(i,j,a,b)
+              fr(kmap(1,i),kmap(2,i),kmap(3,i),jm,a,b)=-fk(ikmq(i),j,b,a) !F_ab(k,-iw)=-F_ba(-k-Q,iw)
            end do
         end do
         !$omp end parallel do
-        static_sum(a,b)=fg_static_term(tmpdel,Nx,Ny,Nz,Nw)   ! 0 on the uniform grid
-        call fg_forward(FG_FERMION,tmpdel,tmp,Nx,Ny,Nz,Nw)
-        !$omp parallel workshare
-        fr(:,:,:,:,a,b)=tmpdel(:,:,:,:)
-        !$omp end parallel workshare
+        static_sum(a,b)=fg_static_term(fr(:,:,:,:,a,b),Nx,Ny,Nz,Nw)   ! 0 on the uniform grid
+        call fg_forward(FG_FERMION,fr(:,:,:,:,a,b),tmp,Nx,Ny,Nz,Nw)
      end do
   end do
 
@@ -288,35 +295,18 @@ subroutine mkdelta_nosym(newdelta,fk,Vdelta,Vmat,kmap,ikmq,olist,Nkall,Nw,Nchi,N
            do c=1,Norb
               m=ichi(c,d)
               if(m==0)cycle
-              if(.not.nzv(m,l))cycle
-              !$omp parallel
-              !$omp do private(i,j,jp)
-              do j=1,Nw
-                 jp=fg_pos(FG_BOSON,j)
-                 do i=1,Nkall
-                    tmpVdelta(kmap(1,i),kmap(2,i),kmap(3,i),jp)=Vdelta(i,j,m,l)
-                 end do
-              end do
-              !$omp end do
-              !$omp do private(i,j,jm)
-              do j=2,Nw
-                 jm=fg_neg(FG_BOSON,j,Nw)
-                 do i=1,Nkall
-                    tmpVdelta(kmap(1,i),kmap(2,i),kmap(3,i),jm)=conjg(Vdelta(i,j,l,m)) !V^ml(q,-iv)=V^*lm(q,iv)
-                 end do
-              end do
-              !$omp end do
-              !$omp end parallel
-              call fg_set_static(tmpVdelta,cmplx(-0.5d0*Vmat(m,l),0.0d0,kind=c_double),Nx,Ny,Nz,Nw) !bare -V/2
+              slot=iv(m,l)
+              if(slot==0)cycle
+              if(.not.ready)call transform_block(vr(:,:,:,:,slot),m,l)
+              ! The IR static correction depends on the current F even when vr is cached.
               static_corr=static_corr-0.5d0*Vmat(m,l)*static_sum(b,c)
-              call fg_forward(FG_BOSON,tmpVdelta,tmp,Nx,Ny,Nz,Nw)
               !$omp parallel do private(i,j,k)
               do n=1,int(fg_nt(Nw),c_int32_t)
                  do k=0,Nz-1
                     do j=0,Ny-1
                        !$omp simd
                        do i=0,Nx-1
-                          tmpdel(i,j,k,n)=tmpdel(i,j,k,n)+tmpVdelta(i,j,k,n)*fr(i,j,k,n,b,c)
+                          tmpdel(i,j,k,n)=tmpdel(i,j,k,n)+vr(i,j,k,n,slot)*fr(i,j,k,n,b,c)
                        end do
                        !$omp end simd
                     end do
@@ -337,8 +327,34 @@ subroutine mkdelta_nosym(newdelta,fk,Vdelta,Vmat,kmap,ikmq,olist,Nkall,Nw,Nchi,N
         if(.not.fg_uniform())newdelta(:,:,a,d)=newdelta(:,:,a,d)+static_corr   ! IR: bare vertex kept out of the transform
      end do a_loop
   end do d_loop
-  call fg_plans_free()
-  deallocate(tmpVdelta,tmpdel,tmp,fr)
+contains
+  subroutine transform_block(block,m,l)
+    integer(c_int32_t),intent(in):: m,l
+    complex(c_double),intent(out):: block(0:Nx-1,0:Ny-1,0:Nz-1,fg_nt(Nw))
+    integer(c_int32_t) i,j
+    integer(c_int64_t) jp,jm
+
+    !$omp parallel
+    !$omp do private(i,j,jp)
+    do j=1,Nw
+       jp=fg_pos(FG_BOSON,j)
+       do i=1,Nkall
+          block(kmap(1,i),kmap(2,i),kmap(3,i),jp)=Vdelta(i,j,m,l)
+       end do
+    end do
+    !$omp end do
+    !$omp do private(i,j,jm)
+    do j=2,Nw
+       jm=fg_neg(FG_BOSON,j,Nw)
+       do i=1,Nkall
+          block(kmap(1,i),kmap(2,i),kmap(3,i),jm)=conjg(Vdelta(i,j,l,m)) !V^ml(q,-iv)=V^*lm(q,iv)
+       end do
+    end do
+    !$omp end do
+    !$omp end parallel
+    call fg_set_static(block,cmplx(-0.5d0*Vmat(m,l),0.0d0,kind=c_double),Nx,Ny,Nz,Nw)
+    call fg_forward(FG_BOSON,block,tmp,Nx,Ny,Nz,Nw)
+  end subroutine transform_block
 end subroutine mkdelta_nosym
 
 subroutine get_initial_delta_nosym(delta,init_delta,Nkall,Nw,Norb)
@@ -419,14 +435,169 @@ subroutine get_vdelta_nosym(chi,Vmat,olist,slist,Nkall,Nw,Nchi,sw_dcsub) bind(C)
   print'(A15,2E16.8)','V min is ',minval(dble(chi)),minval(aimag(chi))
 end subroutine get_vdelta_nosym
 
+module nosym_qscan
+  use,intrinsic:: iso_c_binding, only:c_int64_t,c_double,c_int32_t
+  implicit none
+  private
+  public:: nosym_work,lin_eliash_nosym_scan
+
+  type:: nosym_work
+     !> Local to a single scan. Only the block map and vr retain values between iterations.
+     integer(c_int32_t),allocatable,dimension(:,:):: ichi,iv
+     complex(c_double),allocatable,dimension(:,:,:,:,:):: vr
+     complex(c_double),allocatable,dimension(:,:,:,:):: tmpdel,tmp
+     complex(c_double),allocatable,dimension(:,:,:,:,:,:):: fr
+     logical:: cache_v,ready
+  end type nosym_work
+contains
+  subroutine lin_eliash_nosym_scan(delta,chi,Gk,init_delta,Vmat,olist,kmap,qlist,temp,eps,&
+       Nkall,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,arnoldi_m,Nq,lambda_q,ibest) bind(C)
+    !> calculate linearized eliashberg equations without TRS (full BZ, spin-orbital basis)
+    !> for pairs (k+Q,-k) at each pair momentum Q on the k-mesh (iQ=0: uniform pairing)
+    !> No singlet/triplet or parity projection is applied: the leading eigenvector of the
+    !> full kernel is returned, and the channel follows from the seed and the physics.
+    !!@param      delta,out: gap at the first maximum of lambda_q (full BZ, w_n>0)
+    !!@param   lambda_q,out: leading eigenvalue for each Q, in input order
+    !!@param      ibest,out: index of the selected Q (1-based)
+    !!@param        chi,in: pairing interaction V_Delta from get_vdelta_nosym (not modified)
+    !!@param         Gk,in: normal green function on the full BZ
+    !!@param init_delta,in: orbital basis initial gap function on the full BZ
+    !!@param       Vmat,in: V-matrix
+    !!@param      olist,in: orbital pair of each chi index
+    !!@param       kmap,in: integer mesh coordinates of each k-point
+    !!@param      qlist,in: pair momenta in integer mesh units
+    !!@param         Nq,in: number of pair momenta
+    !!@param       temp,in: Temperature
+    !!@param        eps,in: Threshold of calculation
+    !!@param      Nkall,in: Number of all k-points
+    !!@param         Nw,in: Number of Matsubara frequencies
+    !!@param       Nchi,in: Number of chi index
+    !!@param       Norb,in: Number of orbitals (spin included)
+    !!@param         Nx,in: Number of kx mesh
+    !!@param         Ny,in: Number of ky mesh
+    !!@param         Nz,in: Number of kz mesh
+    !!@param     itemax,in: maximum iteration of power method
+    !!@param  arnoldi_m,in: Krylov subspace dimension (0=power method, >0=Arnoldi)
+    use freq_grid, only:fg_nt,fg_plans_init,fg_plans_free
+    use ferror
+    implicit none
+    integer(c_int64_t),intent(in):: Nkall,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,arnoldi_m,Nq
+    integer(c_int64_t),intent(in),dimension(Nchi,2):: olist
+    integer(c_int64_t),intent(in),dimension(3,Nkall):: kmap
+    integer(c_int64_t),intent(in),dimension(3,Nq):: qlist
+    real(c_double),intent(in):: temp,eps
+    real(c_double),intent(in),dimension(Nchi,Nchi):: Vmat
+    complex(c_double),intent(in),dimension(Nkall,Norb,Norb):: init_delta
+    complex(c_double),intent(in),dimension(Nkall,Nw,Norb,Norb):: Gk
+    complex(c_double),intent(out),dimension(Nkall,Nw,Norb,Norb):: delta
+    complex(c_double),intent(in),dimension(Nkall,Nw,Nchi,Nchi):: chi
+    real(c_double),intent(out),dimension(Nq):: lambda_q
+    integer(c_int64_t),intent(out):: ibest
+
+    integer(c_int64_t),dimension(3),parameter:: iQ0=(/0_c_int64_t,0_c_int64_t,0_c_int64_t/)
+    integer(c_int64_t),allocatable,dimension(:):: ikq,ikm,ikmq
+    type(nosym_work) work
+    integer(c_int64_t) iq,i,nt
+    integer(c_int32_t) stat
+    complex(c_double),allocatable,dimension(:,:,:,:):: best_gap
+
+    if(Nq<1)then
+       call ferr_set('lin_eliash_nosym_scan: empty list of pair momenta')
+       return
+    end if
+    allocate(ikq(Nkall),ikm(Nkall),ikmq(Nkall))
+    call get_kshift_nosym(ikm,kmap,-1_c_int64_t,iQ0,Nkall,Nx,Ny,Nz)   !-k
+    if(ferr_on())return
+    nt=fg_nt(Nw)
+    if(Nq>1)allocate(best_gap(Nkall,Nw,Norb,Norb))
+    allocate(work%tmpdel(0:Nx-1,0:Ny-1,0:Nz-1,nt),work%tmp(0:Nx-1,0:Ny-1,0:Nz-1,nt),&
+         work%fr(0:Nx-1,0:Ny-1,0:Nz-1,nt,Norb,Norb),stat=stat)
+    if(stat/=0)then
+       call ferr_set('lin_eliash_nosym_scan: cannot allocate the FFT work arrays')
+       return
+    end if
+    call prepare_interaction()
+    if(ferr_on())return
+    call fg_plans_init(work%tmpdel,work%tmp,Nx,Ny,Nz,Nw)
+    ibest=1
+    do iq=1,Nq
+       call get_kshift_nosym(ikq,kmap,1_c_int64_t,qlist(:,iq),Nkall,Nx,Ny,Nz)   !k+Q
+       if(ferr_on())exit
+       do i=1,Nkall
+          ikmq(i)=ikm(ikq(i))   !-k-Q on the full mesh
+       end do
+       print'(A,3I5)','pair momentum iQ =',qlist(:,iq)
+       call solve_nosym_q(delta,chi,Gk,init_delta,Vmat,kmap,ikq,ikm,ikmq,work,&
+            temp,eps,Nkall,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,arnoldi_m,lambda_q(iq))
+       if(ferr_on())exit
+       ! Keep one gap for the whole scan. A tie retains the first Q as in the Python loop.
+       if(iq==1 .or. lambda_q(iq)>lambda_q(ibest))then
+          ibest=iq
+          if(iq<Nq)best_gap(:,:,:,:)=delta(:,:,:,:)
+       end if
+    end do
+    call fg_plans_free()
+    if(ferr_on())return
+    if(ibest/=Nq)delta(:,:,:,:)=best_gap(:,:,:,:)
+  contains
+    subroutine prepare_interaction()
+      ! Map each active block to a slot once per Q scan. Include the transposed
+      ! block in the cutoff because it supplies the negative frequencies.
+      integer(c_int32_t),parameter:: default_cache_mb=512
+      integer(c_int32_t) l,m,limit_mb,stat
+      integer(c_int64_t) nslot,limit
+      real(c_double),dimension(Nchi,Nchi):: vmax
+      real(c_double) cutoff
+      character(len=32) setting
+
+      allocate(work%ichi(Norb,Norb),work%iv(Nchi,Nchi))
+      work%ichi(:,:)=0
+      !$omp parallel do private(m)
+      do l=1,Nchi
+         do m=1,Nchi
+            vmax(m,l)=maxval(abs(chi(:,:,m,l)))
+         end do
+      end do
+      !$omp end parallel do
+      cutoff=1.0d-14*max(maxval(vmax),maxval(abs(Vmat)))
+      nslot=0
+      work%iv(:,:)=0
+      do l=1,Nchi
+         work%ichi(olist(l,1),olist(l,2))=l
+         do m=1,Nchi
+            if(max(abs(Vmat(m,l)),vmax(m,l),vmax(l,m))<=cutoff)cycle
+            nslot=nslot+1
+            work%iv(m,l)=int(nslot,c_int32_t)
+         end do
+      end do
+
+      ! Bound the transformed blocks in MiB. If they do not fit, retain the
+      ! block map and use a single work array as in the uncached convolution.
+      limit_mb=default_cache_mb
+      call get_environment_variable('PYRPA_NOSYM_CACHE_MB',setting,status=stat)
+      if(stat==0)read(setting,*,iostat=stat)limit_mb
+      if(stat/=0)limit_mb=default_cache_mb
+      limit=max(0,limit_mb)*1024_c_int64_t**2
+      work%ready=.false.
+      if(nslot<=limit/16/max(1_c_int64_t,Nkall)/max(1_c_int64_t,nt))then
+         allocate(work%vr(0:Nx-1,0:Ny-1,0:Nz-1,nt,nslot),stat=stat)
+      end if
+      work%cache_v=allocated(work%vr)
+      if(.not.work%cache_v)then
+         nslot=1
+         where(work%iv/=0)work%iv=1
+         allocate(work%vr(0:Nx-1,0:Ny-1,0:Nz-1,nt,nslot),stat=stat)
+         if(stat/=0)call ferr_set('lin_eliash_nosym_scan: cannot allocate the interaction work array')
+      end if
+    end subroutine prepare_interaction
+  end subroutine lin_eliash_nosym_scan
+end module nosym_qscan
+
 subroutine lin_eliash_nosym(delta,chi,Gk,init_delta,Vmat,olist,kmap,iQ,temp,eps,&
      Nkall,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,arnoldi_m,lambda_out) bind(C)
-  !> calculate linearized eliashberg equations without TRS (full BZ, spin-orbital basis)
-  !> for pairs (k+Q,-k) with a fixed pair momentum Q on the k-mesh (iQ=0: uniform pairing)
-  !> No singlet/triplet or parity projection is applied: the leading eigenvector of the
-  !> full kernel is returned, and the channel follows from the seed and the physics.
+  !> calculate linearized eliashberg equations without TRS for one pair momentum Q
+  !> (single-Q entry point of lin_eliash_nosym_scan, with the original C interface)
   !!@param      delta,out: gap function (full BZ, w_n>0)
-  !!@param  lambda_out,out: physical (largest real part) Eliashberg eigenvalue
   !!@param        chi,in: pairing interaction V_Delta from get_vdelta_nosym (not modified)
   !!@param         Gk,in: normal green function on the full BZ
   !!@param init_delta,in: orbital basis initial gap function on the full BZ
@@ -445,13 +616,60 @@ subroutine lin_eliash_nosym(delta,chi,Gk,init_delta,Vmat,olist,kmap,iQ,temp,eps,
   !!@param         Nz,in: Number of kz mesh
   !!@param     itemax,in: maximum iteration of power method
   !!@param  arnoldi_m,in: Krylov subspace dimension (0=power method, >0=Arnoldi)
-  use,intrinsic:: iso_c_binding, only:c_int64_t,c_double,c_int32_t
-  use ferror
+  !!@param lambda_out,out: physical (largest real part) Eliashberg eigenvalue
+  use nosym_qscan, only:lin_eliash_nosym_scan
+  use,intrinsic:: iso_c_binding, only:c_int64_t,c_double
   implicit none
   integer(c_int64_t),intent(in):: Nkall,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,arnoldi_m
   integer(c_int64_t),intent(in),dimension(Nchi,2):: olist
   integer(c_int64_t),intent(in),dimension(3,Nkall):: kmap
-  integer(c_int64_t),intent(in),dimension(3):: iQ
+  integer(c_int64_t),intent(in),dimension(3,1):: iQ
+  real(c_double),intent(in):: temp,eps
+  real(c_double),intent(in),dimension(Nchi,Nchi):: Vmat
+  complex(c_double),intent(in),dimension(Nkall,Norb,Norb):: init_delta
+  complex(c_double),intent(in),dimension(Nkall,Nw,Norb,Norb):: Gk
+  complex(c_double),intent(out),dimension(Nkall,Nw,Norb,Norb):: delta
+  complex(c_double),intent(in),dimension(Nkall,Nw,Nchi,Nchi):: chi
+  real(c_double),intent(out):: lambda_out(1)
+  integer(c_int64_t) ibest
+
+  call lin_eliash_nosym_scan(delta,chi,Gk,init_delta,Vmat,olist,kmap,iQ,temp,eps,&
+       Nkall,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,arnoldi_m,1_c_int64_t,lambda_out,ibest)
+end subroutine lin_eliash_nosym
+
+subroutine solve_nosym_q(delta,chi,Gk,init_delta,Vmat,kmap,ikq,ikm,ikmq,work,&
+     temp,eps,Nkall,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,arnoldi_m,lambda_out)
+  !> Start each Q from the same seed. Only the Q-independent interaction is reused.
+  !!@param      delta,out: gap function (full BZ, w_n>0)
+  !!@param        chi,in: pairing interaction V_Delta from get_vdelta_nosym (not modified)
+  !!@param         Gk,in: normal green function on the full BZ
+  !!@param init_delta,in: orbital basis initial gap function on the full BZ
+  !!@param       Vmat,in: V-matrix
+  !!@param       kmap,in: integer mesh coordinates of each k-point
+  !!@param        ikq,in: full-list index of k+Q
+  !!@param        ikm,in: full-list index of -k
+  !!@param       ikmq,in: full-list index of -k-Q
+  !!@param   work,inout: block map, transformed interaction and FFT work arrays of the scan
+  !!@param       temp,in: Temperature
+  !!@param        eps,in: Threshold of calculation
+  !!@param      Nkall,in: Number of all k-points
+  !!@param         Nw,in: Number of Matsubara frequencies
+  !!@param       Nchi,in: Number of chi index
+  !!@param       Norb,in: Number of orbitals (spin included)
+  !!@param         Nx,in: Number of kx mesh
+  !!@param         Ny,in: Number of ky mesh
+  !!@param         Nz,in: Number of kz mesh
+  !!@param     itemax,in: maximum iteration of power method
+  !!@param  arnoldi_m,in: Krylov subspace dimension (0=power method, >0=Arnoldi)
+  !!@param lambda_out,out: physical (largest real part) Eliashberg eigenvalue
+  use,intrinsic:: iso_c_binding, only:c_int64_t,c_double,c_int32_t
+  use nosym_qscan, only:nosym_work
+  use ferror
+  implicit none
+  integer(c_int64_t),intent(in):: Nkall,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,arnoldi_m
+  integer(c_int64_t),intent(in),dimension(3,Nkall):: kmap
+  integer(c_int64_t),intent(in),dimension(Nkall):: ikq,ikm,ikmq
+  type(nosym_work),intent(inout):: work
   real(c_double),intent(in):: temp,eps
   real(c_double),intent(in),dimension(Nchi,Nchi):: Vmat
   complex(c_double),intent(in),dimension(Nkall,Norb,Norb):: init_delta
@@ -462,26 +680,19 @@ subroutine lin_eliash_nosym(delta,chi,Gk,init_delta,Vmat,olist,kmap,iQ,temp,eps,
 
   integer(c_int32_t) i_iter,i_eig
   integer(c_int32_t),parameter:: eig_max=2
-  integer(c_int64_t),allocatable,dimension(:):: ikq,ikm,ikmq
-  integer(c_int64_t),dimension(3),parameter:: iQ0=(/0_c_int64_t,0_c_int64_t,0_c_int64_t/)
   real(c_double) norm,inorm,weight,lambda_rq,lambda_prev,lambda_phys,lambda1,vec_err,proj
   complex(c_double),allocatable,dimension(:,:,:,:):: newdelta,fk,delta1
 
-  allocate(ikq(Nkall),ikm(Nkall),ikmq(Nkall))
   allocate(newdelta(Nkall,Nw,Norb,Norb),fk(Nkall,Nw,Norb,Norb),delta1(Nkall,Nw,Norb,Norb))
   weight=temp/dble(Nkall)
   lambda1=0.0d0
   lambda_out=0.0d0
-  call get_kshift_nosym(ikq,kmap,1_c_int64_t,iQ,Nkall,Nx,Ny,Nz)     !k+Q
-  call get_kshift_nosym(ikm,kmap,-1_c_int64_t,iQ0,Nkall,Nx,Ny,Nz)   !-k
-  call get_kshift_nosym(ikmq,kmap,-1_c_int64_t,-iQ,Nkall,Nx,Ny,Nz)  !-k-Q
-  print'(A,3I5)','pair momentum iQ =',iQ
-  if(ferr_on())return
   if(arnoldi_m>0)then !--- Arnoldi solver
      call solve_arnoldi(arnoldi_m)
   else !--- Power method (shift + deflation)
      eigenval_loop:do i_eig=1,eig_max !solve eig_val using power method, 1st eig is usually large negative value
         call get_initial_delta_nosym(delta,init_delta,Nkall,Nw,Norb)
+        if(ferr_on())return
         if(i_eig==2)then !orthogonalize initial vector against 1st eigenvector
            call get_rayleigh(proj,delta1,delta)
            !$omp parallel workshare
@@ -510,7 +721,7 @@ subroutine lin_eliash_nosym(delta,chi,Gk,init_delta,Vmat,olist,kmap,iQ,temp,eps,
            call get_norm(norm,newdelta)
            if(norm <= 0.0d0)then
               print*,'Error: norm <= 0 in iter_loop'
-              call ferr_set('lin_eliash_nosym: zero gap vector in the power iteration')
+              call ferr_set('solve_nosym_q: zero gap vector in the power iteration')
               exit eigenval_loop
            end if
            inorm=1.0d0/norm
@@ -546,7 +757,7 @@ subroutine lin_eliash_nosym(delta,chi,Gk,init_delta,Vmat,olist,kmap,iQ,temp,eps,
      call get_norm(norm,newdelta)
      if(norm <= 0.0d0)then
         print*,'Error: final norm <= 0'
-        call ferr_set('lin_eliash_nosym: zero gap vector after the power iteration')
+        call ferr_set('solve_nosym_q: zero gap vector after the power iteration')
      else
         inorm=1.0d0/norm
         !$omp parallel workshare
@@ -642,6 +853,7 @@ contains
     ! ===== Pass 1: no shift, find lambda_- =====================================
     H_mat=(0.0d0,0.0d0)
     call get_initial_delta_nosym(V(:,:,:,:,0),init_delta,Nkall,Nw,Norb)
+    if(ferr_on())return
     print'(A,I4,A)','Arnoldi pass 1 (no shift): Krylov dim =',m_dim,' ...'
     m_act=m_dim
     do j=0,m_dim-1
@@ -665,7 +877,7 @@ contains
     end do
     A_mat(1:m_act,1:m_act)=H_mat(1:m_act,1:m_act)
     call zgeev('N','V',m_act,A_mat,m_dim,eigenvals,VL_dum,1,VR,m_dim,zwork,lwork,rwork,info)
-    if(info/=0)then; print*,'ZGEEV failed pass 1: info=',info; call ferr_set('lin_eliash_nosym: ZGEEV failed in Arnoldi pass 1'); return; end if
+    if(info/=0)then; print*,'ZGEEV failed pass 1: info=',info; call ferr_set('solve_nosym_q: ZGEEV failed in Arnoldi pass 1'); return; end if
     print'(A)','Pass 1 Ritz values (real, imag):'
     do ii=1,m_act
        print'(I4,2F14.6)',ii,dble(eigenvals(ii)),aimag(eigenvals(ii))
@@ -687,6 +899,7 @@ contains
     shift=-lambda1
     H_mat=(0.0d0,0.0d0)
     call get_initial_delta_nosym(V(:,:,:,:,0),init_delta,Nkall,Nw,Norb)
+    if(ferr_on())return
     call get_inner(hij,delta1,V(:,:,:,:,0))
     !$omp parallel workshare
     V(:,:,:,:,0)=V(:,:,:,:,0)-hij*delta1(:,:,:,:)
@@ -725,7 +938,7 @@ contains
     end do
     A_mat(1:m_act,1:m_act)=H_mat(1:m_act,1:m_act)
     call zgeev('N','V',m_act,A_mat,m_dim,eigenvals,VL_dum,1,VR,m_dim,zwork,lwork,rwork,info)
-    if(info/=0)then; print*,'ZGEEV failed pass 2: info=',info; call ferr_set('lin_eliash_nosym: ZGEEV failed in Arnoldi pass 2'); return; end if
+    if(info/=0)then; print*,'ZGEEV failed pass 2: info=',info; call ferr_set('solve_nosym_q: ZGEEV failed in Arnoldi pass 2'); return; end if
     print'(A)','Pass 2 Ritz values - physical (real, imag):'
     do ii=1,m_act
        print'(I4,2F14.6)',ii,dble(eigenvals(ii))-shift,aimag(eigenvals(ii))
@@ -767,7 +980,9 @@ contains
     complex(c_double),intent(in),dimension(Nkall,Nw,Norb,Norb):: v_in
     complex(c_double),intent(out),dimension(Nkall,Nw,Norb,Norb):: w_out
     call mkfk_nosym(fk,Gk,v_in,ikq,ikm,Nkall,Nw,Norb)
-    call mkdelta_nosym(w_out,fk,chi,Vmat,kmap,ikmq,olist,Nkall,Nw,Nchi,Norb,Nx,Ny,Nz)
+    call mkdelta_nosym(w_out,fk,chi,Vmat,kmap,ikmq,work%ichi,work%iv,work%vr,size(work%vr,5,kind=c_int64_t),&
+         work%ready,work%tmpdel,work%tmp,work%fr,Nkall,Nw,Nchi,Norb,Nx,Ny,Nz)
+    work%ready=work%cache_v
     !$omp parallel workshare
     w_out(:,:,:,:)=-w_out(:,:,:,:)*weight
     !$omp end parallel workshare
@@ -797,7 +1012,71 @@ contains
     !$omp end parallel
     h=cmplx(2.0d0*tmp_r,2.0d0*tmp_i,c_double)
   end subroutine get_inner
-end subroutine lin_eliash_nosym
+end subroutine solve_nosym_q
+
+subroutine gap_norms_nosym(norms,delta,kmap,slist,iQ,Norb,Nkall,Nw,Nx,Ny,Nz) bind(C)
+  !> Diagnose the positive-frequency gap on the full BZ without projecting the solution.
+  !!@param norms,out: squared norms of the total, even-frequency, odd-frequency and equal-spin parts
+  !!@param  delta,in: spin-orbital gap function (w_n>0)
+  !!@param   kmap,in: integer mesh coordinates of each k-point
+  !!@param  slist,in: spin label of each orbital
+  !!@param     iQ,in: pair momentum Q in integer mesh units
+  !!@param   Norb,in: Number of orbitals
+  !!@param  Nkall,in: Number of all k-points
+  !!@param     Nw,in: Number of positive Matsubara frequencies
+  !!@param     Nx,in: Number of kx mesh
+  !!@param     Ny,in: Number of ky mesh
+  !!@param     Nz,in: Number of kz mesh
+  use,intrinsic:: iso_c_binding, only:c_int64_t,c_double
+  use ferror
+  implicit none
+  integer(c_int64_t),intent(in):: Norb,Nkall,Nw,Nx,Ny,Nz
+  integer(c_int64_t),intent(in),dimension(3,Nkall):: kmap
+  integer(c_int64_t),intent(in),dimension(Norb):: slist
+  integer(c_int64_t),intent(in),dimension(3):: iQ
+  complex(c_double),intent(in),dimension(Nkall,Nw,Norb,Norb):: delta
+  real(c_double),intent(out),dimension(4):: norms
+
+  integer(c_int64_t) i,j,a,b
+  integer(c_int64_t),allocatable,dimension(:):: ikmq
+  complex(c_double) dpos,dneg,deven,dodd
+  real(c_double) total,even,odd,equal,part
+  real(c_double),dimension(4,Nw):: by_freq
+
+  allocate(ikmq(Nkall))
+  call get_kshift_nosym(ikmq,kmap,-1_c_int64_t,-iQ,Nkall,Nx,Ny,Nz)
+  if(ferr_on())return
+  ! Sum in a fixed frequency order across thread counts.
+  !$omp parallel do if(Nkall*Nw*Norb*Norb>=65536) private(a,b,i,total,even,odd,equal,part,dpos,dneg,deven,dodd)
+  do j=1,Nw
+     total=0.0d0
+     even=0.0d0
+     odd=0.0d0
+     equal=0.0d0
+     do b=1,Norb
+        do a=1,Norb
+           part=0.0d0
+           !$omp simd private(dpos,dneg,deven,dodd) reduction(+:part,even,odd)
+           do i=1,Nkall
+              dpos=delta(i,j,a,b)
+              ! Pauli exchange only: Delta_ab(k,-iw)=-Delta_ba(-k-Q,iw), with no conjugation.
+              dneg=-delta(ikmq(i),j,b,a)
+              deven=0.5d0*(dpos+dneg)
+              dodd=0.5d0*(dpos-dneg)
+              part=part+dble(dpos*conjg(dpos))
+              even=even+dble(deven*conjg(deven))
+              odd=odd+dble(dodd*conjg(dodd))
+           end do
+           !$omp end simd
+           total=total+part
+           if(slist(a)==slist(b))equal=equal+part
+        end do
+     end do
+     by_freq(:,j)=(/total,even,odd,equal/)
+  end do
+  !$omp end parallel do
+  norms=sum(by_freq,dim=2)
+end subroutine gap_norms_nosym
 
 subroutine conv_delta_orb_to_band_nosym(deltab,delta,uni,kmap,iQ,Norb,Nkall,Nw,Nx,Ny,Nz) bind(C)
   !> transform the lowest-w_n orbital basis gap into the band basis without TRS
