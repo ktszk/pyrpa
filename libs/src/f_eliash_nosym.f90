@@ -25,6 +25,28 @@
 ! (Nyquist slot -V/2, see get_vdelta_nosym), so in a TRS system the result
 ! reproduces lin_eliash_soc, and its singlet channel reproduces lin_eliash.
 
+module nosym_cache
+  use,intrinsic:: iso_c_binding, only:c_int64_t,c_int32_t
+  implicit none
+  private
+  public:: nosym_cache_slots
+contains
+  function nosym_cache_slots(nk,nt) result(nslot)
+    !> Number of complex double precision (r,tau) blocks that fit in the cache.
+    integer(c_int64_t),intent(in):: nk,nt
+    integer(c_int64_t) nslot
+    integer(c_int32_t),parameter:: default_cache_mb=512
+    integer(c_int32_t) limit_mb,stat
+    character(len=32) setting
+
+    limit_mb=default_cache_mb
+    call get_environment_variable('PYRPA_NOSYM_CACHE_MB',setting,status=stat)
+    if(stat==0)read(setting,*,iostat=stat)limit_mb
+    if(stat/=0)limit_mb=default_cache_mb
+    nslot=max(0,limit_mb)*1024_c_int64_t**2/16/max(1_c_int64_t,nk)/max(1_c_int64_t,nt)
+  end function nosym_cache_slots
+end module nosym_cache
+
 subroutine get_kshift_nosym(iks,kmap,ksgn,iQ,Nkall,Nx,Ny,Nz)
   !> index of ksgn*k+Q on the full k-list, built from the integer mesh coordinates
   !!@param  iks,out: full-list index of ksgn*k+Q for each k
@@ -86,7 +108,9 @@ subroutine get_chi0_nosym(chi,Gk,kmap,olist,temp,Nx,Ny,Nz,Nw,Nkall,Norb,Nchi) bi
   !!@param   Norb,in: Number of orbitals (spin included)
   !!@param   Nchi,in: Number of chi index
   use numerics, only:drop_roundoff
+  use nosym_cache, only:nosym_cache_slots
   use freq_grid
+  use ferror, only:ferr_set
   use,intrinsic:: iso_c_binding, only:c_int64_t,c_double,c_int32_t
   implicit none
   integer(c_int64_t),intent(in):: Nw,Norb,Nchi,Nkall,Nx,Ny,Nz
@@ -96,50 +120,85 @@ subroutine get_chi0_nosym(chi,Gk,kmap,olist,temp,Nx,Ny,Nz,Nw,Nkall,Norb,Nchi) bi
   complex(c_double),intent(in),dimension(Nkall,Nw,Norb,Norb):: Gk
   complex(c_double),intent(out),dimension(Nkall,Nw,Nchi,Nchi):: chi
 
-  integer(c_int32_t) i,j,k,l,m,n
+  integer(c_int32_t) i,j,k,l,m,n,stat
+  integer(c_int32_t) ig(Norb,Norb),s13,s42,nslot
   integer(c_int32_t) ii(0:Nx-1),ij(0:Ny-1),ik(0:Nz-1),iw(fg_nt(Nw))
   real(c_double) sg(fg_nt(Nw))   ! reflection sign of a fermionic factor
-  integer(c_int64_t) jp,jm
+  integer(c_int64_t) jp,jm,a,b,nt
   real(c_double) weight
-  complex(c_double),allocatable,dimension(:,:,:,:):: tmp,tmpgk13,tmpgk42
+  logical cache_g
+  complex(c_double),allocatable,dimension(:,:,:,:):: tmp
+  complex(c_double),allocatable,dimension(:,:,:,:,:):: gr
 
   weight=temp/dble(Nkall)
-  allocate(tmp(0:Nx-1,0:Ny-1,0:Nz-1,fg_nt(Nw)),tmpgk13(0:Nx-1,0:Ny-1,0:Nz-1,fg_nt(Nw)),&
-       tmpgk42(0:Nx-1,0:Ny-1,0:Nz-1,fg_nt(Nw)))
+  nt=fg_nt(Nw)
+  ! Only cache the ordered G13 and G42 blocks needed by this orbital-pair list.
+  ig(:,:)=0
+  do l=1,Nchi
+     do m=1,l
+        ig(olist(l,1),olist(m,1))=1
+        ig(olist(m,2),olist(l,2))=1
+     end do
+  end do
+  nslot=count(ig/=0)
+  ! Slot 0 is scratch for the backward transform. Without a cache, slots 0 and 1
+  ! hold the two factors just until their product has been formed in tmp.
+  allocate(tmp(0:Nx-1,0:Ny-1,0:Nz-1,nt),stat=stat)
+  if(stat/=0)then
+     call ferr_set('get_chi0_nosym: cannot allocate the FFT work array')
+     return
+  end if
+  if(nslot<=nosym_cache_slots(Nkall,nt))then
+     allocate(gr(0:Nx-1,0:Ny-1,0:Nz-1,nt,0:nslot),stat=stat)
+  end if
+  cache_g=allocated(gr)
+  if(.not.cache_g)then
+     allocate(gr(0:Nx-1,0:Ny-1,0:Nz-1,nt,0:1),stat=stat)
+     if(stat/=0)then
+        call ferr_set('get_chi0_nosym: cannot allocate the Green function work arrays')
+        return
+     end if
+  end if
   ! ii,ij,ik,iw: index of -r and -tau
   call fg_reverse(ii,ij,ik,iw,Nx,Ny,Nz,Nw,sg)
-  call fg_plans_init(tmpgk13,tmp,Nx,Ny,Nz,Nw)
+  call fg_plans_init(gr(:,:,:,:,0),tmp,Nx,Ny,Nz,Nw)
+  if(cache_g)then
+     nslot=0
+     do b=1,Norb
+        do a=1,Norb
+           if(ig(a,b)==0)cycle
+           nslot=nslot+1
+           ig(a,b)=nslot
+           call transform_g(a,b,nslot)
+        end do
+     end do
+  end if
   l_loop:do l=1,Nchi
      m_loop:do m=1,l
-        !$omp parallel do private(i,j,jp,jm)
-        do j=1,Nw
-           jp=fg_pos(FG_FERMION,j)
-           jm=fg_neg(FG_FERMION,j,Nw)
-           do i=1,Nkall
-              tmpgk13(kmap(1,i),kmap(2,i),kmap(3,i),jp)=Gk(i,j,olist(l,1),olist(m,1)) !G13(k,iw)
-              tmpgk42(kmap(1,i),kmap(2,i),kmap(3,i),jp)=Gk(i,j,olist(m,2),olist(l,2)) !G42(k,iw)
-              tmpgk13(kmap(1,i),kmap(2,i),kmap(3,i),jm)=conjg(Gk(i,j,olist(m,1),olist(l,1))) !G13(k,-iw)=G^*31(k,iw)
-              tmpgk42(kmap(1,i),kmap(2,i),kmap(3,i),jm)=conjg(Gk(i,j,olist(l,2),olist(m,2))) !G42(k,-iw)=G^*24(k,iw)
-           end do
-        end do
-        !$omp end parallel do
-        call fg_forward(FG_FERMION,tmpgk13,tmp,Nx,Ny,Nz,Nw)
-        call fg_forward(FG_FERMION,tmpgk42,tmp,Nx,Ny,Nz,Nw)
+        if(cache_g)then
+           s13=ig(olist(l,1),olist(m,1))
+           s42=ig(olist(m,2),olist(l,2))
+        else
+           s13=0
+           s42=1
+           call transform_g(olist(l,1),olist(m,1),s13)
+           call transform_g(olist(m,2),olist(l,2),s42)
+        end if
         !calculate G(r)G(-r)
         !$omp parallel do private(i,j,k)
-        do n=1,int(fg_nt(Nw),c_int32_t)
+        do n=1,int(nt,c_int32_t)
            do k=0,Nz-1
               do j=0,Ny-1
                  !$omp simd
                  do i=0,Nx-1
-                    tmp(i,j,k,n)=-sg(n)*tmpgk13(i,j,k,n)*tmpgk42(ii(i),ij(j),ik(k),iw(n))
+                    tmp(i,j,k,n)=-sg(n)*gr(i,j,k,n,s13)*gr(ii(i),ij(j),ik(k),iw(n),s42)
                  end do
                  !$omp end simd
               end do
            end do
         end do
         !$omp end parallel do
-        call fg_backward(FG_BOSON,tmp,tmpgk13,Nx,Ny,Nz,Nw)
+        call fg_backward(FG_BOSON,tmp,gr(:,:,:,:,0),Nx,Ny,Nz,Nw)
         !$omp parallel do private(i,j,jp,jm)
         do j=1,Nw
            jp=fg_pos(FG_BOSON,j)
@@ -156,7 +215,27 @@ subroutine get_chi0_nosym(chi,Gk,kmap,olist,temp,Nx,Ny,Nz,Nw,Nkall,Norb,Nchi) bi
      end do m_loop
   end do l_loop
   call fg_plans_free()
-  deallocate(tmp,tmpgk13,tmpgk42)
+  deallocate(tmp,gr)
+contains
+  subroutine transform_g(a,b,slot)
+    !> G_ab(k,-iw) = conjg(G_ba(k,iw)) at the same k, also without TRS.
+    integer(c_int64_t),intent(in):: a,b
+    integer(c_int32_t),intent(in):: slot
+    integer(c_int32_t) i,j
+    integer(c_int64_t) jp,jm
+
+    !$omp parallel do private(i,j,jp,jm)
+    do j=1,Nw
+       jp=fg_pos(FG_FERMION,j)
+       jm=fg_neg(FG_FERMION,j,Nw)
+       do i=1,Nkall
+          gr(kmap(1,i),kmap(2,i),kmap(3,i),jp,slot)=Gk(i,j,a,b)
+          gr(kmap(1,i),kmap(2,i),kmap(3,i),jm,slot)=conjg(Gk(i,j,b,a))
+       end do
+    end do
+    !$omp end parallel do
+    call fg_forward(FG_FERMION,gr(:,:,:,:,slot),tmp,Nx,Ny,Nz,Nw)
+  end subroutine transform_g
 end subroutine get_chi0_nosym
 
 subroutine mkfk_nosym(fk,Gk,delta,ikq,ikm,Nkall,Nw,Norb)
@@ -543,12 +622,11 @@ contains
     subroutine prepare_interaction()
       ! Map each active block to a slot once per Q scan. Include the transposed
       ! block in the cutoff because it supplies the negative frequencies.
-      integer(c_int32_t),parameter:: default_cache_mb=512
-      integer(c_int32_t) l,m,limit_mb,stat
-      integer(c_int64_t) nslot,limit
+      use nosym_cache, only:nosym_cache_slots
+      integer(c_int32_t) l,m,stat
+      integer(c_int64_t) nslot
       real(c_double),dimension(Nchi,Nchi):: vmax
       real(c_double) cutoff
-      character(len=32) setting
 
       allocate(work%ichi(Norb,Norb),work%iv(Nchi,Nchi))
       work%ichi(:,:)=0
@@ -573,13 +651,8 @@ contains
 
       ! Bound the transformed blocks in MiB. If they do not fit, retain the
       ! block map and use a single work array as in the uncached convolution.
-      limit_mb=default_cache_mb
-      call get_environment_variable('PYRPA_NOSYM_CACHE_MB',setting,status=stat)
-      if(stat==0)read(setting,*,iostat=stat)limit_mb
-      if(stat/=0)limit_mb=default_cache_mb
-      limit=max(0,limit_mb)*1024_c_int64_t**2
       work%ready=.false.
-      if(nslot<=limit/16/max(1_c_int64_t,Nkall)/max(1_c_int64_t,nt))then
+      if(nslot<=nosym_cache_slots(Nkall,nt))then
          allocate(work%vr(0:Nx-1,0:Ny-1,0:Nz-1,nt,nslot),stat=stat)
       end if
       work%cache_v=allocated(work%vr)
@@ -681,9 +754,13 @@ subroutine solve_nosym_q(delta,chi,Gk,init_delta,Vmat,kmap,ikq,ikm,ikmq,work,&
   integer(c_int32_t) i_iter,i_eig
   integer(c_int32_t),parameter:: eig_max=2
   real(c_double) norm,inorm,weight,lambda_rq,lambda_prev,lambda_phys,lambda1,vec_err,proj
+  ! Reuse the k sums in get_inner and get_norm. Sum the blocks in a fixed order
+  ! so that OpenMP scheduling cannot change the Arnoldi orthogonalization.
+  real(c_double),allocatable,dimension(:,:,:):: part_r,part_i
   complex(c_double),allocatable,dimension(:,:,:,:):: newdelta,fk,delta1
 
   allocate(newdelta(Nkall,Nw,Norb,Norb),fk(Nkall,Nw,Norb,Norb),delta1(Nkall,Nw,Norb,Norb))
+  allocate(part_r(Nw,Norb,Norb),part_i(Nw,Norb,Norb))
   weight=temp/dble(Nkall)
   lambda1=0.0d0
   lambda_out=0.0d0
@@ -765,7 +842,7 @@ subroutine solve_nosym_q(delta,chi,Gk,init_delta,Vmat,kmap,ikq,ikm,ikmq,work,&
         !$omp end parallel workshare
      end if
   end if
-  deallocate(newdelta,fk,delta1)
+  deallocate(newdelta,fk,delta1,part_r,part_i)
 contains
   subroutine get_norm(norm,func)
     !> norm over the full BZ; factor 2 for the w_n<0 half
@@ -775,21 +852,22 @@ contains
     integer(c_int32_t) i,j,l,m
     real(c_double) tmp
 
-    tmp=0.0d0
-    !$omp parallel
+    !$omp parallel do collapse(3) private(i,j,l,m,tmp)
     do l=1,Norb
        do m=1,Norb
-          !$omp do private(i,j),reduction(+:tmp)
           do j=1,Nw
+             tmp=0.0d0
+             !$omp simd reduction(+:tmp)
              do i=1,Nkall
                 tmp=tmp+abs(func(i,j,m,l))*abs(func(i,j,m,l))
              end do
+             !$omp end simd
+             part_r(j,m,l)=tmp
           end do
-          !$omp end do
        end do
     end do
-    !$omp end parallel
-    norm=sqrt(2.0d0*tmp)
+    !$omp end parallel do
+    norm=sqrt(2.0d0*sum(part_r))
   end subroutine get_norm
 
   subroutine get_rayleigh(rq,del,newdel)
@@ -994,23 +1072,25 @@ contains
     complex(c_double),intent(out):: h
     integer(c_int32_t) i,j,l,m
     real(c_double) tmp_r,tmp_i
-    tmp_r=0.0d0
-    tmp_i=0.0d0
-    !$omp parallel
+    !$omp parallel do collapse(3) private(i,j,l,m,tmp_r,tmp_i)
     do l=1,Norb
        do m=1,Norb
-          !$omp do private(i,j),reduction(+:tmp_r,tmp_i)
           do j=1,Nw
+             tmp_r=0.0d0
+             tmp_i=0.0d0
+             !$omp simd reduction(+:tmp_r,tmp_i)
              do i=1,Nkall
                 tmp_r=tmp_r+dble(conjg(u(i,j,m,l))*v(i,j,m,l))
                 tmp_i=tmp_i+aimag(conjg(u(i,j,m,l))*v(i,j,m,l))
              end do
+             !$omp end simd
+             part_r(j,m,l)=tmp_r
+             part_i(j,m,l)=tmp_i
           end do
-          !$omp end do
        end do
     end do
-    !$omp end parallel
-    h=cmplx(2.0d0*tmp_r,2.0d0*tmp_i,c_double)
+    !$omp end parallel do
+    h=cmplx(2.0d0*sum(part_r),2.0d0*sum(part_i),c_double)
   end subroutine get_inner
 end subroutine solve_nosym_q
 

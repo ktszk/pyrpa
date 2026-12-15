@@ -143,8 +143,11 @@ The Krylov dimension of the symmetry-free version (`flibs.linearized_eliashberg_
 For a fixed normal state, the momentum dependence of the interaction is through the transfer $k-k'$.
 The scan shares the transformed interaction across all $Q$ and starts each solve independently from the same seed.
 It returns the eigenvalues in input order and the gap at the first maximum.
-`PYRPA_NOSYM_CACHE_MB` limits storage of the transformed interaction (default 512 MiB).
-When the active blocks exceed this limit or the limit is zero, the solver transforms one block at a time.
+`PYRPA_NOSYM_CACHE_MB` limits the cache of transformed blocks (default 512 MiB).
+During $chi_0$ evaluation, `get_chi0_nosym` transforms each required $G_(a b)(r,tau)$ once and releases the cache before the $Q$ scan.
+The scan applies the same limit to the transformed interaction.
+If the blocks for either stage exceed the limit, that stage transforms them on demand.
+Setting the limit to 0 disables both caches.
 
 == MaxEnt analytic continuation (`sw_maxent`)
 

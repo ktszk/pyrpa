@@ -205,7 +205,7 @@ def _minus_k(kmap, N):
 
 
 def _compare_interaction_cache(Nw, temp, dimensions):
-    """Compare a cached scan with separate uncached solves in a tilted field."""
+    """Compare cached and uncached chi0 and gap solves in a tilted field."""
     from unittest.mock import patch
 
     Nx, Ny = 6, 5
@@ -213,7 +213,16 @@ def _compare_interaction_cache(Nw, temp, dimensions):
     eig, uni = F.get_eig(_rashba_zeeman_hk(klist, h=(0.07, 0.12, 0.15)))
     Gk = F.gen_Green0(eig, uni, -0.3, temp, Nw)
     slist, _, olist, _, Vmat = _spin_half(1.2)
-    inputs = _nosym_inputs(Gk, olist, Vmat, kmap, Nx, Ny, temp, slist, seed=133)
+    with patch.dict(os.environ, PYRPA_NOSYM_CACHE_MB='0'):
+        reference = F.get_chi0_nosym(Gk, olist, kmap, temp, Nx, Ny, 1)
+    with patch.dict(os.environ, PYRPA_NOSYM_CACHE_MB='8'):
+        chi = F.get_chi0_nosym(Gk, olist, kmap, temp, Nx, Ny, 1)
+        # The two legs need different sets of ordered G_ab for a partial pair list.
+        subset = np.asfortranarray(olist[::2])
+        partial = F.get_chi0_nosym(Gk, subset, kmap, temp, Nx, Ny, 1)
+    np.testing.assert_allclose(chi, reference, atol=1e-13, rtol=1e-12)
+    np.testing.assert_allclose(partial, reference[::2, ::2], atol=1e-13, rtol=1e-12)
+    inputs = _nosym_inputs(Gk, olist, Vmat, kmap, Nx, Ny, temp, slist, seed=133, chi=chi)
     original = inputs['Vdelta'].copy()
 
     for invalid in ([], [(1, 2)], [1, 2, 0]):
@@ -273,6 +282,34 @@ def _check_triplet(pair, K, B, invk, trim, J):
 # --------------------------------------------------------------------------- #
 #  tests
 # --------------------------------------------------------------------------- #
+def test_nosym_full_mesh_bands_follow_kmap():
+    """Check spin doubling and the FFT-to-gap permutation for a non-orthogonal basis (S != 1) on a 3D mesh."""
+    from libs.plibs._eliash_nosym import _full_mesh_bands
+
+    mesh = (12, 10, 6)
+    rng = np.random.default_rng(381)
+    half = rng.integers(-12, 13, size=(20, 3)).astype(float)
+    r = np.concatenate([np.zeros((1, 3)), half, -half])
+    a = 0.05*(rng.normal(size=(21, 2, 2)) + 1j*rng.normal(size=(21, 2, 2)))
+    # -R carries the conjugate transpose of R, so H(k) and S(k) are Hermitian.
+    h = np.concatenate([a[:1] + a[:1].conj().transpose(0, 2, 1), a[1:], a[1:].conj().transpose(0, 2, 1)])
+    s = 0.01*h
+    s[0] = np.eye(2)
+    h2, s2, slist, invs = P.spin_double_model(h, s)
+    np.testing.assert_array_equal(h2, np.kron(np.eye(2), h))
+    np.testing.assert_array_equal(s2, np.kron(np.eye(2), s))
+    h2 = P.add_zeeman(h2, s2, r, slist, invs, [0.07, 0.12, 0.15])
+    kmap, k, e, u = _full_mesh_bands(*mesh, h2, s2, r)
+    km_ref, k_ref = _full_mesh(*mesh)
+    np.testing.assert_array_equal(kmap, km_ref)
+    np.testing.assert_allclose(k, k_ref, atol=2e-16, rtol=0)
+    er, ur = P.get_eigs(k_ref, h2, s2, r)
+    np.testing.assert_allclose(e, er, atol=2e-13, rtol=1e-13)
+    # Compare G0 so the arbitrary phases of the band eigenvectors cancel.
+    np.testing.assert_allclose(F.gen_Green0(e, u, -0.3, 0.06, 2), F.gen_Green0(er, ur, -0.3, 0.06, 2),
+                               atol=2e-12, rtol=1e-12)
+
+
 def test_gap_character_nosym_full_mesh():
     """Independent complex amplitudes at every k, with a shuffled 3D mesh and mixed spin labels."""
     rng = np.random.default_rng(2026)

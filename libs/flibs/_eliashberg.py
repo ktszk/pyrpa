@@ -383,7 +383,7 @@ def linearized_eliashberg_nosym(Vdelta: np.ndarray, Gk: np.ndarray, init_delta: 
     spin-orbital basis) for pairs (k+Q,-k) with a fixed pair momentum Q on the k-mesh.
     No singlet/triplet projection is applied: the leading eigenvalue of the full kernel is returned.
     The transformed interaction is reused within this solve if its active blocks fit in
-    PYRPA_NOSYM_CACHE_MB (MiB, default 512). Set it to 0 to keep only the block map.
+    PYRPA_NOSYM_CACHE_MB (default 512 MiB). Set it to 0 to keep only the block map.
     @param     Vdelta: Pairing interaction from get_vdelta_nosym [Nchi, Nchi, Nw, Nkall] complex128 (read only)
     @param         Gk: Green's function on the full k-grid [Norb, Norb, Nw, Nkall] complex128
     @param init_delta: Orbital-basis initial gap, frequency independent [Norb, Norb, Nkall] complex128

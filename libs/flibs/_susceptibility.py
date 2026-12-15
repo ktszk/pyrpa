@@ -523,6 +523,8 @@ def get_chi0_nosym(Gk: np.ndarray, olist: np.ndarray, kmap: np.ndarray, temp: fl
     """
     @brief Compute the irreducible susceptibility chi0 on the FULL BZ without any symmetry (no TRS/inversion).
     Only Hermiticity chi(q,-iv) = chi(q,iv)^+ is used, so it is valid with Zeeman fields / magnetic order.
+    Each required G_ab(r,tau) is transformed once if the blocks fit in PYRPA_NOSYM_CACHE_MB
+    (default 512 MiB). Set it to 0 to transform the two factors for each product on demand.
     @param     Gk: Green's function on the full k-grid [Norb, Norb, Nw, Nkall] complex128 (spin-orbital basis)
     @param  olist: Orbital-pair list of chi [Nchi, 2] int64 (1-based)
     @param   kmap: Integer mesh coordinates of each k-point [Nkall, 3] int64

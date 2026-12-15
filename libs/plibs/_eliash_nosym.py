@@ -182,8 +182,9 @@ def calc_lin_eliash_nosym(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray,
     The model is put on the full k-mesh in the spin-orbital basis (a spinless model is spin-doubled
     first), the Zeeman term h.sigma is added, and chi0 -> V_Delta is built ONCE (RPA, bare G).  The
     gap equation is then solved for each pair momentum Q in qlist; pairs are (k+Q,-k), Q is an integer
-    mesh vector, Q=(iQ0/Nx, iQ1/Ny, iQ2/Nz). The transformed interaction is shared across
-    Q when it fits in PYRPA_NOSYM_CACHE_MB (default 512 MiB).
+    mesh vector, Q=(iQ0/Nx, iQ1/Ny, iQ2/Nz). PYRPA_NOSYM_CACHE_MB (default 512 MiB)
+    limits the cache of transformed G blocks during chi0 and then the transformed interaction
+    shared across Q. The first cache is released before the scan. Set the limit to 0 to disable both.
 
     Side effects: 'lambda_Q.dat' gets one line per Q (iQ, Q in reciprocal-lattice units, lambda).
     With sw_out the gap of the Q with the largest lambda is saved to 'gap_nosym.npz' (orbital basis
