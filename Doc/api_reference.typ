@@ -48,6 +48,16 @@
 #fn("get_colors(klist, blist, mrot, rvec, ham_r, S_r, ol, color_option, sw_2d)", "Compute color weights for Fermi surface visualization (orbital weight or velocity magnitude).")
 #fn("get_emesh(Nx, Ny, Nz, ham_r, S_r, rvec, avec, sw_uni, sw_veloc, sw_mass)", "Generate the band energy mesh on a full 3D k-grid with optional eigenvectors, velocities, and inverse mass.")
 
+=== `plibs._bdg`
+
+#text(size: 9.5pt)[#"Superconducting state of an impurity supercell: real-space Bogoliubov-de Gennes (BCS mean-field) equations"]
+
+#fn("pairing_supercell(Norb, cell, V_onsite, V_bond, bonds)", "Pairing interaction V_ij of the supercell (positive: attraction).")
+#fn("gap_supercell(klist, delta_k, cell)", "Real-space gap of the pristine supercell from Delta(k) on the commensurate mesh.")
+#fn("solve_bdg(ham, delta, temp, fill, Norb, mu, Vmat, fix_mu, eps, itemax, gap_scale, verbose)", "Solve the BdG equations of a supercell for the gap and the chemical potential.")
+#fn("bdg_ldos(eig, uni, Norb, wlist, eta)", "Local density of states per spin (average of up and down) with a Lorentzian of half width eta.")
+#fn("calc_bdg_impurity(ham_r, rvec, cell, imp_sites, imp_V, fill, temps, gap_sym, delta0, kb, V_onsite, V_bond, bonds, gap_file, gap_max, mu, eps, itemax, ewin, nw, eta, kpath)", "Superconducting state of a supercell with impurities.")
+
 === `plibs._calc`
 
 #text(size: 9.5pt)[#"Higher-level calculation routines: FLEX, Eliashberg, susceptibility spectra, carrier analysis."]
@@ -135,6 +145,16 @@
 #fn("build_wannier_fs(rvec, ham_r, S_r, avec, mu, mesh, kz, nkz, kz_list, band, RotMat, gap_sym, delta0, gap_orbital, gauge, spin_map)", "Build the Fermi surface (with Fermi velocities) of a REAL Wannier tight- binding model for the quasiclassical trajectory solvers -- the band-structure counterpart of build_model_fs.")
 #fn("gap_color_3d(centers, blist, rvec, ham_r, S_r, gap_sym, delta0, gap_orbital, gauge, spin_map, sw_abs)", "Re[phi(k)] at each face center of the 3D Wannier Fermi surface (gen_3d_surf_points), using the EXACT SAME pairing-gap definition as the Eilenberger solvers (build_wannier_fs/set_fs_gap/project_gap_to_band) -- so …")
 
+=== `plibs._eilenberger_fflo`
+
+#text(size: 9.5pt)[#"Homogeneous Eilenberger equation with a uniform pair momentum: Fulde-Ferrell (FF) state in a Zeeman field."]
+
+#fn("fflo_instability(temp, h, q, wphi, vq, tc0)", "Linearized gap equation ln(T/Tc0)+<|phi|^2 L>; the normal state is unstable where it is negative.")
+#fn("fflo_second_order_field(temp, wphi, vq, tc0, nq, nh, hmax)", "Largest field at which the normal state is unstable, for Q=0 and maximized over |Q|.")
+#fn("fflo_free_energy(temp, damp, h, q, wf, phi2, vq, tc0)", "Free energy (Omega_s-Omega_n)/N0 [eV^2] of the FF state on a grid of amplitudes and momenta.")
+#fn("calc_fflo(fs, tc0, directions, trange, nt, kb, avec, vscale, fname)", "Field-temperature phase boundaries of the uniform and FF states for a given gap structure.")
+#fn("calc_fflo_orbital(fs, tc0, directions, trange, nt, kb, avec, vscale, maki, gfactor, nll, fname)", "Second-order B_c2(T) with orbital and paramagnetic depairing and a modulation Q || B (FFLO).")
+
 === `plibs._eilenberger_spin`
 
 #text(size: 9.5pt)[#"Spin-resolved (2x2) homogeneous quasiclassical Eilenberger solver: singlet and triplet (d-vector) pairing with a Zeeman (Maki) field."]
@@ -197,7 +217,10 @@
 #fn("add_zeeman(ham_r, S_r, rvec, slist, invs, hvec)", "Add the Zeeman term H_Z = h.sigma (h in eV, i.e. g mu_B B/2 absorbed, spin only) to H(R).")
 #fn("nosym_initial_gap(klist, slist, invs, gap_sym)", "Orbital-diagonal spin-orbital seed for lin_eliash_nosym: Delta_{a up, a down}(k) = f(k), Delta_{a down, a up}(k) = -f(k) (gap_sym>=0, singlet) or +f(k) (gap_sym<0, Sz=0 triplet), with f the gap_sym form factor of …")
 #fn("gap_character_nosym(delta, kmap, slist, Nx, Ny, Nz, iQ)", "Frequency parity and spin structure of a nosym gap (diagnostic; the solver projects onto neither).")
-#fn("calc_lin_eliash_nosym(Nx, Ny, Nz, Nw, ham_r, S_r, rvec, mu, temp, chiolist, site, orb_dep, U, J, gap_sym, sw_soc, slist, invs, Umat, Jmat, hvec, qlist, init_delta, eps, arnoldi_m, sw_out, fill, mu_kmesh)", "Solve the linearized Eliashberg equation without symmetry (Zeeman field / FFLO) for a list of Q.")
+#fn("nosym_gap_channels(gap, kmap, slist, invs, mesh, iQ, hvec)", "Split a one-frequency nosym gap into spin singlet/triplet and even/odd frequency parts.")
+#fn("centered_gap_wannier(gap_ab, kmap, mesh, iQ, zero_tol)", "Delta(R) of a gap relabelled from the pair (k+Q,-k) to its centre p = k+Q/2, (p+Q/2,-p+Q/2).")
+#fn("nosym_gap_on_fs(gapR, rgap, q, kfrac, evec, ham_r, rvec)", "Intra-band form factor phi(p) = u^+(p+Q/2) Delta(p) u^*(-p+Q/2) of a spinless TRS model, where u^*(-k) = u(k).")
+#fn("calc_lin_eliash_nosym(Nx, Ny, Nz, Nw, ham_r, S_r, rvec, mu, temp, chiolist, site, orb_dep, U, J, gap_sym, sw_soc, slist, invs, Umat, Jmat, hvec, qlist, init_delta, eps, arnoldi_m, sw_out, fill, mu_kmesh, avec, fs_mesh)", "Solve the linearized Eliashberg equation without symmetry (Zeeman field / FFLO) for a list of Q.")
 
 === `plibs._fermiology`
 
@@ -364,7 +387,7 @@
 #fn("linearized_eliashberg_soc(chi, Gk, uni, init_delta, Vmat, sgnsig, sgnsig2, plist, slist, olist, kmap, invk, invs, invschi, Nx, Ny, Nz, temp, gap_sym, eps, itemax, arnoldi_m, overlap)", "Solve the linearized Eliashberg gap equation with spin-orbit coupling (SOC).")
 #fn("get_vdelta_nosym(chi, Vmat, olist, slist, sw_dcsub)", "Turn chi0 (from get_chi0_nosym) into the interaction IN PLACE.")
 #fn("linearized_eliashberg_nosym(Vdelta, Gk, init_delta, Vmat, olist, kmap, Nx, Ny, Nz, temp, iQ, eps, itemax, arnoldi_m)", "Solve the linearized Eliashberg equation without any symmetry (no TRS/inversion, full BZ, spin-orbital basis) for pairs (k+Q,-k) with a fixed pair momentum Q on the k-mesh.")
-#fn("linearized_eliashberg_nosym_scan(Vdelta, Gk, init_delta, Vmat, olist, kmap, Nx, Ny, Nz, temp, qlist, eps, itemax, arnoldi_m)", "Solve on the full BZ for a list of pair momenta sharing the same transformed interaction.")
+#fn("linearized_eliashberg_nosym_scan(Vdelta, Gk, init_delta, Vmat, olist, kmap, Nx, Ny, Nz, temp, qlist, eps, itemax, arnoldi_m, sw_detail, branch, slist, invs)", "Solve on the full BZ for a list of pair momenta sharing the same transformed interaction.")
 #fn("gap_norms_nosym(delta, kmap, slist, Nx, Ny, Nz, iQ)", "Squared gap norms on the full BZ using only fermion exchange for negative frequencies.")
 #fn("conv_delta_orb_to_band_nosym(delta, uni, kmap, Nx, Ny, Nz, iQ)", "Convert the lowest-w_n gap to the band basis without symmetry: Delta_band(k) = U^+(k+Q) Delta(k) U^*(-k).")
 #fn("nonlinear_eliashberg(delta_init, Gk, hamk, Smat, Cmat, olist, plist, kmap, invk, mu, temp, gap_sym, Nx, Ny, Nz, sw_sigma, sw_Vconst, eps, itemax, m_diis, gap_min, sw_amp_newton, iperm, sub_sigma, pp, overlap)", "Solve the non-linear FLEX-Eliashberg self-consistency loop (no SOC).")
@@ -428,6 +451,7 @@
 === `flibs._impurity`
 
 #fn("gen_imp_ham(rvec, ham_r, ham_i, ham_ri, rlist, imp_list, eps)", "Construct the real-space supercell Hamiltonian for a host crystal with embedded impurities.")
+#fn("gen_bdg_ham(ham, gap, Norb)", "Real-space Bogoliubov-de Gennes matrix [[H, D], [D^+, -H*]] of a supercell in the basis (c_up, c^+_down), for a spin-independent H.")
 #fn("dft_imp_ham(ham_imp, klist, rlist)", "Fourier-transform the real-space impurity Hamiltonian to k-space.")
 #fn("get_imp_spectrum(uni, eigs, mu, wlist, klist, rlist, eta)", "Compute the k- and frequency-resolved impurity spectral function A(k, w).")
 #fn("solve_cpa(hamk, VA, VB, x, zlist, pp, maxiter, tol, sigma_init, Ovlk)", "Run CPA self-consistent loop over an array of complex frequencies.")

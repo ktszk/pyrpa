@@ -518,7 +518,7 @@ module nosym_qscan
   use,intrinsic:: iso_c_binding, only:c_int64_t,c_double,c_int32_t
   implicit none
   private
-  public:: nosym_work,lin_eliash_nosym_scan
+  public:: nosym_work,lin_eliash_nosym_scan_v2
 
   type:: nosym_work
      !> Local to a single scan. Only the block map and vr retain values between iterations.
@@ -527,16 +527,22 @@ module nosym_qscan
      complex(c_double),allocatable,dimension(:,:,:,:):: tmpdel,tmp
      complex(c_double),allocatable,dimension(:,:,:,:,:,:):: fr
      logical:: cache_v,ready
+     !> Channel to follow (see lin_eliash_nosym_scan_v2) and the spin-orbitals of the up/down pairs.
+     integer(c_int64_t):: branch
+     integer(c_int32_t),allocatable,dimension(:):: iup,idn
   end type nosym_work
 contains
-  subroutine lin_eliash_nosym_scan(delta,chi,Gk,init_delta,Vmat,olist,kmap,qlist,temp,eps,&
-       Nkall,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,arnoldi_m,Nq,lambda_q,ibest) bind(C)
+  subroutine lin_eliash_nosym_scan_v2(delta,chi,Gk,init_delta,Vmat,olist,kmap,qlist,temp,eps,&
+       Nkall,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,arnoldi_m,Nq,branch,slist,invs,&
+       lambda_q,resid_q,gap_q,ibest) bind(C)
     !> calculate linearized eliashberg equations without TRS (full BZ, spin-orbital basis)
     !> for pairs (k+Q,-k) at each pair momentum Q on the k-mesh (iQ=0: uniform pairing)
-    !> No singlet/triplet or parity projection is applied: the leading eigenvector of the
-    !> full kernel is returned, and the channel follows from the seed and the physics.
+    !> No singlet/triplet or parity projection is applied: an eigenvector of the full kernel is
+    !> returned, the leading one or (Arnoldi, branch/=0) the leading one of the requested character.
     !!@param      delta,out: gap at the first maximum of lambda_q (full BZ, w_n>0)
-    !!@param   lambda_q,out: leading eigenvalue for each Q, in input order
+    !!@param   lambda_q,out: leading (largest real part) complex eigenvalue for each Q, in input order
+    !!@param    resid_q,out: |A.delta-lambda*delta| of the normalized gap for each Q
+    !!@param      gap_q,out: gap at the lowest w_n for each Q
     !!@param      ibest,out: index of the selected Q (1-based)
     !!@param        chi,in: pairing interaction V_Delta from get_vdelta_nosym (not modified)
     !!@param         Gk,in: normal green function on the full BZ
@@ -546,6 +552,10 @@ contains
     !!@param       kmap,in: integer mesh coordinates of each k-point
     !!@param      qlist,in: pair momenta in integer mesh units
     !!@param         Nq,in: number of pair momenta
+    !!@param     branch,in: 0 largest Re(lambda); 1/-1 largest Re(lambda) whose gap is singlet/triplet and even in
+    !!                      frequency by more than 1/4 (the largest one if there is none; Arnoldi only)
+    !!@param      slist,in: spin label of each orbital (+1 up, -1 down)
+    !!@param       invs,in: opposite-spin partner of each orbital
     !!@param       temp,in: Temperature
     !!@param        eps,in: Threshold of calculation
     !!@param      Nkall,in: Number of all k-points
@@ -560,7 +570,8 @@ contains
     use freq_grid, only:fg_nt,fg_plans_init,fg_plans_free
     use ferror
     implicit none
-    integer(c_int64_t),intent(in):: Nkall,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,arnoldi_m,Nq
+    integer(c_int64_t),intent(in):: Nkall,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,arnoldi_m,Nq,branch
+    integer(c_int64_t),intent(in),dimension(Norb):: slist,invs
     integer(c_int64_t),intent(in),dimension(Nchi,2):: olist
     integer(c_int64_t),intent(in),dimension(3,Nkall):: kmap
     integer(c_int64_t),intent(in),dimension(3,Nq):: qlist
@@ -570,7 +581,9 @@ contains
     complex(c_double),intent(in),dimension(Nkall,Nw,Norb,Norb):: Gk
     complex(c_double),intent(out),dimension(Nkall,Nw,Norb,Norb):: delta
     complex(c_double),intent(in),dimension(Nkall,Nw,Nchi,Nchi):: chi
-    real(c_double),intent(out),dimension(Nq):: lambda_q
+    complex(c_double),intent(out),dimension(Nq):: lambda_q
+    real(c_double),intent(out),dimension(Nq):: resid_q
+    complex(c_double),intent(out),dimension(Nkall,Norb,Norb,Nq):: gap_q
     integer(c_int64_t),intent(out):: ibest
 
     integer(c_int64_t),dimension(3),parameter:: iQ0=(/0_c_int64_t,0_c_int64_t,0_c_int64_t/)
@@ -581,7 +594,7 @@ contains
     complex(c_double),allocatable,dimension(:,:,:,:):: best_gap
 
     if(Nq<1)then
-       call ferr_set('lin_eliash_nosym_scan: empty list of pair momenta')
+       call ferr_set('lin_eliash_nosym_scan_v2: empty list of pair momenta')
        return
     end if
     allocate(ikq(Nkall),ikm(Nkall),ikmq(Nkall))
@@ -592,11 +605,14 @@ contains
     allocate(work%tmpdel(0:Nx-1,0:Ny-1,0:Nz-1,nt),work%tmp(0:Nx-1,0:Ny-1,0:Nz-1,nt),&
          work%fr(0:Nx-1,0:Ny-1,0:Nz-1,nt,Norb,Norb),stat=stat)
     if(stat/=0)then
-       call ferr_set('lin_eliash_nosym_scan: cannot allocate the FFT work arrays')
+       call ferr_set('lin_eliash_nosym_scan_v2: cannot allocate the FFT work arrays')
        return
     end if
     call prepare_interaction()
     if(ferr_on())return
+    work%branch=branch
+    work%iup=pack([(int(i,c_int32_t),i=1,Norb)],slist==1)
+    work%idn=int(invs(work%iup),c_int32_t)
     call fg_plans_init(work%tmpdel,work%tmp,Nx,Ny,Nz,Nw)
     ibest=1
     do iq=1,Nq
@@ -607,10 +623,11 @@ contains
        end do
        print'(A,3I5)','pair momentum iQ =',qlist(:,iq)
        call solve_nosym_q(delta,chi,Gk,init_delta,Vmat,kmap,ikq,ikm,ikmq,work,&
-            temp,eps,Nkall,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,arnoldi_m,lambda_q(iq))
+            temp,eps,Nkall,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,arnoldi_m,lambda_q(iq),resid_q(iq))
        if(ferr_on())exit
+       gap_q(:,:,:,iq)=delta(:,1,:,:)
        ! Keep one gap for the whole scan. A tie retains the first Q as in the Python loop.
-       if(iq==1 .or. lambda_q(iq)>lambda_q(ibest))then
+       if(iq==1 .or. dble(lambda_q(iq))>dble(lambda_q(ibest)))then
           ibest=iq
           if(iq<Nq)best_gap(:,:,:,:)=delta(:,:,:,:)
        end if
@@ -660,16 +677,16 @@ contains
          nslot=1
          where(work%iv/=0)work%iv=1
          allocate(work%vr(0:Nx-1,0:Ny-1,0:Nz-1,nt,nslot),stat=stat)
-         if(stat/=0)call ferr_set('lin_eliash_nosym_scan: cannot allocate the interaction work array')
+         if(stat/=0)call ferr_set('lin_eliash_nosym_scan_v2: cannot allocate the interaction work array')
       end if
     end subroutine prepare_interaction
-  end subroutine lin_eliash_nosym_scan
+  end subroutine lin_eliash_nosym_scan_v2
 end module nosym_qscan
 
 subroutine lin_eliash_nosym(delta,chi,Gk,init_delta,Vmat,olist,kmap,iQ,temp,eps,&
      Nkall,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,arnoldi_m,lambda_out) bind(C)
   !> calculate linearized eliashberg equations without TRS for one pair momentum Q
-  !> (single-Q entry point of lin_eliash_nosym_scan, with the original C interface)
+  !> (single-Q entry point of lin_eliash_nosym_scan_v2, with the original C interface)
   !!@param      delta,out: gap function (full BZ, w_n>0)
   !!@param        chi,in: pairing interaction V_Delta from get_vdelta_nosym (not modified)
   !!@param         Gk,in: normal green function on the full BZ
@@ -690,7 +707,7 @@ subroutine lin_eliash_nosym(delta,chi,Gk,init_delta,Vmat,olist,kmap,iQ,temp,eps,
   !!@param     itemax,in: maximum iteration of power method
   !!@param  arnoldi_m,in: Krylov subspace dimension (0=power method, >0=Arnoldi)
   !!@param lambda_out,out: physical (largest real part) Eliashberg eigenvalue
-  use nosym_qscan, only:lin_eliash_nosym_scan
+  use nosym_qscan, only:lin_eliash_nosym_scan_v2
   use,intrinsic:: iso_c_binding, only:c_int64_t,c_double
   implicit none
   integer(c_int64_t),intent(in):: Nkall,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,arnoldi_m
@@ -703,15 +720,23 @@ subroutine lin_eliash_nosym(delta,chi,Gk,init_delta,Vmat,olist,kmap,iQ,temp,eps,
   complex(c_double),intent(in),dimension(Nkall,Nw,Norb,Norb):: Gk
   complex(c_double),intent(out),dimension(Nkall,Nw,Norb,Norb):: delta
   complex(c_double),intent(in),dimension(Nkall,Nw,Nchi,Nchi):: chi
-  real(c_double),intent(out):: lambda_out(1)
+  real(c_double),intent(out):: lambda_out
   integer(c_int64_t) ibest
+  real(c_double) resid(1)
+  complex(c_double) lam(1)
+  integer(c_int64_t) i
+  complex(c_double),allocatable,dimension(:,:,:,:):: gap
 
-  call lin_eliash_nosym_scan(delta,chi,Gk,init_delta,Vmat,olist,kmap,iQ,temp,eps,&
-       Nkall,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,arnoldi_m,1_c_int64_t,lambda_out,ibest)
+  allocate(gap(Nkall,Norb,Norb,1))
+  lam(1)=(0.0d0,0.0d0)
+  call lin_eliash_nosym_scan_v2(delta,chi,Gk,init_delta,Vmat,olist,kmap,iQ,temp,eps,&
+       Nkall,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,arnoldi_m,1_c_int64_t,&
+       0_c_int64_t,[(1_c_int64_t,i=1,Norb)],[(i,i=1,Norb)],lam,resid,gap,ibest)
+  lambda_out=dble(lam(1))
 end subroutine lin_eliash_nosym
 
 subroutine solve_nosym_q(delta,chi,Gk,init_delta,Vmat,kmap,ikq,ikm,ikmq,work,&
-     temp,eps,Nkall,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,arnoldi_m,lambda_out)
+     temp,eps,Nkall,Nw,Nchi,Norb,Nx,Ny,Nz,itemax,arnoldi_m,lambda_out,resid_out)
   !> Start each Q from the same seed. Only the Q-independent interaction is reused.
   !!@param      delta,out: gap function (full BZ, w_n>0)
   !!@param        chi,in: pairing interaction V_Delta from get_vdelta_nosym (not modified)
@@ -735,6 +760,7 @@ subroutine solve_nosym_q(delta,chi,Gk,init_delta,Vmat,kmap,ikq,ikm,ikmq,work,&
   !!@param     itemax,in: maximum iteration of power method
   !!@param  arnoldi_m,in: Krylov subspace dimension (0=power method, >0=Arnoldi)
   !!@param lambda_out,out: physical (largest real part) Eliashberg eigenvalue
+  !!@param  resid_out,out: |A.delta-lambda*delta| of the normalized gap
   use,intrinsic:: iso_c_binding, only:c_int64_t,c_double,c_int32_t
   use nosym_qscan, only:nosym_work
   use ferror
@@ -749,8 +775,10 @@ subroutine solve_nosym_q(delta,chi,Gk,init_delta,Vmat,kmap,ikq,ikm,ikmq,work,&
   complex(c_double),intent(in),dimension(Nkall,Nw,Norb,Norb):: Gk
   complex(c_double),intent(out),dimension(Nkall,Nw,Norb,Norb):: delta
   complex(c_double),intent(in),dimension(Nkall,Nw,Nchi,Nchi):: chi
-  real(c_double),intent(out):: lambda_out
+  complex(c_double),intent(out):: lambda_out
+  real(c_double),intent(out):: resid_out
 
+  logical deflated
   integer(c_int32_t) i_iter,i_eig
   integer(c_int32_t),parameter:: eig_max=2
   real(c_double) norm,inorm,weight,lambda_rq,lambda_prev,lambda_phys,lambda1,vec_err,proj
@@ -763,7 +791,9 @@ subroutine solve_nosym_q(delta,chi,Gk,init_delta,Vmat,kmap,ikq,ikm,ikmq,work,&
   allocate(part_r(Nw,Norb,Norb),part_i(Nw,Norb,Norb))
   weight=temp/dble(Nkall)
   lambda1=0.0d0
-  lambda_out=0.0d0
+  lambda_out=(0.0d0,0.0d0)
+  resid_out=0.0d0
+  deflated=.false.   !set when delta was found orthogonal to delta1
   if(arnoldi_m>0)then !--- Arnoldi solver
      call solve_arnoldi(arnoldi_m)
   else !--- Power method (shift + deflation)
@@ -829,6 +859,7 @@ subroutine solve_nosym_q(delta,chi,Gk,init_delta,Vmat,kmap,ikq,ikm,ikmq,work,&
         else
            print*,'eliash=',lambda_phys
            lambda_out=lambda_phys
+           deflated=.true.
         end if
      end do eigenval_loop
      call get_norm(norm,newdelta)
@@ -842,8 +873,40 @@ subroutine solve_nosym_q(delta,chi,Gk,init_delta,Vmat,kmap,ikq,ikm,ikmq,work,&
         !$omp end parallel workshare
      end if
   end if
+  if(.not.ferr_on())call finish_gap()
   deallocate(newdelta,fk,delta1,part_r,part_i)
 contains
+  subroutine finish_gap()
+    !> Restore the component along delta1 removed by the deflation, then measure the residual.
+    !> The kernel is not normal, so its eigenvectors are not orthogonal: the deflated solution x
+    !> has A.x-lambda*x=h*delta1 and the eigenvector is x+h/(lambda-lambda1)*delta1.
+    complex(c_double) h
+    real(c_double) nrm
+    if(deflated)then
+       call apply_op(newdelta,delta)
+       if(ferr_on())return
+       !$omp parallel workshare
+       newdelta(:,:,:,:)=newdelta(:,:,:,:)-lambda_out*delta(:,:,:,:)
+       !$omp end parallel workshare
+       call get_inner(h,delta1,newdelta)
+       h=h/(lambda_out-lambda1)
+       !$omp parallel workshare
+       delta(:,:,:,:)=delta(:,:,:,:)+h*delta1(:,:,:,:)
+       !$omp end parallel workshare
+       call get_norm(nrm,delta)
+       !$omp parallel workshare
+       delta(:,:,:,:)=delta(:,:,:,:)*(1.0d0/nrm)
+       !$omp end parallel workshare
+    end if
+    call apply_op(newdelta,delta)
+    if(ferr_on())return
+    !$omp parallel workshare
+    newdelta(:,:,:,:)=newdelta(:,:,:,:)-lambda_out*delta(:,:,:,:)
+    !$omp end parallel workshare
+    call get_norm(resid_out,newdelta)
+    print'(A,ES10.2)','  gap residual |A.x-lambda*x| =',resid_out
+  end subroutine finish_gap
+
   subroutine get_norm(norm,func)
     !> norm over the full BZ; factor 2 for the w_n<0 half
     complex(c_double),intent(in),dimension(Nkall,Nw,Norb,Norb):: func
@@ -915,6 +978,7 @@ contains
     !> general not similar to a real matrix, so Ritz values are printed with their imaginary part.
     integer(c_int64_t),intent(in):: m_arnoldi
     integer(c_int32_t) :: m_dim,j,ii,m_act,idx,lwork,info
+    logical :: found
     real(c_double) :: beta,shift
     complex(c_double) :: hij
     complex(c_double),allocatable :: V(:,:,:,:,:)
@@ -963,14 +1027,14 @@ contains
     idx=minloc(dble(eigenvals(1:m_act)),1)                  ! most negative Ritz value
     lambda1=dble(eigenvals(idx))
     print'(A,F12.6)','  lambda_- =',lambda1
-    if(maxval(dble(eigenvals(1:m_act)))>=0.1d0)then         ! lambda_+ already resolved
-       idx=maxloc(dble(eigenvals(1:m_act)),1)
+    call pick_ritz(idx,found,V,VR,eigenvals,m_act,m_dim)
+    if(found .and. dble(eigenvals(idx))>=0.1d0)then         ! lambda_+ already resolved
        print'(A,2F12.6)','  eliash   =',dble(eigenvals(idx)),aimag(eigenvals(idx))
-       lambda_out=dble(eigenvals(idx))
-       call ritz_vector(delta,V,VR(:,idx),m_act,m_dim)
+       lambda_out=eigenvals(idx)
        deallocate(V,H_mat,A_mat,eigenvals,VL_dum,VR,zwork,rwork)
        return
     end if
+    idx=minloc(dble(eigenvals(1:m_act)),1)
     call ritz_vector(delta1,V,VR(:,idx),m_act,m_dim) ! deflation vector for pass 2
 
     ! ===== Pass 2: shift + deflation, find lambda_+ ============================
@@ -1021,12 +1085,83 @@ contains
     do ii=1,m_act
        print'(I4,2F14.6)',ii,dble(eigenvals(ii))-shift,aimag(eigenvals(ii))
     end do
-    idx=maxloc(dble(eigenvals(1:m_act)),1)
-    print'(A,2F12.6)','  eliash   =',dble(eigenvals(idx))-shift,aimag(eigenvals(idx))
-    lambda_out=dble(eigenvals(idx))-shift
-    call ritz_vector(delta,V,VR(:,idx),m_act,m_dim)
+    eigenvals(1:m_act)=eigenvals(1:m_act)-shift
+    call pick_ritz(idx,found,V,VR,eigenvals,m_act,m_dim)
+    if(.not.found)print'(A)','  no solution of the requested spin/frequency character: taking the largest one'
+    print'(A,2F12.6)','  eliash   =',dble(eigenvals(idx)),aimag(eigenvals(idx))
+    lambda_out=eigenvals(idx)
+    deflated=.true.
     deallocate(V,H_mat,A_mat,eigenvals,VL_dum,VR,zwork,rwork)
   end subroutine solve_arnoldi
+
+  subroutine pick_ritz(idx,found,V,VR,eigenvals,m_act,m_dim)
+    !> Select the Ritz pair with the largest real part, for branch/=0 among those of the requested
+    !> character, and leave its vector in delta. found=.false.: none matched, the largest is taken.
+    integer(c_int32_t),intent(in):: m_act,m_dim
+    complex(c_double),intent(in),dimension(Nkall,Nw,Norb,Norb,0:m_dim-1):: V
+    complex(c_double),intent(in),dimension(m_dim,m_dim):: VR
+    complex(c_double),intent(in),dimension(m_dim):: eigenvals
+    integer(c_int32_t),intent(out):: idx
+    logical,intent(out):: found
+    !> A pair of solutions merged by the field shares its weight about equally, so one half is too strict
+    !> a bound: it would drop the pair and jump to a subleading solution.
+    real(c_double),parameter:: min_weight=0.25d0
+    logical left(m_act)
+    integer(c_int32_t) itry
+    found=.true.
+    if(work%branch/=0)then
+       left(:)=.true.
+       do itry=1,m_act
+          idx=maxloc(dble(eigenvals(1:m_act)),1,mask=left)
+          if(dble(eigenvals(idx))<=0.0d0)exit
+          left(idx)=.false.
+          call ritz_vector(delta,V,VR(:,idx),m_act,m_dim)
+          if(channel_weight(delta)>min_weight)return
+       end do
+       found=.false.
+    end if
+    idx=maxloc(dble(eigenvals(1:m_act)),1)
+    call ritz_vector(delta,V,VR(:,idx),m_act,m_dim)
+  end subroutine pick_ritz
+
+  function channel_weight(x) result(w)
+    !> Fraction of x that is even in frequency and spin singlet (branch>0) or triplet (branch<0),
+    !> with the -iw_n half from Pauli, x_ab(k,-iw)=-x_ba(-k-Q,iw).
+    complex(c_double),intent(in),dimension(Nkall,Nw,Norb,Norb):: x
+    real(c_double) w,total,even,singlet
+    integer(c_int64_t) i
+    integer(c_int32_t) j,a,b,m,n
+    total=0.0d0
+    even=0.0d0
+    singlet=0.0d0
+    !$omp parallel do collapse(2) private(i,j,a,b) reduction(+:total,even)
+    do b=1,Norb
+       do a=1,Norb
+          do j=1,Nw
+             do i=1,Nkall
+                total=total+abs(x(i,j,a,b))**2
+                even=even+0.25d0*abs(x(i,j,a,b)-x(ikmq(i),j,b,a))**2
+             end do
+          end do
+       end do
+    end do
+    !$omp end parallel do
+    !$omp parallel do collapse(2) private(i,j,a,b,m,n) reduction(+:singlet)
+    do n=1,size(work%iup)
+       do m=1,size(work%iup)
+          do j=1,Nw
+             do i=1,Nkall
+                !2*|(even_ud-even_du)/2|^2 for the orbitals (m,n)
+                singlet=singlet+0.125d0*abs(x(i,j,work%iup(m),work%idn(n))-x(ikmq(i),j,work%idn(n),work%iup(m))&
+                     -x(i,j,work%idn(m),work%iup(n))+x(ikmq(i),j,work%iup(n),work%idn(m)))**2
+             end do
+          end do
+       end do
+    end do
+    !$omp end parallel do
+    w=singlet/total
+    if(work%branch<0)w=(even-singlet)/total
+  end function channel_weight
 
   subroutine ritz_vector(x,V,y,m_act,m_dim)
     !> x = V_m * y, normalized (Ritz vector from Arnoldi basis V and eigenvector y of H_m)

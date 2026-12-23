@@ -9,6 +9,7 @@ Requires the Fortran library libfmod.so (cd libs && make).
 The longest tests are marked slow and skipped by default; add --runslow to run them.
 """
 from functools import lru_cache
+import contextlib
 import os
 import sys
 
@@ -18,6 +19,7 @@ import scipy.interpolate as scinterp
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import libs.flibs as F
+import libs.plibs as plibs
 import libs.plibs._eilenberger as E
 import libs.plibs._eilenberger_spin as SP
 import libs.plibs._eilenberger_surface as S
@@ -1282,6 +1284,93 @@ def test_pauli_and_spin_accept_the_projected_gap():
             if os.path.exists(os.path.join(tmp, f)):
                 os.remove(os.path.join(tmp, f))
         os.rmdir(tmp)
+
+
+def test_fflo_isotropic_limits(tmp_path):
+    """Exact weak-coupling results of the isotropic s-wave FF state: 3D h_FF(T->0) = 0.7544 Delta0 at
+    hbar v Q/2h = 1.1997, 2D h_FF -> Delta0, tricritical T* = 0.5615 Tc0, the first-order uniform limit
+    Delta0/sqrt(2) and condensation energy -Delta0^2/2."""
+    n, d0 = 2000, np.pi*np.exp(-np.euler_gamma)
+    one = np.full(n, 1.0/n)
+    v3 = (np.arange(n)+0.5)/n
+    v2 = np.cos(0.5*np.pi*v3)
+    h0, h, q = plibs.fflo_second_order_field(0.005, one, v3, 1.0)
+    assert abs(h0/d0-0.5) < 1e-3 and abs(h/d0-0.7544) < 1e-3 and abs(0.5*q/h-1.1997) < 5e-3, (h0/d0, h/d0, q/2/h)
+    assert abs(plibs.fflo_second_order_field(0.002, one, v2, 1.0)[1]/d0-1.0) < 0.02
+    for v in (v3, v2):
+        assert plibs.fflo_second_order_field(0.545, one, v, 1.0)[2] > 0.0
+        assert plibs.fflo_second_order_field(0.57, one, v, 1.0)[2] == 0.0
+    s = np.ones(1)
+    assert abs(plibs.fflo_free_energy(0.01, d0, 0.0, 0.0, s, s, s, 1.0)[0, 0]/d0**2+0.5) < 1e-3
+    # stationary with respect to Delta where the gap equation of the uniform solver is satisfied
+    phi = np.sqrt(2)*np.cos(2*np.pi*np.arange(64)/64)
+    w64 = np.full(64, 1/64)
+    lam = 1.0/plibs.pairing_eigenvalue(1.0, w64, phi, plibs.matsubara(1.0, 2000.0), 0.0, 1e8, 1.0)
+    D = plibs.solve_gap(0.3, w64, phi, plibs.matsubara(0.3, 2000.0), 0.0, 1e8, lam, h=0.4, eps=1e-12, itemax=5000)
+    dd = np.linspace(0.98, 1.02, 41)*D
+    F3 = plibs.fflo_free_energy(0.3, dd, 0.4, 0.0, w64, phi**2, np.ones(64), 1.0)[:, 0]
+    c = np.polyfit(dd-D, F3, 3)
+    assert D > 1.0 and abs(c[2]/(2*c[1])) < 2e-3*D, (D, c)          # distance of the minimum from D
+    fs = dict(nf=one, phi=np.ones(n), vx=2.0*v2, vy=np.zeros(n), band=np.zeros(n, dtype=int))
+    with contextlib.chdir(tmp_path), _tools.silence():
+        r = plibs.calc_fflo(fs, 1.0, [[1, 0, 0]], (0.05, 0.6), 2, avec=np.eye(3))
+        rz = plibs.calc_fflo(fs, 1.0, [[1, 0, 0]], (0.05, 0.05), 1, vscale=[0.5])
+        table = np.loadtxt('eil_fflo.dat')
+    assert table.size > 10 and r[0]['uniform_first_order'] and abs(r[0]['h_uniform']/d0-2**-0.5) < 5e-3
+    assert r[0]['h_lower'] < r[0]['h_uniform'] < r[0]['h_ff'] and r[1]['h_ff'] == 0.0
+    # halving v_F doubles Q and changes no field
+    assert abs(rz[0]['Q'][0]/r[0]['Q'][0]-2.0) < 1e-3 and abs(rz[0]['h_ff']-r[0]['h_ff']) < 1e-6
+
+
+def test_orbital_depairing_clean_limits(tmp_path):
+    """Clean weak-coupling B_c2: h*(0) = 0.7273 (sphere) and 0.591 (cylinder, B || axis) without Pauli effect,
+    exact scaling of an ellipsoidal mass anisotropy, critical Maki parameter 1.8 of the FFLO state
+    (Gruenberg-Gunther), the purely paramagnetic limit, and n, n+4 Landau mixing of a d-wave gap only."""
+    tc = 3.0e-4
+    x, w = np.polynomial.legendre.leggauss(40)
+    p = 2*np.pi*np.arange(32)/32
+    X, Ph = np.meshgrid(x, p, indexing='ij')
+    W = np.repeat(w, 32)/64
+    st = np.sqrt(1-X**2)
+    v = 0.3*np.stack([(st*np.cos(Ph)).ravel(), (st*np.sin(Ph)).ravel(), X.ravel()], axis=1)
+    reduced = lambda o: o.orbital_field(0.02*tc)/(o.orbital_field(0.999*tc)/0.001)
+    new = lambda *a, **k: plibs.OrbitalPairing(*a, tc, **{'npar': 32, 'nx': 300, **k})
+    sph = new(W, v, [0, 0, 1], nll=1)
+    assert abs(reduced(sph)-0.7273) < 2e-3
+    pc = 2*np.pi*np.arange(128)/128
+    vc = 0.3*np.stack([np.cos(pc), np.sin(pc), 0*pc], axis=1)
+    assert abs(reduced(new(np.ones(128), vc, [0, 0, 1], nll=1))-0.591) < 2e-3
+    aniso = new(W, v*[1.0, 1.0, 0.2], [1, 0, 0], nll=2)
+    assert abs(aniso.orbital_field(0.3*tc)*0.2/sph.orbital_field(0.3*tc)-1.0) < 1e-4
+    _tools.assert_raises(ValueError, new, np.ones(128), vc, [1, 0, 0])            # 2D sheet, B in the plane
+    # largest field first: d-wave gap couples n = 0 and 4
+    wd = 2*np.cos(2*pc)**2
+    b1, b4, b5 = (new(wd, vc, [0, 0, 1], nll=n).orbital_field(0.1*tc) for n in (1, 4, 5))
+    assert abs(b4/b1-1.0) < 1e-5 and b5 > b1*1.01, (b1, b4, b5)
+    # Pauli limit: nearly no velocity perpendicular to B
+    c = new(W, v*[0.01, 0.01, 1.0], [0, 0, 1], nll=1).critical_field(0.2*tc)
+    _, h, q = plibs.fflo_second_order_field(0.2*tc, W, np.abs(v[:, 2]), tc)
+    assert abs(c['fflo']*5.7883818e-5/h-1.0) < 5e-3 and abs(c['q']/q-1.0) < 2e-2
+    fs = dict(nf=W, phi=np.ones(len(W)), vx=v[:, 0], vy=v[:, 1], vz=v[:, 2])
+    with contextlib.chdir(tmp_path), _tools.silence():
+        r = plibs.calc_fflo_orbital(fs, tc, [[0, 0, 1]], (0.05, 0.05), 1, maki=[1.5, 2.5], nll=1)
+        assert os.path.getsize('eil_fflo_orbital.dat') > 100
+    assert r[0]['curve'][0]['q'] == 0.0 and r[1]['curve'][0]['q'] > 0.0
+    assert all(abs(x['curve'][0]['orbital']/x['orbital0']-1.0) < 0.02 for x in r)
+
+
+def test_wannier_fs_velocity_is_the_energy_gradient():
+    """v_F of build_wannier_fs is dE/dk in eV*length for an oblique cell: the unit of Q in the FF state."""
+    rvec = np.array([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]], dtype=np.float64)
+    ham_r = np.array([-1.0, -1.0, -0.8, -0.8, -0.3, -0.3], dtype=np.complex128).reshape(-1, 1, 1)
+    avec = np.array([[1.9, -1.9, 6.5], [1.9, 1.9, 6.5], [-1.9, -1.9, 6.5]])
+    fs = plibs.build_wannier_fs(rvec, ham_r, [], avec, -0.7, mesh=40, nkz=3)
+    bvec = plibs.get_bvec(avec)
+    kc, v = fs['kf'] @ bvec, np.stack([fs['vx'], fs['vy'], fs['vz']], axis=1)
+    e = lambda k: plibs.get_eigs(np.ascontiguousarray(k @ avec.T/(2*np.pi)), ham_r, [], rvec)[0][:, 0]
+    for i in range(3):
+        d = np.eye(3)[i]*1e-4
+        np.testing.assert_allclose((e(kc+d)-e(kc-d))/2e-4, v[:, i], atol=1e-6)
 
 
 @_tools.slow

@@ -658,6 +658,44 @@ def plot_band_mass(res: dict, xlabel: list, fname: str = 'electron_mass.png') ->
     plt.show()
 
 
+def plot_bdg_impurity(res: dict, kb: float = 1.0, fname: str = 'bdg_impurity.png') -> None:
+    """
+    @brief Local gap and zero-energy LDOS maps (plane z=0, impurities circled), DOS and mean gap against
+           temperature of plibs.calc_bdg_impurity, saved to fname.
+    @param   res: dict returned by plibs.calc_bdg_impurity
+    @param    kb: Boltzmann constant of the temperature axis
+    @param fname: output image
+    """
+    nx, ny, _ = res['cell']
+    pos = np.rint(res['rlist']).astype(int)
+    plane = pos[:, 2] == 0
+    imp = pos[res['imp_sites']]
+    imp = imp[imp[:, 2] == 0]
+    w = res['wlist']
+    site_dos = res['ldos'].sum(axis=1)
+    fig, ax = plt.subplots(2, 2, figsize=(10, 8))
+    for a, val, title in ((ax[0, 0], np.abs(res['order'])*1e3, 'local gap (meV)'),
+                          (ax[0, 1], site_dos[:, np.abs(w).argmin()], 'LDOS at E = 0 (1/eV)')):
+        grid = np.zeros((nx, ny))
+        grid[pos[plane, 0], pos[plane, 1]] = val[plane]
+        im = a.imshow(grid.T, origin='lower', cmap='viridis')
+        a.plot(imp[:, 0], imp[:, 1], 'o', mfc='none', mec='white', ms=8)
+        a.set(title=title, xlabel='x', ylabel='y')
+        fig.colorbar(im, ax=a)
+    ax[1, 0].plot(w*1e3, site_dos.mean(axis=0), 'k-', label='average')
+    if len(res['imp_sites']):
+        ax[1, 0].plot(w*1e3, site_dos[res['imp_sites']].mean(axis=0), 'r-', label='impurity sites')
+        ax[1, 0].legend()
+    ax[1, 0].set(xlabel='E (meV)', ylabel='DOS per site and spin (1/eV)', xlim=(w[0]*1e3, w[-1]*1e3), ylim=(0, None))
+    ax[1, 1].plot(res['sweep'][:, 0]/kb, res['sweep'][:, 1]*1e3, 'ko-', label='mean')
+    ax[1, 1].plot(res['sweep'][:, 0]/kb, res['sweep'][:, 2]*1e3, 'b.--', label='smallest')
+    ax[1, 1].set(xlabel='T (K)', ylabel='gap (meV)', ylim=(0, None))
+    ax[1, 1].legend()
+    fig.tight_layout()
+    fig.savefig(fname, dpi=150)
+    plt.show()
+
+
 def plot_impurity_spectrum(res: dict, xlabel: list, fname: str = 'imp_spectrum.png') -> None:
     """
     @brief Unfolded impurity spectral function A(k,w) along the symmetry line

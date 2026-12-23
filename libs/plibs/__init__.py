@@ -16,6 +16,7 @@ Functions are organized in submodules by physical topic:
   _conductivity: Boltzmann and linear-response transport drivers (tau models, Hall, optics)
   _fermiology : Cyclotron mass, dHvA frequencies of extremal orbits, band masses on a path
   _impurity   : Impurity supercell, exact diagonalization and the unfolded spectrum
+  _bdg        : Real-space BdG equations of an impurity supercell (local gap, LDOS, impurity levels)
   _phonon_pairing: Phonon-mediated pairing interaction from EPA data for the Eliashberg equation
   _freq_grid  : IR basis frequency grid for the convolution kernels (uniform Matsubara is the default)
 """
@@ -31,6 +32,7 @@ from ._maxent import *
 from ._calc import *
 from ._eliash_nosym import *
 from ._eilenberger import *          # homogeneous solver + model Fermi surface (build_model_fs, ...)
+from ._eilenberger_fflo import *     # uniform pair momentum: FF state in a Zeeman field
 from ._eilenberger_surface import *  # specular surface (gap profile, LDOS)
 from ._eilenberger_vortex import *   # isolated vortex + periodic vortex lattice
 from ._eilenberger_spin import *     # 2x2 spin-matrix (Pauli, d-vector textures)
@@ -38,5 +40,6 @@ from ._units import *
 from ._conductivity import *
 from ._fermiology import *
 from ._impurity import *
+from ._bdg import *
 from ._phonon_pairing import *
 from ._freq_grid import *

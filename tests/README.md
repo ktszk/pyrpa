@@ -27,6 +27,7 @@ python tests/run_all.py --runslow       # everything, slow tests included
 | `test_transport.py` | Transport coefficients (Boltzmann / Kubo, Wiedemann-Franz, k-point weights, Hall response, relaxation-time models) |
 | `test_optical.py` | Optical constants, reflectivity-to-colour conversion (CIE XYZ, D65, sRGB), the colour of non-metals (transmission, Kubelka-Munk) |
 | `test_impurity.py` | Impurity supercell and the unfolded spectrum (phase sign, sum rule), CPA (also in a non-orthogonal basis) |
+| `test_bdg.py` | Real-space BdG with impurities: against the k-space BdG spectrum, the BCS gap equation and the T-matrix impurity level |
 | `test_rpa_flex.py` | RPA / FLEX / Eliashberg (χ0, vertices, tail correction, mkself, mkself_soc and the double-counting cancellation, rejecting an invalid chiolist), Green function, FLEX and Eliashberg in the non-orthogonal (MLO) basis, phonon-mediated pairing from EPA |
 | `test_eliash_nosym.py` | Symmetry-free linearized Eliashberg (Zeeman, FFLO), consistency with the SOC version (bare term -V/2, triplet seed and parity projection, band-basis output), exact-kernel check of multi-orbital triplets, branch tracking under SOC |
 | `test_freq_grid.py` | IR-basis frequency grid: FLEX, linearized / nonlinear Eliashberg, SOC and `sw_nosym` agree with the Nw→∞ limit of the uniform grid (SKIP without sparse-ir) |

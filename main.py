@@ -63,6 +63,7 @@ class CalcMode(enum.IntEnum):
     EILENBERGER_SURFACE = (25, "solve surface state via Riccati Eilenberger")  # specular surface gap profile + LDOS (model FS)
     EILENBERGER_VORTEX = (26, "solve isolated vortex via Riccati Eilenberger")  # vortex D(rho) + core LDOS (model FS)
     NMR_SC             = (27, "calculate NMR observables (K, 1/T1T) in the sc state")  # Knight shift & spin-lattice rate from the BdG chi_s
+    BDG_IMPURITY       = (29, "solve BdG equations with impurities")        # real-space sc state of an impurity supercell (28: FLEX Kubo branch)
 
 
 class ColorMode(enum.IntEnum):
@@ -82,7 +83,7 @@ class ColorMode(enum.IntEnum):
 M = CalcMode
 # modes that need a symmetry-line k-path (k_sets / xlabel)
 MODES_SYMLINE       = frozenset({M.BAND, M.SPECTRUM, M.CHIS_SPECTRUM, M.PHI_SPECTRUM, M.CHIS_SPECTRUM_SC,
-                                 M.FLEX, M.ELECTRON_MASS, M.SPECTRUM_IMPURITY, M.SIGMA_CPA})
+                                 M.FLEX, M.ELECTRON_MASS, M.SPECTRUM_IMPURITY, M.BDG_IMPURITY, M.SIGMA_CPA})
 # modes that need a rotation matrix (RotMat) for the 2D / extremal-orbit cut
 MODES_NEED_ROTMAT   = frozenset({M.FERMI_2D, M.CYCLOTRON_MASS})
 # FLEX / Eliashberg family (self-energy, linearized gap, post gap)
@@ -105,7 +106,7 @@ MODES_COULOMB_VERTEX = frozenset({M.CHIS_SPECTRUM, M.CHIS_QPOINT, M.CHIS_QMAP, M
 # modes that print a constant U,J header
 MODES_PRINT_UJ      = frozenset({M.CHIS_SPECTRUM, M.CHIS_QPOINT, M.CHIS_QMAP, M.FLEX, M.LIN_ELIASHBERG})
 # modes that compute/define mu themselves (skip the common mu block)
-MODES_SELF_MU       = frozenset({M.CONDUCTIVITY_BT, M.CONDUCTIVITY_PT, M.SPECTRUM_IMPURITY, M.SIGMA_CPA, M.EILENBERGER_SURFACE, M.EILENBERGER_VORTEX})
+MODES_SELF_MU       = frozenset({M.CONDUCTIVITY_BT, M.CONDUCTIVITY_PT, M.SPECTRUM_IMPURITY, M.BDG_IMPURITY, M.SIGMA_CPA, M.EILENBERGER_SURFACE, M.EILENBERGER_VORTEX})
 # k-mesh reporting groups
 MODES_KMESH_SYMLINE = frozenset({M.BAND, M.SPECTRUM})
 MODES_KMESH_SINGLE  = frozenset({M.FERMI_2D, M.FERMI_3D, M.CHIS_QMAP, M.PHI_QMAP, M.BAND_FILLING, M.CYCLOTRON_MASS, M.EILENBERGER})
@@ -129,7 +130,7 @@ MODES_NEED_PARITY   = frozenset({M.LIN_ELIASHBERG, M.NONLIN_ELIASHBERG, M.GAP_FU
 del M
 
 # option=CalcMode.CHIS_QPOINT_SC
-option = CalcMode.BAND  # calculation mode to run (see the CalcMode enum above; 0-23 RPA/FLEX/transport, 24-26 Eilenberger superconductivity, 27 NMR in the SC state)
+option = CalcMode.BAND  # calculation mode to run (see the CalcMode enum above; 0-23 RPA/FLEX/transport, 24-26 Eilenberger superconductivity, 27 NMR in the SC state, 29 BdG with impurities)
 color_option = ColorMode.MONO  # band/FS coloring (option 0,2,3): MONO=black, ORBITAL=olist weights->RGB, VELOCITY=|v(k)|, GAP=Re[phi(k)] from gap_sym/delta0/eil_gap_orbital/eil_gap_file (option 3 only) -- check the Eilenberger pairing gap on the real 3D FS
 
 # Nx,Ny,Nz,Nw=256,256,4,200 #k and energy(or matsubara freq.) mesh size
@@ -225,12 +226,23 @@ nmr_spsym = None  # None: take the singlet/triplet channel from the sign of gap_
 # xlabel=[r'$\Gamma$','X','M']
 # m_diis_num=2
 at_point = [0., .5, 0.]  # reduced q-point [0..1] for the single-q susceptibility (option 8)
-# --- impurity supercell (option 21): on-site impurity potential in a periodic supercell ---
+# --- impurity supercell (option 21, 29): on-site impurity potential in a periodic supercell ---
 imp_cell = [8, 8, 1]  # supercell size per axis; must exceed twice the hopping range (size^3*Norb is diagonalized)
 imp_sites = None  # 0-based impurity site indices in the supercell (gen_rlist order); None -> random at imp_conc
 imp_conc = 0.05  # impurity concentration used when imp_sites is None (at least one impurity)
 imp_seed = 0  # random seed of the impurity placement (None: different every run)
 imp_V = 1.0  # on-site impurity potential [eV]: a number (times the unit matrix) or an Norb x Norb matrix
+# --- superconducting impurity supercell (option 29): BdG equations on the supercell above ---
+# Local gap, LDOS and impurity levels; mu from fill (or mu0). gap_sym/delta0 give the initial gap (the fixed one with bdg_V=None).
+# The gap must be resolved: 2pi/imp_cell * hbar*v_F <~ gap. No SOC, magnetic field or magnetic impurity.
+bdg_V = 0.0  # on-site attraction [eV] (>0): a number (intra-orbital) or an Norb x Norb matrix; None: fixed gap, not self-consistent
+bdg_Vbond = 1.0  # attraction [eV] on the bonds bdg_bonds (d, p, extended s, s+-): a number or an Norb x Norb matrix
+bdg_bonds = [[1, 0, 0], [0, 1, 0]]  # lattice vectors R of these bonds (-R is added); the s+- form (gap_sym=2) needs [[1,1,0],[1,-1,0]]
+bdg_temps = None  # temperatures [K] of a sweep, e.g. [10, 50, 100]; None: tempK. Maps and spectra are at the lowest one
+bdg_gap_file = None  # base name of an Eliashberg gap (as nmr_gap_file) instead of gap_sym/delta0
+bdg_gap_max = None  # amplitude [eV] of that gap on the Fermi surface (required for a linearized-Eliashberg gap)
+bdg_eps, bdg_itemax = 1.0e-5, 200  # convergence (all bonds, and the filling) and maximum number of iterations
+bdg_ewin, bdg_eta = None, None  # energy window +-bdg_ewin [eV] and broadening [eV] of the spectra; None: 6 and 0.1 times the gap
 orb_dep = False  # use orbital dependence U,J (True: use Umat/Jmat matrices below; False: constant U,J)
 UJ_material = None  # with orb_dep=True, name of a stored cRPA parameter set loaded from UJ_dir instead of
 # writing Umat/Jmat out below, e.g. 'FeSe','FeTe','LiFeAs','BaFe2As2','LaFeAsO',
@@ -291,10 +303,13 @@ sw_from_file = False  # True (with sw_self): read the self-energy from self_en.n
 sw_check_only = False  # True: stop after linear Eliashberg (also stops if Stoner factor>=1 or lambda<1)
 # ----- symmetry-free linearized Eliashberg (option 15 with sw_nosym): Zeeman field / FFLO -----
 sw_nosym = False  # True: option 15 solves the gap equation on the full BZ with NO TRS/inversion (bare G, RPA);
-# a spinless model (sw_soc=False) is spin-doubled automatically. No singlet/triplet projection: gap_sym only seeds
+# a spinless model (sw_soc=False) is spin-doubled automatically. No singlet/triplet projection: gap_sym seeds and
+# selects the solution followed at every Q (>=0 singlet, <0 triplet, -10 the largest lambda of any character)
 zeeman_h = [0.0, 0.0, 0.0]  # Zeeman field (hx,hy,hz) [eV] added as H_Z = h.sigma (g*mu_B*B/2 absorbed) (sw_nosym only); mu is re-solved at the same fill
 fflo_q = [[0, 0, 0]]  # pair momenta Q in integer k-mesh units, Q=(iQx/Nx,iQy/Ny,iQz/Nz); lambda(Q) -> lambda_Q.dat
 # e.g. [[q, 0, 0] for q in range(5)] scans along kx. chi0/V_Delta are computed once and reused for every Q
+# The gap of every Q goes to gap_nosym_Q_<iQx>_<iQy>_<iQz>.npz (usable as eil_gap_file); its shape on the Fermi
+# surface is compared with Q=0 (first Q if absent) in gap_nosym_shape.dat and gap_nosym_fs.dat (no SOC)
 nosym_arnoldi_m = 60  # Krylov dimension of the nosym solver (small lambda may need >~60 for 1e-6 accuracy)
 # ----- EILENBERGER (homogeneous quasiclassical) parameters -----
 eil_coupling = 0.3  # dimensionless separable pairing coupling lambda (with <phi^2>_FS=1)
@@ -307,6 +322,19 @@ eil_find_tc = False  # True: bisect for Tc at the current impurity setting
 eil_imp_sweep = False  # True: sweep Gamma and write Tc(Gamma) to eilenberger_tc.dat
 eil_imp_list = None  # array of Gamma values [eV] for the sweep (e.g. np.linspace(0,0.05,11))
 eil_pauli = False  # True: Zeeman/Maki Pauli-limiting sweep (singlet gap Delta(h), spinodal, Zeeman-split DOS)
+eil_fflo = False  # True: Fulde-Ferrell state, Eilenberger with w -> w + i(h + hbar v_F.Q/2): B-T boundaries of the uniform and
+# FF states for the given gap (eil_gap_file/eil_gap_orbital or gap_sym/delta0), written to eil_fflo.dat. Clean limit; orbital
+# depairing only with eil_fflo_orbital. eil_fs_kind=None means the Wannier FS here; eil_fs_nkz>1 for a 3D (always for a body-centred) cell
+eil_fflo_tc = None  # zero-field Tc [K] (experimental one; the only pairing scale needed); None: Tc of eil_coupling, eil_wc
+eil_fflo_dirs = [[1, 0, 0], [1, 1, 0]]  # Cartesian directions of Q to compare (Q is perpendicular or parallel to B as you choose)
+eil_fflo_trange = (0.1, 0.7)  # T/Tc range of the sweep (the FF state exists below ~0.56 Tc)
+eil_fflo_nt = 7  # number of temperatures
+eil_fflo_orbital = False  # True (with eil_fflo): orbital AND Zeeman depairing, second-order B_c2(T) with Q || B in Landau levels, written
+# to eil_fflo_orbital.dat; eil_fflo_dirs are then the field directions ([0,0,1]: c axis). hbar*v_F must be realistic: set abc [A]
+eil_fflo_maki = None  # Maki parameter(s) sqrt(2)B_orb(0)/B_P to impose by a common factor on v_F, e.g. [1, 2, 4]; None: from the FS
+eil_fflo_g = 2.0  # g factor of the Zeeman energy g*mu_B*B/2 (eil_fflo_orbital)
+eil_fflo_nll = 6  # number of Landau levels (eil_fflo_orbital); a tetragonal gap mixes n and n+4 for B || c
+eil_fflo_vscale = None  # v_F renormalization m_band/m*: a number, or a list over the bands (also rescales their DOS)
 eil_free_energy = False  # True: condensation free energy (Omega_s-Omega_n)/N0 vs T (coupling-independent; writes free_energy.dat)
 eil_spin = False  # True: spin-2x2 Zeeman response, singlet vs triplet d-vector (d||h Pauli-limited, d_|_h immune)
 eil_lambda = False  # True: superfluid density rho_s(T)/penetration depth lambda(T) sweep (s exp-flat, d linear-in-T)
@@ -456,9 +484,10 @@ def eil_gap_orbital_matrix():
     return eil_gap_orbital
 
 
-def get_eil_gap_fs(s: Setup, *, nth: int = 240, geometry_only: bool = False) -> tuple:
-    """Prepare a Wannier or model FS, leaving the default cylinder to the solver."""
-    if eil_fs_kind == 'wannier':
+def get_eil_gap_fs(s: Setup, *, nth: int = 240, geometry_only: bool = False, kind: str | None = None) -> tuple:
+    """Prepare a Wannier or model FS (kind, default eil_fs_kind), leaving the default cylinder to the solver."""
+    kind = eil_fs_kind if kind is None else kind
+    if kind == 'wannier':
         if s.mu is None:
             set_chemical_potential(s)
         gap = {} if geometry_only else dict(gap_sym=gap_sym, delta0=delta0,
@@ -466,10 +495,10 @@ def get_eil_gap_fs(s: Setup, *, nth: int = 240, geometry_only: bool = False) -> 
                                              **set_eil_gauge(s.Norb))
         fs = plibs.build_wannier_fs(s.rvec, s.ham_r, s.S_r, s.avec, s.mu, nkz=eil_fs_nkz, **gap)
         return fs, None
-    if eil_fs_kind is None:
+    if kind is None:
         return None, None
-    fs = plibs.build_model_fs(eil_fs_kind, nth, params=eil_fs_params, nkz=eil_fs_nkz)
-    return fs, eil_fs_kind
+    fs = plibs.build_model_fs(kind, nth, params=eil_fs_params, nkz=eil_fs_nkz)
+    return fs, kind
 
 
 def lattice_kappa() -> float | None:
@@ -704,8 +733,11 @@ def check_mode_settings(Norb: int) -> None:
         if tau_mode == 'epa' and not (epa_file and os.path.isfile(epa_file)):
             raise InputError(f"tau_mode='epa' needs epa_file, the epa.x (job='egrid') output "
                              f"(epa_file={epa_file!r} not found)")
-    # the SC-state chi modes build their gap from delta0: a number (one shape) or one amplitude per band
-    if option in MODES_CHIS_SC and not (np.isscalar(delta0) or len(delta0) == Norb):
+    if option == CalcMode.BDG_IMPURITY and (sw_soc or ftype in (3, 4)):
+        raise InputError("option 29 (BdG with impurities) needs a spin-independent model in an orthogonal basis "
+                         "(sw_soc=False, ftype 0-2)")
+    # the SC-state modes build their gap from delta0: a number (one shape) or one amplitude per band
+    if (option in MODES_CHIS_SC or (option == CalcMode.BDG_IMPURITY and bdg_gap_file is None)) and not (np.isscalar(delta0) or len(delta0) == Norb):
         raise InputError(f"delta0 must be a number or a list of Norb={Norb} band amplitudes "
                          f"(got {len(delta0)})")
     if option in MODES_CHIS_QPOINT:
@@ -997,7 +1029,7 @@ def run_lin_eliashberg(s: Setup) -> None:
         slist, invs = get_spin_lists(s.Norb) if sw_soc else (None, None)
         plibs.calc_lin_eliash_nosym(Nx, Ny, Nz, s.Nw_mats, s.ham_r, s.S_r, s.rvec, s.mu, temp, s.chiolist, s.site,
                                     orb_dep, U, J, gap_sym, sw_soc, slist, invs, *s.UJ_mats,
-                                    hvec=zeeman_h, qlist=fflo_q, arnoldi_m=nosym_arnoldi_m, fill=fill)
+                                    hvec=zeeman_h, qlist=fflo_q, arnoldi_m=nosym_arnoldi_m, fill=fill, avec=s.avec)
     elif sw_soc:
         if epa_pair_file:
             print('Warning: epa_pair_file (phonon pairing) is implemented without SOC only; ignored here',
@@ -1040,6 +1072,20 @@ def run_eilenberger(s: Setup) -> None:
         fs, _ = get_eil_gap_fs(s, nth=360)
         plibs.calc_fs_penetration(eil_coupling, temp, eil_wc, kind=(eil_fs_kind or 'ellipse'),
                                   gap_sym=gap_sym, params=eil_fs_params, kb=kb, nkz=eil_fs_nkz, fs=fs)
+        return
+    if eil_fflo:
+        fs, _ = get_eil_gap_fs(s, nth=360, kind=eil_fs_kind or 'wannier')
+        fs['phi'] = plibs.fs_form_factor(fs, gap_sym)
+        if eil_fflo_tc is None:  # weak-coupling Tc of the separable model (kernel lambda*2T*sum_n, cutoff eil_wc)
+            tc0 = 2.0*np.exp(np.euler_gamma)/np.pi*eil_wc*np.exp(-np.pi/eil_coupling)
+        else:
+            tc0 = kb*eil_fflo_tc
+        if eil_fflo_orbital:
+            plibs.calc_fflo_orbital(fs, tc0, eil_fflo_dirs, eil_fflo_trange, eil_fflo_nt, kb=kb, avec=s.avec,
+                                    vscale=eil_fflo_vscale, maki=eil_fflo_maki, gfactor=eil_fflo_g, nll=eil_fflo_nll)
+            return
+        plibs.calc_fflo(fs, tc0, eil_fflo_dirs, eil_fflo_trange, eil_fflo_nt, kb=kb, avec=s.avec,
+                        vscale=eil_fflo_vscale)
         return
     gkw = dict(gap_orbital=eil_gap_orbital_matrix(), delta0=delta0, **set_eil_gauge(s.Norb))
     model = (Nx, Ny, Nz, eil_wc, s.ham_r, s.S_r, s.rvec, s.avec, s.mu, temp)
@@ -1143,13 +1189,29 @@ def run_electron_mass(s: Setup) -> None:
     plibs.report_band_mass(res, xlabel, s.mu)
     plots.plot_band_mass(res, xlabel)
 
+def get_impurity_sites() -> np.ndarray:
+    if imp_sites is None:
+        return plibs.random_impurity_sites(int(np.prod(imp_cell)), imp_conc, imp_seed)
+    return np.asarray(imp_sites, dtype=np.int64)
+
+
 def run_spectrum_impurity(s: Setup) -> None:
-    Nsite = int(np.prod(imp_cell))
-    sites = (plibs.random_impurity_sites(Nsite, imp_conc, imp_seed) if imp_sites is None
-             else np.asarray(imp_sites, dtype=np.int64))
+    sites = get_impurity_sites()
     res = plibs.calc_impurity_spectrum(s.ham_r, s.rvec, imp_cell, sites, imp_V, fill, temp, k_sets, kmesh, s.bvec,
                                        Emin, Emax, Nw, delta, S_r=s.S_r)
     plots.plot_impurity_spectrum(res, xlabel)
+
+
+def run_bdg_impurity(s: Setup) -> None:
+    temps = [temp] if bdg_temps is None else kb*np.atleast_1d(np.asarray(bdg_temps, dtype=np.float64))
+    try:
+        res = plibs.calc_bdg_impurity(s.ham_r, s.rvec, imp_cell, get_impurity_sites(), imp_V, fill, temps, gap_sym, delta0,
+                                      kb, bdg_V, bdg_Vbond, bdg_bonds, bdg_gap_file, bdg_gap_max, mu0, bdg_eps, bdg_itemax,
+                                      bdg_ewin, eta=bdg_eta, kpath=(k_sets, kmesh, s.bvec))
+    except (ValueError, OSError) as err:
+        raise InputError(err) from None
+    plots.plot_bdg_impurity(res, kb)
+    plots.plot_impurity_spectrum(res, xlabel, 'bdg_spectrum.png')
 
 
 def run_sigma_cpa(s: Setup) -> None:
@@ -1184,6 +1246,7 @@ RUNNERS = {
     CalcMode.DHVA: run_dhva,
     CalcMode.ELECTRON_MASS: run_electron_mass,
     CalcMode.SPECTRUM_IMPURITY: run_spectrum_impurity,
+    CalcMode.BDG_IMPURITY: run_bdg_impurity,
     CalcMode.SIGMA_CPA: run_sigma_cpa,
     CalcMode.NONLIN_ELIASHBERG: run_nonlin_eliashberg,
     CalcMode.EILENBERGER: run_eilenberger,

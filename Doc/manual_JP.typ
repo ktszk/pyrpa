@@ -268,6 +268,7 @@ ftype = 2
   [23], [非線形 Eliashberg 方程式（$T_c$ 以下のギャップ）], [`sw_check_only`],
   [12, 13], [超伝導状態のスピン感受率], [`delta0`, `gap_sym`],
   [27], [超伝導状態の NMR（Knight shift, $1\/T_1 T$）], [`nmr_*`],
+  [29], [不純物を含む超伝導状態（実空間 BdG）], [`imp_*`, `bdg_*`],
   table.cell(colspan: 3)[_準古典 Eilenberger_],
   [24, 25, 26], [一様系 / 表面 / 渦・渦格子], [`eil_*`],
 )
@@ -540,10 +541,13 @@ RPA または FLEX で求めた有効ペアリング相互作用を使って線�
 
 `sw_nosym=True` にすると, 時間反転対称性や空間反転対称性を仮定せずに, ブリルアンゾーン全体でギャップ方程式を解きます（裸の $G$ を使う RPA 計算）。Zeeman 磁場をかけた場合や, 有限の重心運動量を持つ超伝導対（FFLO 状態）のように, 対称性が破れている状況を調べたいときに使います。
 
-スピンのない模型（`sw_soc=False`）は自動的にスピン 2 倍化されます。singlet/triplet への射影は行わず, `gap_sym` は初期値にだけ使われます。なお, FLEX の自己エネルギーには対応していません（`sw_self` を指定しても裸の $G$ を使います）。
+スピンのない模型（`sw_soc=False`）は自動的にスピン 2 倍化されます。singlet/triplet への射影は行わず, 磁場による混成はそのまま残ります。`gap_sym` は初期値を決めるほか, 追跡する解も選びます。0 以上なら一重項, 負なら三重項で, その偶周波数成分が 1/4 を超える解のうち $lambda$ 最大のものを各 $bold(Q)$ で採用します（`gap_sym=-10` は性格を問わず最大の $lambda$）。なお, FLEX の自己エネルギーには対応していません（`sw_self` を指定しても裸の $G$ を使います）。
 
 - `zeeman_h`（3 成分, eV）: Zeeman 場 $H_Z = bold(h) dot bold(sigma)$（$g mu_B B\/2$ を含めた値）を指定します。化学ポテンシャルは同じ `fill` で解き直されます。
-- `fflo_q`（整数 3 成分のリスト）: クーパー対の重心運動量 $bold(Q) = (i_(Q x)\/N_x, i_(Q y)\/N_y, i_(Q z)\/N_z)$ のリストです。例えば `[[q, 0, 0] for q in range(5)]` とすると $k_x$ 方向に走査します。$chi_0$ と $V_Delta$ は一度だけ計算してすべての $bold(Q)$ で使い回し, 各 $bold(Q)$ に対する $lambda(bold(Q))$ を `lambda_Q.dat` に出力します。ギャップは `gap_nosym.npz` と `gap_nosym.dat` に出力されます。
+- `fflo_q`（整数 3 成分のリスト）: クーパー対の重心運動量 $bold(Q) = (i_(Q x)\/N_x, i_(Q y)\/N_y, i_(Q z)\/N_z)$ のリストです。例えば `[[q, 0, 0] for q in range(5)]` とすると $k_x$ 方向に走査します。$chi_0$ と $V_Delta$ は一度だけ計算してすべての $bold(Q)$ で使い回し, 各 $bold(Q)$ に対する $lambda(bold(Q))$ を `lambda_Q.dat` に出力します。$lambda$ 最大の $bold(Q)$ のギャップは `gap_nosym.npz` と `gap_nosym.dat` に出力されます。体心格子（`brav=2`）では基本逆格子の単位なので, 正方晶の [100] 方向は `[n,n,-n]`, [110] 方向は `[0,n,-n]` です。
+- `lambda_Q.dat` には $lambda$ の実部に続けて, 虚部, 残差 $|A Delta - lambda Delta|$, 最低周波数でのギャップの成分比（一重項・偶周波数, 一重項・奇周波数, 三重項・偶周波数, 三重項・奇周波数）が並びます。虚部が有限の場合は 2 つの解が合流しており, 実部を転移の判定に使うことも, ギャップを単一の状態と見ることもできません。残差が大きい場合は `nosym_arnoldi_m` を増やしてください。
+- `gap_nosym_Q_<iQx>_<iQy>_<iQz>.npz`: 各 $bold(Q)$ のギャップを, 対の中心 $bold(k)+bold(Q)\/2$ を基準にした $Delta(bold(R))$ として保存します。拡張子を除いた名前を `eil_gap_file` に指定すると, Eilenberger 計算の形状因子として使えます（`delta0` はさらにバンドごとに掛かるので, `None` にします）。SOC なしでは一重項・偶周波数成分だけを含み, 磁場方向の三重項・偶周波数成分は `gap_triplet` に入ります。
+- `gap_nosym_shape.dat`, `gap_nosym_fs.dat`, `gap_nosym_fs.npz`（SOC なし, 直交基底）: 零磁場のフェルミ面上の形状因子 $phi(bold(k)_F)$ を $bold(Q)=0$（なければ最初の $bold(Q)$）と比較します。`gap_nosym_shape.dat` は重なり, 三重項と一重項の比, バンドごとの平均と二乗平均平方根です。
 - `nosym_arnoldi_m`（整数, 既定値 60）: Arnoldi 法の Krylov 空間の次元です。$lambda$ が小さい場合, $10^(-6)$ の精度を出すには 60 程度以上が必要になることがあります。
 
 == option=16: ギャップ関数の後処理 (`GAP_FUNCTION`)
@@ -667,6 +671,15 @@ $T_c$ 以下の超伝導状態で, ギャップ $Delta$ が有限の大きさま
 
 - `eil_imp_sweep=True`: 非磁性不純物散乱率 $Gamma$（`eil_imp_list`）を変えながら $T_c(Gamma)$ を計算し, `eilenberger_tc.dat` に出力します（等方 $s$ 波は不純物に強く, 符号反転するギャップは大きく抑えられます）。`eil_imp_c` で散乱の強さ（Born 極限〜ユニタリ極限）を調整できます。
 - `eil_pauli=True`: Zeeman 磁場による対破壊（Pauli 限界）を調べます。シングレットギャップ $Delta(h)$ や Zeeman 分裂した状態密度（DOS）を計算します。
+- `eil_fflo=True`: 与えたギャップ構造（`eil_gap_file`, `eil_gap_orbital`, または `gap_sym`/`delta0`）に対して, 一様な重心運動量 $bold(Q)$ を持つ Fulde–Ferrell（FF）状態を調べます。$omega_n arrow.r omega_n + i(h + planck.reduce bold(v)_F dot bold(Q)\/2)$ と置き換えた Eilenberger 方程式を使い, 各温度で一様状態の上限磁場（1 次転移を含む）と, FF 状態が一様状態より安定な磁場範囲, $bold(Q)$ を `eil_fflo.dat` に出力します（磁場は $g=2$ の換算）。
+  - `eil_fflo_tc`: 零磁場の $T_c$ [K]。対形成のスケールはこれだけで決まるので, 実験値を使えます。`None` なら `eil_coupling` と `eil_wc` から求めます。
+  - `eil_fflo_dirs`: 比較する $bold(Q)$ の向き（直交座標）のリスト。`eil_fflo_trange`, `eil_fflo_nt`: $T\/T_c$ の範囲と点数。
+  - `eil_fflo_vscale`: フェルミ速度の繰り込み $m_"band"\/m^*$（数値またはバンドごとのリスト）。状態密度も同時に変わります。
+  - フェルミ面は既定で Wannier 模型を使います。3 次元性がある場合, また体心格子では常に `eil_fs_nkz` を 2 以上（12 程度〜）にしてください。
+  - `eil_fflo_orbital=True`: 軌道対破壊も含めた線形化方程式から $B_"c2"(T)$ を求め, `eil_fflo_orbital.dat` に出力します。このとき `eil_fflo_dirs` は磁場の向きで, 変調は $bold(Q) parallel bold(B)$ です。軌道極限 $B_"orb"$, $bold(Q)=0$ と最適な $bold(Q)$ での $B_"c2"$, Landau 準位の重みが並びます。フェルミ速度の絶対値が効くので, `abc` には実際の格子定数 [Å] を入れてください。
+    - Maki パラメータ $alpha_M = sqrt(2) B_"orb"(0)\/B_P$（$B_P = Delta_0\/(sqrt(2) g mu_B\/2)$, $Delta_0 = 1.764 k_B T_c$）はフェルミ速度から決まります。`eil_fflo_maki` に値（またはリスト）を与えると, 全バンド共通の係数で速度を変えてその値に合わせます。`eil_fflo_g` は $g$ 因子, `eil_fflo_nll` は Landau 準位の数です。
+    - 2 次転移だけを扱います。$alpha_M$ が大きいときに起こり得る 1 次転移は含まれないので, `eil_fflo_orbital=False` の結果と比べてください。$B_"c2"$ 上では FF と LO は縮退しています。
+  - 不純物は含みません。`eil_fflo_orbital=False` では軌道対破壊も含みません。$phi(bold(k)_F)$ は $h$, $bold(Q)$, $T$ によらず固定です。単一の $bold(Q)$ だけを扱い, LO などの状態はさらにエネルギーを下げ得るので, 得られる FF 領域は（常磁性効果だけの範囲で）FFLO 領域の下限です。
 - `eil_spin=True`: スピン分解（$2 times 2$）の Zeeman 応答を計算します。シングレットや $bold(d) parallel bold(h)$ と, Zeeman 場の影響を受けない $bold(d) perp bold(h)$ の違いを比較できます。
 - `eil_lambda=True`: 超流動密度 $rho_s(T)$ と磁場侵入長 $lambda(T)$ の温度変化を計算し, `penetration_depth.dat` に出力します（フルギャップは低温で指数的に平坦, ノードがあると $T$ に比例します）。
 - `eil_fs=True`: フェルミ速度付きのフェルミ面（`eil_fs_kind` のモデル FS, `'wannier'` なら Wannier バンドのフェルミ面, `None` なら `'ellipse'`）で侵入長を計算し, 異方的な $lambda_(x x), lambda_(y y)$ を `fs_penetration.dat` に出力します。
@@ -709,6 +722,36 @@ $ K(T) prop chi'_s (bold(q)=0, omega -> 0), quad 1\/(T_1 T) prop ⟨ |A(bold(q))
 
 #detail[
   ギャップの読み込み時は $Delta(0)$ として扱われ, 各温度では BCS 内挿 $Delta(T) = Delta(0) tanh(1.74 sqrt(T_c\/T - 1))$ によって *振幅だけ* がスケールされ, 形状は固定されます。$T_c$ の既定値は *フェルミ面上* の $|Delta|$ の最大値から得る弱結合の見積り $max |Delta|_"FS" \/ 1.764$ です（`nmr_tc` で上書きできます）。また開始前に, 使用するスピンチャンネル, $Delta(0)$ と $T_c$, $bold(k)$ メッシュとスメアリングのチェック（$delta gt.tilde v_F d k$ が必要）, コスト見積り, および `nmr_qconv=True` のときは $bold(q)$ 和の収束チェックが出力されます。
+]
+
+== option=29: 不純物を含む超伝導状態 (`BDG_IMPURITY`)
+
+`option=21` と同じ不純物スーパーセルの上で, 実空間の BdG 方程式（BCS 平均場）を解きます。不純物まわりのギャップの抑制, 局所状態密度, 不純物準位, 不純物による $T_c$ の低下を調べるためのモードです。
+
+$ Delta_(i j) = -V_(i j) angle.l c_(j arrow.b) c_(i arrow.t) angle.r, quad H_"BdG" = mat(H - mu, Delta; Delta^dagger, -(H - mu)^*) $
+
+$i, j$ はサイトと軌道の番号です。引力を入れたすべての対の $Delta_(i j)$ を独立に決めるので, 不純物のまわりで別の対称性の成分が混ざることも許されます。$mu$ は電子数が `fill` になるように同時に決めます（`mu0` を設定すると固定）。
+
+*設定*
+
+- `imp_cell`, `imp_sites`, `imp_conc`, `imp_seed`, `imp_V`: スーパーセルと不純物（`option=21` と共通）。
+- `bdg_V`: オンサイト引力 [eV]（正が引力）。数値なら軌道内, $N_"orb" times N_"orb"$ 行列なら軌道間も指定できます。`None` にするとギャップを `gap_sym` / `delta0` の形に固定し, 自己無撞着計算をしません。
+- `bdg_Vbond`, `bdg_bonds`: ボンド上の引力 [eV] とそのボンド（格子ベクトル, 逆向きは自動で追加）。$d$ 波や $p$ 波には最近接, $s plus.minus$（`gap_sym=2`）には `[[1,1,0],[1,-1,0]]` が必要です。
+- `gap_sym`, `delta0`: ギャップの初期値（固定する場合はその値）。
+- `bdg_temps`: 温度 [K] のリスト。低温から順に解き, 正常状態になった時点で止まります。`None` なら `tempK`。
+- `bdg_gap_file`, `bdg_gap_max`: `gap_sym` の代わりに使う Eliashberg のギャップ（拡張子なし）と, フェルミ面上での最大値 [eV]。
+- `bdg_eps`, `bdg_itemax`: 収束条件（全ボンドのギャップと電子数）と反復の上限。
+- `bdg_ewin`, `bdg_eta`: スペクトルのエネルギー範囲 $plus.minus$`bdg_ewin` と幅 [eV]。`None` ならギャップの 6 倍と 0.1 倍。
+
+*出力*（空間分布とスペクトルは最低温度のもの）
+
+- `bdg_temp.dat`: 温度ごとの平均・最小ギャップ, $mu$, 電子数。
+- `bdg_gap.dat`: サイトごとのギャップ, 電子数, $E=0$ の局所状態密度, 各ボンドのギャップ。「ギャップ」は初期値と同じ対称性の成分で, 最も強い対の $|Delta_(i j)|$ に規格化しています（最近接 $d$ 波なら $Delta(bold(k)) = 2 Delta (cos k_x - cos k_y)$ の $Delta$）。
+- `bdg_dos.dat`, `bdg_levels.dat`: 状態密度と, 低エネルギー準位（広がっているサイト数と不純物サイト上の重み）。
+- `bdg_impurity.npz`, `bdg_impurity.png`, `bdg_spectrum.png`: 全データ, 図, 展開したスペクトル関数。
+
+#detail[
+行列の次元は $2 N_"cell" N_"orb"$ で, 計算時間はその 3 乗に比例します。スーパーセルの準位間隔（およそ $2 pi planck.reduce v_F$ をセルの長さで割った値）がギャップより十分小さくないと結果はサイズに依存します。`imp_cell` を変えて確認してください。スピンに依存しない $H$（SOC, 磁場, 磁性不純物なし）と直交基底（`ftype` 0〜2）に限ります。乱数配置の平均は取らないので, `imp_seed` を変えて実行してください。
 ]
 
 = カラープロット設定（`color_option`）
@@ -952,7 +995,7 @@ $s^plus.minus$（`gap_sym=2`）だけは例外で, シェルを対称性から�
   columns: (auto, auto, 1fr),
   [*変数*], [*型 / 既定値*], [*説明*],
   [`eil_method`], [`'normalization'`], [（option=24）$(g, f)$ の計算ルートです。高速な `'normalization'` と, 非一様版と揃えた `'riccati'` があります。],
-  [`eil_find_tc` 等], [`False`], [（option=24）`eil_find_tc`, `eil_imp_sweep`（＋ `eil_imp_list`）, `eil_pauli`, `eil_spin`, `eil_lambda`, `eil_fs`, `eil_free_energy` の各サブモードフラグです。],
+  [`eil_find_tc` 等], [`False`], [（option=24）`eil_find_tc`, `eil_imp_sweep`（＋ `eil_imp_list`）, `eil_pauli`, `eil_fflo`, `eil_spin`, `eil_lambda`, `eil_fs`, `eil_free_energy` の各サブモードフラグです。],
   [`eil_surf_beta`], [float / `0.7854`], [（option=25）表面の方位角 [rad] です（$0 = [100]$, $pi\/4 approx 0.785 = [110]$）。],
   [`eil_surf_dvector`], [bool / `False`], [（option=25）自己無撞着なトリプレット d-vector の表面テクスチャを計算します。],
   [`eil_dvec_subratio`], [float / `0.9`], [d-vector テクスチャにおける副成分と主成分の結合比です（$tilde 0.85$ がバルクの閾値）。],

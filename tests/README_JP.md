@@ -27,6 +27,7 @@ python tests/run_all.py --runslow       # slow マーカー付きも含めて全
 | `test_transport.py` | 輸送係数 (Boltzmann / Kubo, Wiedemann-Franz, k 点重み, ホール応答, 緩和時間モデル) |
 | `test_optical.py` | 光学定数, 反射率から色 (CIE XYZ, D65, sRGB) への変換, 非金属の色 (透過, Kubelka-Munk) |
 | `test_impurity.py` | 不純物スーパーセルと展開スペクトル (位相の符号, 総和則), CPA (非直交基底を含む) |
+| `test_bdg.py` | 不純物入り実空間 BdG: k 空間の BdG スペクトル, BCS ギャップ方程式, T 行列の不純物準位との照合 |
 | `test_rpa_flex.py` | RPA / FLEX / Eliashberg (χ0, 頂点, tail補正, mkself, mkself_soc と二重計上相殺, 不正な chiolist の検出), 非直交 (MLO) 基底の Green 関数・FLEX・Eliashberg, EPA からのフォノン媒介の対相互作用 |
 | `test_eliash_nosym.py` | 対称性なし線形化Eliashberg (Zeeman・FFLO), SOC版との整合 (裸の項 -V/2, triplet初期関数・パリティ射影, バンド基底出力), 多軌道tripletの厳密カーネル照合, SOC下のブランチ追跡 |
 | `test_freq_grid.py` | IR 基底の周波数格子: FLEX・線形/非線形 Eliashberg・SOC・`sw_nosym` が一様格子の Nw→∞ 極限と一致すること (sparse-ir が無ければ SKIP) |

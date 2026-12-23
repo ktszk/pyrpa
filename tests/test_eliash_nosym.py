@@ -564,12 +564,149 @@ def test_calc_lin_eliash_nosym_zeeman_spin_rotation_and_pauli_suppression(tmp_pa
         table = np.loadtxt('lambda_Q.dat')
         np.testing.assert_array_equal(table[:, :3], [[0, 0, 0], [1, 0, 0]])
         with np.load('gap_nosym.npz') as saved:
-            np.testing.assert_array_equal(saved['iQ'], table[np.argmax(table[:, -1]), :3])
-        assert abs(table[:, -1].max() - lam['z']) < 1e-8
+            np.testing.assert_array_equal(saved['iQ'], table[np.argmax(table[:, 6]), :3])
+        assert abs(table[:, 6].max() - lam['z']) < 1e-8
     finally:
         os.chdir(cwd)
     assert abs(lam['x'] - lam['z']) < 1e-9, lam
     assert lam['z'] < lam['0'], lam
+
+
+def test_nosym_gap_is_an_eigenvector_at_finite_q():
+    """The returned gap satisfies K.x = lambda*x of the brute-force kernel. Small lambda takes the deflated
+    second pass, whose raw solution misses the component along the negative eigenvector at Q != 0."""
+    N, Nw, temp, mu, U = 4, 4, 0.1, -0.3, 2.0
+    kmap, klist = _full_mesh(N, N)
+    eig, uni = F.get_eig(_rashba_zeeman_hk(klist))
+    Gk = F.gen_Green0(eig, uni, mu, temp, Nw)
+    slist, invs, olist, site, Vmat = _spin_half(U)
+    inputs = _nosym_inputs(Gk, olist, Vmat, kmap, N, N, temp, slist)
+    qlist = [(1, 2, 0), (0, 0, 0)]
+    kernels = [_bruteforce_chi0_kernel(Gk.transpose(3, 2, 1, 0), Vmat.T, olist, temp, kmap, N, N, q[:2])[1]
+               for q in qlist]
+    for m, eps, tol in ((80, 1e-10, 1e-12), (0, 1e-7, 1e-5)):
+        with T.silence():
+            delta, lam, ibest, det = F.linearized_eliashberg_nosym_scan(**inputs, qlist=qlist, eps=eps, arnoldi_m=m,
+                                                                        itemax=2000, sw_detail=True)
+        assert np.all(lam < 0.1)                    # both solved by the deflated pass
+        np.testing.assert_array_equal(det['gap'][ibest], delta[:, :, 0])
+        x = delta.transpose(3, 2, 1, 0).reshape(-1)
+        assert np.linalg.norm(kernels[ibest] @ x - lam[ibest]*x) < tol*np.linalg.norm(x), m
+        assert det['residual'].max() < tol, det['residual']
+        with T.silence():
+            x = F.linearized_eliashberg_nosym(**inputs, iQ=qlist[0], eps=eps, arnoldi_m=m, itemax=2000)[0]
+        x = x.transpose(3, 2, 1, 0).reshape(-1)
+        assert np.linalg.norm(kernels[0] @ x - lam[0]*x) < tol*np.linalg.norm(x), m
+
+
+def test_nosym_scan_follows_the_requested_channel():
+    """branch=1/-1 returns the largest eigenvalue of the brute-force kernel among the eigenvectors with
+    more than 1/4 of singlet/triplet even-frequency weight, branch=0 the largest of all, also for a weakly spin-mixing model at Q != 0."""
+    N, Nw, temp, mu, U = 4, 4, 0.1, -0.3, 2.0
+    kmap, klist = _full_mesh(N, N)
+    kx, ky = 2*np.pi*klist[:, 0], 2*np.pi*klist[:, 1]
+    hk = np.zeros((len(klist), 2, 2), dtype=np.complex128)
+    e = -2*(np.cos(kx)+0.7*np.cos(ky))
+    hk[:, 0, 0], hk[:, 1, 1] = e+0.05, e-0.05
+    hk[:, 0, 1] = 0.02*(np.sin(ky)+1j*np.sin(kx))
+    hk[:, 1, 0] = hk[:, 0, 1].conj()
+    eig, uni = F.get_eig(hk)
+    Gk = F.gen_Green0(eig, uni, mu, temp, Nw)
+    slist, invs, olist, site, Vmat = _spin_half(U)
+    inputs = _nosym_inputs(Gk, olist, Vmat, kmap, N, N, temp, slist)
+    iQ, found = (1, 0, 0), {}
+    K = _bruteforce_chi0_kernel(Gk.transpose(3, 2, 1, 0), Vmat.T, olist, temp, kmap, N, N, iQ[:2])[1]
+    ev, vec = np.linalg.eig(K)
+    for i in np.argsort(-ev.real):
+        x = vec[:, i].reshape(len(kmap), Nw, 2, 2).transpose(3, 2, 1, 0)
+        w = sum(P.nosym_gap_channels(x[:, :, j], kmap, slist, invs, (N, N, 1), iQ)['weight']
+                * np.linalg.norm(x[:, :, j])**2 for j in range(Nw))/np.linalg.norm(x)**2
+        found.setdefault(0, ev[i])
+        for lab, c in ((1, 0), (-1, 2)):
+            if w[c] > 0.25:
+                found.setdefault(lab, ev[i])
+    for lab in (0, 1, -1):
+        with T.silence():
+            _, lam, _, det = F.linearized_eliashberg_nosym_scan(**inputs, qlist=[iQ], eps=1e-10, arnoldi_m=120,
+                                                                sw_detail=True, branch=lab, slist=slist, invs=invs)
+        assert abs(lam[0] - found[lab].real) < 1e-7 and det['residual'][0] < 1e-7, (lab, lam, found)
+    assert len({round(v.real, 9) for v in found.values()}) > 1, found
+    T.assert_raises(ValueError, F.linearized_eliashberg_nosym_scan, **inputs, qlist=[iQ], branch=1)
+
+
+def test_centered_gap_wannier_shifts_to_the_pair_centre():
+    """A gap known as a function of the centre p = k+Q/2 is recovered at any p, for even and odd meshes
+    and for Q/2 off the mesh."""
+    rng = np.random.default_rng(5)
+    R = np.array([[0, 0, 0], [1, 0, 0], [-1, 0, 0], [1, 1, 0], [-1, 0, 1]])
+    A = rng.normal(size=(2, 2, len(R))) + 1j*rng.normal(size=(2, 2, len(R)))
+    f = lambda p: np.tensordot(A, np.exp(-2j*np.pi*(R @ np.asarray(p).T)), axes=(2, 0))
+    for mesh in ((6, 5, 4), (5, 8, 3)):
+        kmap = np.stack(np.meshgrid(*map(np.arange, mesh), indexing='ij'), axis=-1).reshape(-1, 3)
+        kmap = kmap[rng.permutation(len(kmap))]
+        for iQ in ((0, 0, 0), (1, 0, 0), (3, -1, 1)):
+            q = np.array(iQ)/np.array(mesh)
+            gR, rv = P.centered_gap_wannier(f(kmap/np.array(mesh)+0.5*q), kmap, mesh, iQ, zero_tol=1e-12)
+            p = rng.random((7, 3))
+            got = np.tensordot(gR, np.exp(-2j*np.pi*(rv @ p.T)), axes=(2, 0))
+            np.testing.assert_allclose(got, f(p), atol=1e-12)
+
+
+def test_nosym_gap_output_for_eilenberger(tmp_path):
+    """Two-orbital FFLO scan: the exported singlet even-frequency gap is Delta_ab(p) = Delta_ba(-p) about the
+    pair centre, its Fermi-surface form factor is even and gauge invariant, the Q=0 file reproduces the
+    projection of the Eilenberger code, and a triplet part appears only with the field.
+    The hopping list has no R=0 entry in the one-orbital case: the Zeeman term must still work."""
+    N, Nw, temp, mu = 8, 16, 0.05, 0.35
+    rvec, ham_r = _two_orbital_dxz_dyz()
+    olist, site = P.get_chi_orb_list(2, [2])
+    qlist = [(0, 0, 0), (1, 0, 0)]
+    out = {}
+    with contextlib.chdir(tmp_path), T.silence():
+        for h in (0.0, 0.1):
+            res = P.calc_lin_eliash_nosym(N, N, 1, Nw, ham_r, [], rvec, mu, temp, olist, site, False, 1.0, 0.1, 1,
+                                          False, hvec=(h, 0.0, 0.0), qlist=qlist, arnoldi_m=60, avec=np.eye(3),
+                                          fs_mesh=40)
+            files = []
+            for q in qlist:
+                with np.load('gap_nosym_Q_%d_%d_%d.npz' % q) as z:
+                    files.append({k: z[k] for k in z.files})
+            with np.load('gap_nosym_fs.npz') as z:
+                out[h] = res, files, {k: z[k] for k in z.files}
+            if h == 0.0:
+                fs = P.build_wannier_fs(rvec, ham_r, [], np.eye(3), mu, mesh=40, gauge='trs',
+                                        gap_orbital=P.gap_orbital_from_wannier('gap_nosym_Q_0_0_0'))
+        md = T.one_orbital_square(Nx=8, Ny=8, Nw=8, temp=0.1, mu=0.0)
+        off = np.any(md['rvec'] != 0, axis=1)
+        for hop, rv in ((md['ham_r'], md['rvec']), (np.ascontiguousarray(md['ham_r'][off]), md['rvec'][off])):
+            r = P.calc_lin_eliash_nosym(8, 8, 1, 8, hop, [], rv, -0.3, 0.1, md['olist'], md['site'], False, 1.0, 0.0,
+                                        1, False, hvec=(0, 0, 0.2), arnoldi_m=30, sw_out=False, fill=0.4)
+            out.setdefault('hop', []).append(r['best_lambda'])
+        # gap_sym=-10: the largest lambda of all channels, whichever seed found it
+        args = (8, 8, 1, 8, md['ham_r'], [], md['rvec'], -0.3, 0.1, md['olist'], md['site'], False, 1.0, 0.0)
+        lam = {g: P.calc_lin_eliash_nosym(*args, g, False, arnoldi_m=60, sw_out=False)['best_lambda']
+               for g in (0, 1, 3, -1, -2, -10)}
+    assert abs(out['hop'][0] - out['hop'][1]) < 1e-12
+    assert lam[-10] > max(lam.values()) - 1e-8, lam
+    for h in (0.0, 0.1):
+        res, files, fsgap = out[h]
+        assert res['residual'].max() < 1e-6, res['residual']
+        assert np.allclose(res['channels'].sum(axis=1), 1.0)
+        assert (res['channels'][:, 2:].sum(axis=1) < 1e-10).all() == (h == 0.0), res['channels']
+        p = np.random.default_rng(1).random((5, 3))
+        for z in files:
+            D = lambda k: np.tensordot(z['gap'][:, :, 0], np.exp(-2j*np.pi*(z['rvec'] @ k.T)), axes=(2, 0))
+            np.testing.assert_allclose(D(p), D(-p).swapaxes(0, 1), atol=1e-4*abs(z['gap']).max()*len(z['rvec']))
+        _, uni = P.get_eigs(fsgap['kf'], ham_r, [], rvec)
+        u = uni[np.arange(len(uni)), fsgap['band']]
+        for q, z in zip(qlist, files):
+            f1 = P.nosym_gap_on_fs(z['gap'][:, :, 0], z['rvec'], np.array(q)/N, fsgap['kf'], u, ham_r, rvec)
+            ph = np.exp(1j*np.arange(len(u)))[:, None]
+            f2 = P.nosym_gap_on_fs(z['gap'][:, :, 0], z['rvec'], np.array(q)/N, -fsgap['kf'], (ph*u).conj(), ham_r, rvec)
+            np.testing.assert_allclose(f1, f2, atol=1e-3*abs(f1).max())
+        assert abs(fsgap['overlap'][0] - 1.0) < 1e-12 and fsgap['overlap'][1] < 1.0 + 1e-12
+    c = np.sum(fs['nf']*fs['phi'].conj()*out[0.0][2]['phi'][0])
+    assert abs(abs(c) - 1.0) < 1e-10                # the same form factor up to a phase
 
 
 # --------------------------------------------------------------------------- #

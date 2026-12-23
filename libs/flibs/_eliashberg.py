@@ -94,13 +94,16 @@ _loader._lib.lin_eliash_nosym.argtypes = [
     ctypes.POINTER(ctypes.c_double)                             # lambda_out (out)
 ]
 _loader._lib.lin_eliash_nosym.restype = None
-# The scan passes [Nq, 3] in the iQ slot and returns all eigenvalues and the first maximum.
-_loader._lib.lin_eliash_nosym_scan.argtypes = _loader._lib.lin_eliash_nosym.argtypes[:-1] + [
-    ctypes.POINTER(ctypes.c_int64),   # Nq
-    _loader.c_array(np.float64),      # lambda_q (out)
+# The scan passes [Nq, 3] in the iQ slot and returns eigenvalue, residual and lowest-w_n gap of every Q.
+_loader._lib.lin_eliash_nosym_scan_v2.argtypes = _loader._lib.lin_eliash_nosym.argtypes[:-1] + [
+    ctypes.POINTER(ctypes.c_int64), ctypes.POINTER(ctypes.c_int64),           # Nq, branch
+    _loader.c_array(np.int64), _loader.c_array(np.int64),                     # slist, invs
+    _loader.c_array(np.complex128),   # lambda_q (out)
+    _loader.c_array(np.float64),      # resid_q (out)
+    _loader.c_array(np.complex128),   # gap_q (out)
     ctypes.POINTER(ctypes.c_int64)    # ibest (out, 1-based)
 ]
-_loader._lib.lin_eliash_nosym_scan.restype = None
+_loader._lib.lin_eliash_nosym_scan_v2.restype = None
 _loader._lib.gap_norms_nosym.argtypes = [
     _loader.c_array(np.float64),     # norms (out)
     _loader.c_array(np.complex128),  # delta
@@ -408,7 +411,8 @@ def linearized_eliashberg_nosym(Vdelta: np.ndarray, Gk: np.ndarray, init_delta: 
 def linearized_eliashberg_nosym_scan(Vdelta: np.ndarray, Gk: np.ndarray, init_delta: np.ndarray, Vmat: np.ndarray,
                                     olist: np.ndarray, kmap: np.ndarray, Nx: int, Ny: int, Nz: int, temp: float,
                                     qlist: list | np.ndarray, eps: float = 1.0e-5, itemax: int = 300,
-                                    arnoldi_m: int = 30) -> tuple[np.ndarray, np.ndarray, int]:
+                                    arnoldi_m: int = 30, sw_detail: bool = False, branch: int = 0,
+                                    slist: np.ndarray | None = None, invs: np.ndarray | None = None) -> tuple:
     """
     @brief Solve on the full BZ for a list of pair momenta sharing the same transformed interaction.
     Each solve starts from init_delta. The cache is local to this call and bounded by PYRPA_NOSYM_CACHE_MB.
@@ -424,9 +428,18 @@ def linearized_eliashberg_nosym_scan(Vdelta: np.ndarray, Gk: np.ndarray, init_de
     @param        eps: Convergence tolerance
     @param     itemax: Maximum number of iterations (power method)
     @param  arnoldi_m: Krylov subspace dimension (0 = power method, >0 = Arnoldi)
+    @param  sw_detail: also return the dict described below
+    @param     branch: 0 = largest Re(lambda) of the whole kernel; 1 / -1 = largest Re(lambda) whose gap has
+                       more than 1/4 of its weight in the even-frequency spin singlet / triplet (Arnoldi
+                       only; needs slist, invs). 1/4 keeps a pair of solutions merged by the field
+    @param slist, invs: Spin label and 1-based opposite-spin partner of each spin-orbital [Norb] int64
     @return     delta: Gap function at the first maximum of lambdas [Norb, Norb, Nw, Nkall] complex128 (w_n > 0)
     @return   lambdas: Physical Eliashberg eigenvalue of each Q in input order [Nq] float64
     @return     ibest: Zero-based index of the first maximum in lambdas
+    @return    detail: (sw_detail only) 'lambda' [Nq] complex128, 'residual' |A.x-lambda*x| [Nq] and
+                       'gap' at the lowest w_n of every Q [Nq, Norb, Norb, Nkall] complex128. The kernel
+                       is not Hermitian: without TRS two solutions can merge into a complex pair, whose
+                       real part must not be read as a transition criterion.
     """
     qlist = np.ascontiguousarray(qlist, dtype=np.int64)
     if qlist.ndim != 2 or qlist.shape[1] != 3 or len(qlist) == 0:
@@ -447,15 +460,29 @@ def linearized_eliashberg_nosym_scan(Vdelta: np.ndarray, Gk: np.ndarray, init_de
         raise ValueError('linearized_eliashberg_nosym_scan: Gk and kmap must be on the full mesh')
     if np.any(kmap < 0) or np.any(kmap >= (Nx, Ny, Nz)) or np.any(olist < 1) or np.any(olist > Norb):
         raise ValueError('linearized_eliashberg_nosym_scan: kmap or olist index out of range')
+    if branch == 0:
+        slist, invs = np.ones(Norb, dtype=np.int64), np.arange(1, Norb+1, dtype=np.int64)
+    elif slist is None or invs is None or len(slist) != Norb or len(invs) != Norb or arnoldi_m <= 0:
+        raise ValueError('linearized_eliashberg_nosym_scan: following a channel needs the Arnoldi solver and '
+                         'slist, invs of every spin-orbital')
+    slist = np.ascontiguousarray(slist, dtype=np.int64)
+    invs = np.ascontiguousarray(invs, dtype=np.int64)
+    if np.any(invs < 1) or np.any(invs > Norb):
+        raise ValueError('linearized_eliashberg_nosym_scan: invs index out of range')
     delta = np.empty_like(Gk, dtype=np.complex128, order='C')
-    lambdas = np.empty(len(qlist), dtype=np.float64)
+    lambdas = np.zeros(len(qlist), dtype=np.complex128)
+    resid = np.zeros(len(qlist), dtype=np.float64)
+    gaps = np.zeros((len(qlist), Norb, Norb, Nkall), dtype=np.complex128)
     ibest = ctypes.c_int64()
-    _loader._lib.lin_eliash_nosym_scan(delta, Vdelta, Gk, init, Vmat, olist, kmap, qlist, _loader.dbl(temp),
+    _loader._lib.lin_eliash_nosym_scan_v2(delta, Vdelta, Gk, init, Vmat, olist, kmap, qlist, _loader.dbl(temp),
                                        _loader.dbl(eps), _loader.i64(Nkall), _loader.i64(Nw), _loader.i64(Nchi),
                                        _loader.i64(Norb), _loader.i64(Nx), _loader.i64(Ny), _loader.i64(Nz),
                                        _loader.i64(itemax), _loader.i64(arnoldi_m), _loader.i64(len(qlist)),
-                                       lambdas, ctypes.byref(ibest))
-    return delta, lambdas, ibest.value-1
+                                       _loader.i64(branch), slist, invs,
+                                       lambdas, resid, gaps, ctypes.byref(ibest))
+    if sw_detail:
+        return delta, lambdas.real.copy(), ibest.value-1, {'lambda': lambdas, 'residual': resid, 'gap': gaps}
+    return delta, lambdas.real.copy(), ibest.value-1
 
 
 def gap_norms_nosym(delta: np.ndarray, kmap: np.ndarray, slist: np.ndarray, Nx: int, Ny: int, Nz: int,

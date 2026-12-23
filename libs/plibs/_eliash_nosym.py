@@ -10,17 +10,21 @@ The Fortran kernels are in libs/src/f_eliash_nosym.f90.
 Flow of calc_lin_eliash_nosym:
   H(k) (+ Zeeman) on the full mesh -> G0 -> chi0 (once) -> V_Delta (once)
   -> lin_eliash_nosym_scan over qlist -> lambda(Q) and the gap at the first maximum
+  -> gap of every Q: singlet even-frequency part about the pair centre (gap_nosym_Q_*.npz, read by
+     eil_gap_file) and its form factor on the Fermi surface compared between the Q
 """
 import numpy as np
 import libs.flibs as flibs
 import libs.plibs._bands as _bands
+import libs.plibs._freq_grid as _freq_grid
 import libs.plibs._response as _response
+import libs.plibs._wannier_io as _wannier_io
 
 # Public API of this submodule; keeps `from ._x import *` in __init__.py from
 # re-exporting numpy and the sibling packages imported above.
 __all__ = [
     'spin_double_model', 'spin_double_chiolist', 'add_zeeman', 'nosym_initial_gap', 'gap_character_nosym',
-    'calc_lin_eliash_nosym'
+    'nosym_gap_channels', 'centered_gap_wannier', 'nosym_gap_on_fs', 'calc_lin_eliash_nosym'
 ]
 
 _PAULI = (np.array([[0, 1], [1, 0]], dtype=np.complex128),
@@ -105,6 +109,14 @@ def add_zeeman(ham_r: np.ndarray, S_r: np.ndarray, rvec: np.ndarray, slist: np.n
     return np.ascontiguousarray(out)
 
 
+def _with_origin(ham_r: np.ndarray, rvec: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Append a zero R=0 block if the hopping list has none (all on-site energies zero)."""
+    if np.any(np.all(np.isclose(rvec, 0.0), axis=1)):
+        return ham_r, rvec
+    return (np.ascontiguousarray(np.concatenate([ham_r, np.zeros((1,)+ham_r.shape[1:], dtype=ham_r.dtype)])),
+            np.ascontiguousarray(np.vstack([rvec, np.zeros((1, 3))])))
+
+
 def nosym_initial_gap(klist: np.ndarray, slist: np.ndarray, invs: np.ndarray, gap_sym: int) -> np.ndarray:
     """
     @brief Orbital-diagonal spin-orbital seed for lin_eliash_nosym: Delta_{a up, a down}(k) = f(k),
@@ -114,9 +126,13 @@ def nosym_initial_gap(klist: np.ndarray, slist: np.ndarray, invs: np.ndarray, ga
     @param   klist: Full-mesh k-points in fractional coordinates [Nkall, 3]
     @param   slist: Spin label of each orbital [Norb] int64
     @param    invs: 1-based opposite-spin partner [Norb] int64
-    @param gap_sym: Symmetry index (see _response.get_initial_gap)
+    @param gap_sym: Symmetry index (see _response.get_initial_gap); -10 superposes s, dx2-y2, dxy, px and py
+                    so that no channel is orthogonal to the seed
     @return   init: Initial gap [Norb, Norb, Nkall] complex128
     """
+    if gap_sym == -10:
+        return sum(c*nosym_initial_gap(klist, slist, invs, g)
+                   for c, g in ((1.0, 0), (0.9, 1), (0.8, 3), (0.7, -1), (0.6, -2)))
     Norb = len(slist)
     f = np.asarray(_response.get_initial_gap(klist, 1, gap_sym)[0], dtype=np.complex128)
     init = np.zeros((Norb, Norb, len(klist)), dtype=np.complex128)
@@ -168,6 +184,108 @@ def gap_character_nosym(delta: np.ndarray, kmap: np.ndarray, slist: np.ndarray, 
     return {'even_freq': float(even), 'odd_freq': float(odd), 'equal_spin': float(eq), 'opposite_spin': float(1.0 - eq)}
 
 
+def nosym_gap_channels(gap: np.ndarray, kmap: np.ndarray, slist: np.ndarray, invs: np.ndarray, mesh: tuple,
+                       iQ: tuple = (0, 0, 0), hvec: np.ndarray | list = (0.0, 0.0, 0.0)) -> dict:
+    """
+    @brief Split a one-frequency nosym gap into spin singlet/triplet and even/odd frequency parts.
+    The -iw_n partner follows from Pauli, Delta_ab(k,-iw) = -Delta_ba(-k-Q,iw).
+    @param   gap: Gap at one w_n>0 [Norb, Norb, Nkall] complex128 (python index [b,a] = Delta_ab)
+    @param  kmap: Integer mesh coordinates [Nkall, 3] int64
+    @param slist: Spin label of each spin-orbital [Norb] int64
+    @param  invs: 1-based opposite-spin partner [Norb] int64
+    @param  mesh: (Nx, Ny, Nz)
+    @param    iQ: Pair momentum in integer mesh units
+    @param  hvec: Zeeman field; the triplet component along it is returned (z at zero field)
+    @return dict: 'weight' of (singlet even, singlet odd, triplet even, triplet odd) frequency, sum 1;
+                  even-frequency 'full' Delta_ab in the spin-orbital basis [Norb, Norb, Nkall], and
+                  its 'singlet' and 'triplet' (d.h) parts in the orbital basis [Norb/2, Norb/2, Nkall]
+    """
+    kmap = np.asarray(kmap)
+    look = np.empty(mesh, dtype=np.int64)
+    look[tuple(kmap.T)] = np.arange(len(kmap))
+    partner = look[tuple(((-kmap-np.asarray(iQ)) % np.asarray(mesh)).T)]
+    D = np.asarray(gap).swapaxes(0, 1)              # Delta_ab
+    neg = -D.swapaxes(0, 1)[:, :, partner]          # Delta_ab(k,-iw)
+    up = np.flatnonzero(np.asarray(slist) == 1)
+    dn = np.asarray(invs)[up]-1
+    parts, weight = [], []
+    for X in (0.5*(D+neg), 0.5*(D-neg)):
+        singlet = 0.5*(X[np.ix_(up, dn)]-X[np.ix_(dn, up)])
+        ws = 2.0*np.sum(np.abs(singlet)**2)
+        parts.append((X, singlet))
+        weight.append((ws, np.sum(np.abs(X)**2)-ws))
+    even, singlet = parts[0]
+    uu, dd = even[np.ix_(up, up)], even[np.ix_(dn, dn)]
+    dvec = (0.5*(dd-uu), -0.5j*(uu+dd), 0.5*(even[np.ix_(up, dn)]+even[np.ix_(dn, up)]))
+    h = np.asarray(hvec, dtype=np.float64)
+    h = h/np.linalg.norm(h) if np.any(h != 0.0) else np.array([0.0, 0.0, 1.0])
+    w = np.array([weight[0][0], weight[1][0], weight[0][1], weight[1][1]])
+    return {'weight': w/w.sum(), 'full': even, 'singlet': singlet, 'triplet': sum(c*d for c, d in zip(h, dvec))}
+
+
+def centered_gap_wannier(gap_ab: np.ndarray, kmap: np.ndarray, mesh: tuple, iQ: tuple = (0, 0, 0),
+                         zero_tol: float = 1.0e-5) -> tuple[np.ndarray, np.ndarray]:
+    """
+    @brief Delta(R) of a gap relabelled from the pair (k+Q,-k) to its centre p = k+Q/2, (p+Q/2,-p+Q/2).
+    Delta(p) = sum_R exp(-2 pi i p.R) Delta(R), the convention of gap_orbital_from_wannier. The half shift
+    is a phase in R space, so Q/2 need not be a mesh vector. Nyquist terms are shared by +-N/2.
+    @param   gap_ab: Delta_ab(k) [Na, Na, Nkall] complex128
+    @param     kmap: Integer mesh coordinates [Nkall, 3] int64
+    @param     mesh: (Nx, Ny, Nz)
+    @param       iQ: Pair momentum in integer mesh units
+    @param zero_tol: R-vectors whose largest component is below zero_tol*max|Delta(R)| are dropped
+    @return    gapR: Delta_ab(R) [Na, Na, Nr] complex128
+    @return    rvec: R-vectors [Nr, 3] int64
+    """
+    kmap = np.asarray(kmap)
+    grid = np.zeros(gap_ab.shape[:2]+tuple(mesh), dtype=np.complex128)
+    grid[:, :, kmap[:, 0], kmap[:, 1], kmap[:, 2]] = gap_ab
+    gapR = np.fft.ifftn(grid, axes=(2, 3, 4)).reshape(gap_ab.shape[:2]+(-1,))
+    rvec = np.stack(np.meshgrid(*[(np.arange(n)+(n-1)//2) % n-(n-1)//2 for n in mesh], indexing='ij'),
+                    axis=-1).reshape(-1, 3)
+    for ax, n in enumerate(mesh):
+        if n % 2 == 0:
+            edge = rvec[:, ax] == n//2
+            gapR[:, :, edge] *= 0.5
+            mirror = rvec[edge].copy()
+            mirror[:, ax] = -n//2
+            gapR = np.concatenate([gapR, gapR[:, :, edge]], axis=2)
+            rvec = np.concatenate([rvec, mirror])
+    amp = np.abs(gapR).max(axis=(0, 1))
+    keep = amp > zero_tol*amp.max() if amp.max() > 0.0 else np.zeros(len(amp), dtype=bool)
+    gapR, rvec = gapR[:, :, keep], rvec[keep]
+    q = np.asarray(iQ, dtype=np.float64)/np.asarray(mesh)
+    return np.ascontiguousarray(gapR*np.exp(1j*np.pi*(rvec @ q))), rvec.astype(np.int64)
+
+
+def nosym_gap_on_fs(gapR: np.ndarray, rgap: np.ndarray, q: np.ndarray, kfrac: np.ndarray, evec: np.ndarray,
+                    ham_r: np.ndarray, rvec: np.ndarray) -> np.ndarray:
+    """
+    @brief Intra-band form factor phi(p) = u^+(p+Q/2) Delta(p) u^*(-p+Q/2) of a spinless TRS model,
+    where u^*(-k) = u(k). The phase is fixed by u^+(p+Q/2) u(p-Q/2) > 0, so the result does not depend on
+    the phases of the eigenvectors and joins u^+ Delta u at Q=0. The band is followed by overlap from p.
+    @param  gapR, rgap: Centred Delta_ab(R) [Norb, Norb, Nr] and its R-vectors [Nr, 3]
+    @param           q: Pair momentum in fractional coordinates [3]
+    @param kfrac, evec: Fermi-surface points [Nfs, 3] and eigenvectors u(p) [Nfs, Norb]
+    @param ham_r, rvec: Spinless hopping model (orthogonal basis)
+    @return        phi: Form factor [Nfs] complex128 (not normalized)
+    """
+    def follow(k: np.ndarray, target: np.ndarray) -> np.ndarray:
+        _, uni = _bands.get_eigs(np.ascontiguousarray(k), ham_r, [], rvec)
+        ib = np.abs(np.einsum('ia,iba->ib', target.conj(), uni)).argmax(axis=1)
+        return uni[np.arange(len(k)), ib]
+
+    phi = np.empty(len(kfrac), dtype=np.complex128)
+    half = 0.5*np.asarray(q, dtype=np.float64)
+    for i0 in range(0, len(kfrac), 4096):
+        k, u = kfrac[i0:i0+4096], evec[i0:i0+4096]
+        D = np.tensordot(np.exp(-2j*np.pi*(k @ rgap.T)), gapR, axes=(1, 2))
+        ul, ur = follow(k+half, u), follow(k-half, u)
+        ov = np.einsum('ia,ia->i', ul.conj(), ur)
+        phi[i0:i0+4096] = np.einsum('ia,iab,ib->i', ul.conj(), D, ur)*np.exp(-1j*np.angle(ov))
+    return phi
+
+
 def calc_lin_eliash_nosym(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray, S_r: np.ndarray,
                           rvec: np.ndarray, mu: float, temp: float, chiolist: np.ndarray, site: np.ndarray,
                           orb_dep: bool, U: float, J: float, gap_sym: int, sw_soc: bool,
@@ -175,7 +293,8 @@ def calc_lin_eliash_nosym(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray,
                           Umat: np.ndarray | None = None, Jmat: np.ndarray | None = None,
                           hvec: np.ndarray | list = (0.0, 0.0, 0.0), qlist: list | None = None,
                           init_delta: np.ndarray | None = None, eps: float = 1.0e-5, arnoldi_m: int = 60,
-                          sw_out: bool = True, fill: float | None = None, mu_kmesh: int = 40) -> dict:
+                          sw_out: bool = True, fill: float | None = None, mu_kmesh: int = 40,
+                          avec: np.ndarray | None = None, fs_mesh: int = 120) -> dict:
     """
     @brief Solve the linearized Eliashberg equation without symmetry (Zeeman field / FFLO) for a list of Q.
 
@@ -186,7 +305,15 @@ def calc_lin_eliash_nosym(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray,
     limits the cache of transformed G blocks during chi0 and then the transformed interaction
     shared across Q. The first cache is released before the scan. Set the limit to 0 to disable both.
 
-    Side effects: 'lambda_Q.dat' gets one line per Q (iQ, Q in reciprocal-lattice units, lambda).
+    Side effects: 'lambda_Q.dat' gets one line per Q (iQ, Q in reciprocal-lattice units, Re lambda,
+    Im lambda, residual |A.x-lambda*x|, and the weights of the singlet/triplet, even/odd-frequency parts
+    of the gap at the lowest w_n). A complex lambda is a pair of merged solutions: its real part is no
+    transition criterion and its gap is a mixture of the two.
+    With sw_out every Q gets 'gap_nosym_Q_<iQx>_<iQy>_<iQz>.npz', the static gap about the pair centre
+    k+Q/2 in the format of output_gap_wannier (usable as eil_gap_file). Without SOC it holds the singlet
+    even-frequency part in the spinless orbital basis ('gap'; 'gap_triplet' is the even-frequency triplet
+    along the field), with SOC the whole even-frequency gap in the spin-orbital basis. If avec is given
+    (no SOC, orthogonal basis) _output_gap_fs also compares the Q on the Fermi surface.
     With sw_out the gap of the Q with the largest lambda is saved to 'gap_nosym.npz' (orbital basis
     delta [Norb,Norb,Nw,Nkall], band basis deltab, kmap, iQ, slist, invs) and the kz=0 plane of its
     dominant orbital components at the lowest w_n is written to 'gap_nosym.dat'.
@@ -209,7 +336,9 @@ def calc_lin_eliash_nosym(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray,
     @param    site: site index of each pair [Nchi] int64
     @param orb_dep: True uses the orbital-dependent Umat/Jmat, False the scalar U/J
     @param    U, J: on-site Hubbard U and Hund J [eV]
-    @param gap_sym: symmetry index of the seed (>=0 singlet, <0 Sz=0 triplet); no projection is applied
+    @param gap_sym: symmetry index of the seed (>=0 singlet, <0 Sz=0 triplet). No projection is applied, but
+                    with Arnoldi the solution followed at every Q is the largest lambda whose gap has more than
+                    1/4 of its weight in that spin character and even frequency; -10: the largest of all
     @param  sw_soc: True if ham_r is already spin-orbital (then slist/invs are required)
     @param slist, invs: spin label and 1-based opposite-spin partner (sw_soc only)
     @param Umat, Jmat: orbital-resolved U and J in the basis of ham_r (orb_dep only)
@@ -222,9 +351,13 @@ def calc_lin_eliash_nosym(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray,
     @param    fill: band filling as in main.py (per spin for a spinless model, total for sw_soc);
                     None keeps mu fixed
     @param mu_kmesh: linear k-mesh of the mu solve (get_mu's default)
-    @return results: dict with 'qlist', 'lambda', 'best_iQ', 'best_lambda', 'stoner', 'stoner_q',
+    @param    avec: lattice vectors as rows [3, 3] for the Fermi-surface comparison (None: skipped)
+    @param fs_mesh: 2D k-mesh of the Fermi-surface contours (Nz slices along kz)
+    @return results: dict with 'qlist', 'lambda' (real part), 'lambda_complex', 'residual', 'channels'
+                     [Nq, 4] (nosym_gap_channels weights), 'best_iQ', 'best_lambda', 'stoner', 'stoner_q',
                      'character' (gap_character_nosym of the best-Q gap), 'mu' (the one used)
     """
+    ham_fs, rvec_fs, mu_fs = ham_r, rvec, mu   # zero-field model of the Fermi-surface comparison
     if sw_soc:
         if slist is None or invs is None:
             raise ValueError('calc_lin_eliash_nosym: sw_soc=True needs slist and invs')
@@ -239,6 +372,8 @@ def calc_lin_eliash_nosym(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray,
     hvec = np.asarray(hvec, dtype=np.float64)
     print(f'nosym Eliashberg: Zeeman h = ({hvec[0]:.4e}, {hvec[1]:.4e}, {hvec[2]:.4e}) eV', flush=True)
     if np.any(hvec != 0.0):
+        if len(S_s) == 0:
+            ham_s, rvec = _with_origin(ham_s, rvec)
         ham_s = add_zeeman(ham_s, S_s, rvec, slist, invs, hvec)
         if fill is not None:
             # same electron count in the Zeeman-split bands; the spin-doubled spinless model has
@@ -267,17 +402,34 @@ def calc_lin_eliash_nosym(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray,
     Vdelta = flibs.get_vdelta_nosym(chi, Vmat, olist, slist)  # pairing channel; in place
     init = nosym_initial_gap(klist, slist, invs, gap_sym) if init_delta is None else init_delta
 
-    delta, lambdas, ibest = flibs.linearized_eliashberg_nosym_scan(Vdelta, Gk, init, Vmat, olist, kmap, Nx, Ny, Nz,
-                                                                   temp, qlist, eps=eps, arnoldi_m=arnoldi_m)
+    delta, lambdas, ibest, detail = flibs.linearized_eliashberg_nosym_scan(
+        Vdelta, Gk, init, Vmat, olist, kmap, Nx, Ny, Nz, temp, qlist, eps=eps, arnoldi_m=arnoldi_m, sw_detail=True,
+        branch=0 if gap_sym == -10 or arnoldi_m <= 0 else (1 if gap_sym >= 0 else -1), slist=slist, invs=invs)
     best_iQ, best_lambda = qlist[ibest], float(lambdas[ibest])
-    for iQ, lam in zip(qlist, lambdas):
-        print(f'iQ = {iQ}: lambda_eliash = {lam:.6f}', flush=True)
+    lamc, resid = detail['lambda'], detail['residual']
+    mesh = (Nx, Ny, Nz)
+    channels, wannier = [], []
+    for iQ, lam, gap in zip(qlist, lamc, detail['gap']):
+        ch = nosym_gap_channels(gap, kmap, slist, invs, mesh, iQ, hvec)
+        channels.append(ch['weight'])
+        if sw_out:
+            wannier.append(_output_gap_centered(ch, kmap, mesh, iQ, lam, hvec, temp, Nw, sw_soc))
+    channels = np.array(channels)
+    for iQ, lam, res, w in zip(qlist, lamc, resid, channels):
+        print(f'iQ = {iQ}: lambda_eliash = {lam.real:.6f}{lam.imag:+.6f}i, residual {res:.1e}; '
+              f'singlet even/odd-w {w[0]:.4f}/{w[1]:.4f}, triplet even/odd-w {w[2]:.4f}/{w[3]:.4f}', flush=True)
+        if abs(lam.imag) > max(1.0e-6, 10.0*res):
+            print('  Warning: complex eigenvalue, two solutions have merged; do not read Re(lambda) as a transition '
+                  'criterion nor this gap as a single pairing state', flush=True)
+        if res > 1.0e-2*abs(lam):
+            print('  Warning: the gap is not converged; raise arnoldi_m', flush=True)
     try:
         with open('lambda_Q.dat', 'w') as f:
-            f.write(f'# iQx iQy iQz  Qx Qy Qz (r.l.u.)  lambda   h=({hvec[0]} {hvec[1]} {hvec[2]}) eV\n')
-            for iQ, lam in zip(qlist, lambdas):
+            f.write(f'# iQx iQy iQz  Qx Qy Qz (r.l.u.)  Re(lambda) Im(lambda) residual  weights at the lowest w_n: '
+                    f'singlet-even singlet-odd triplet-even triplet-odd   h=({hvec[0]} {hvec[1]} {hvec[2]}) eV\n')
+            for iQ, lam, res, w in zip(qlist, lamc, resid, channels):
                 f.write(f'{iQ[0]:4d} {iQ[1]:4d} {iQ[2]:4d} {iQ[0]/Nx:8.5f} {iQ[1]/Ny:8.5f} {iQ[2]/Nz:8.5f} '
-                        f'{lam:14.8f}\n')
+                        f'{lam.real:14.8f} {lam.imag:14.8f} {res:10.2e} '+' '.join(f'{x:9.6f}' for x in w)+'\n')
     except OSError as e:
         print(f"Error: Failed to write 'lambda_Q.dat': {e}", flush=True)
     print(f'best iQ = {best_iQ}, lambda_eliash = {best_lambda:.6f}', flush=True)
@@ -289,8 +441,87 @@ def calc_lin_eliash_nosym(Nx: int, Ny: int, Nz: int, Nw: int, ham_r: np.ndarray,
               'check the even-frequency candidates among the Ritz values', flush=True)
     if sw_out:
         _output_gap_nosym(delta, uni, kmap, Nx, Ny, Nz, best_iQ, slist, invs)
-    return {'qlist': qlist, 'lambda': lambdas, 'best_iQ': best_iQ, 'best_lambda': best_lambda,
+        if avec is not None:
+            if sw_soc or len(S_r) > 0:
+                print('gap comparison on the Fermi surface: only without SOC and in an orthogonal basis; skipped',
+                      flush=True)
+            else:
+                _output_gap_fs(wannier, qlist, mesh, ham_fs, rvec_fs, avec, mu_fs, fs_mesh)
+    return {'qlist': qlist, 'lambda': lambdas, 'lambda_complex': lamc, 'residual': resid, 'channels': channels,
+            'best_iQ': best_iQ, 'best_lambda': best_lambda,
             'stoner': stoner, 'stoner_q': stoner_q, 'character': char, 'mu': mu}
+
+
+def _output_gap_centered(ch: dict, kmap: np.ndarray, mesh: tuple, iQ: tuple, lam: complex, hvec: np.ndarray,
+                         temp: float, Nw: int, sw_soc: bool) -> tuple:
+    """Write the centred static gap of one Q in the output_gap_wannier format; return what was written."""
+    gapR, rgap = centered_gap_wannier(ch['full'] if sw_soc else ch['singlet'], kmap, mesh, iQ)
+    extra, trip = {}, None
+    if not sw_soc:
+        trip = centered_gap_wannier(ch['triplet'], kmap, mesh, iQ)
+        extra = {'gap_triplet': trip[0], 'rvec_triplet': trip[1]}
+    fname = 'gap_nosym_Q_'+'_'.join(str(x) for x in iQ)
+    np.savez(fname, gap=gapR[:, :, None, :], rvec=rgap, iw=_freq_grid.fermion_frequencies(temp, Nw)[:1], temp=temp,
+             orb_conv=np.array(_wannier_io.GAP_ORB_CONV), iQ=np.array(iQ), mesh=np.array(mesh), hvec=hvec,
+             lambda_eliash=lam, weight=ch['weight'], **extra)
+    return gapR, rgap, trip
+
+
+def _output_gap_fs(wannier: list, qlist: list, mesh: tuple, ham_r: np.ndarray, rvec: np.ndarray, avec: np.ndarray,
+                   mu: float, fs_mesh: int) -> None:
+    """
+    Compare the gaps of all Q on the zero-field Fermi surface with the Q=0 one (the first Q if absent).
+    'gap_nosym_fs.npz'/'.dat': form factors normalized to <|phi|^2>=1, phase aligned with the reference.
+    'gap_nosym_shape.dat': overlap |<phi_ref|phi>|, rms of the odd-parity triplet relative to the
+    singlet, and mean and rms of phi on each band.
+    """
+    import libs.plibs._eilenberger as _eilenberger
+    try:
+        fs = _eilenberger.build_wannier_fs(rvec, ham_r, [], np.asarray(avec, dtype=np.float64), mu, mesh=fs_mesh,
+                                           nkz=mesh[2])
+    except ValueError as e:
+        print(f'gap comparison on the Fermi surface skipped: {e}', flush=True)
+        return
+    nf, kf, band = fs['nf'], fs['kf'], fs['band']
+    phis, phit = [], []
+    for iQ, (gapR, rgap, trip) in zip(qlist, wannier):
+        q = np.array(iQ)/np.array(mesh)
+        phi, phi_t = (nosym_gap_on_fs(g, rg, q, kf, fs['evec'], ham_r, rvec) if len(rg) else
+                      np.zeros(len(kf), dtype=np.complex128) for g, rg in ((gapR, rgap), trip))
+        nrm = np.sqrt(np.sum(nf*np.abs(phi)**2))
+        if nrm > 0.0:
+            phi, phi_t = phi/nrm, phi_t/nrm
+        phis.append(phi)
+        phit.append(phi_t)
+    phis, phit = np.array(phis), np.array(phit)
+    iref = qlist.index((0, 0, 0)) if (0, 0, 0) in qlist else 0
+    rot = np.exp(-0.5j*np.angle(np.sum(nf*phis[iref]**2)))      # reference as real as possible
+    phis[iref], phit[iref] = phis[iref]*rot, phit[iref]*rot
+    overlap = np.array([np.sum(nf*phis[iref].conj()*p) for p in phis])
+    rot = np.exp(-1j*np.angle(overlap))[:, None]
+    phis, phit, overlap = phis*rot, phit*rot, np.abs(overlap)
+    trip_rms = np.sqrt(np.sum(nf*np.abs(phit)**2, axis=1))
+    bands = np.unique(band)
+    wb = [np.where(band == b, nf, 0.0)/nf[band == b].sum() for b in bands]
+    mean = np.array([[np.sum(w*p).real for w in wb] for p in phis])
+    rms = np.array([[np.sqrt(np.sum(w*np.abs(p)**2)) for w in wb] for p in phis])
+    np.savez('gap_nosym_fs', qlist=np.array(qlist), mesh=np.array(mesh), kf=kf, band=band, nf=nf, phi=phis,
+             phi_triplet=phit, overlap=overlap, triplet_rms=trip_rms, bands=bands, band_mean=mean, band_rms=rms)
+    print(f'gap on the Fermi surface, reference iQ = {qlist[iref]} (phi normalized to <|phi|^2>=1):', flush=True)
+    try:
+        with open('gap_nosym_shape.dat', 'w') as f:
+            f.write(f'# iQx iQy iQz  overlap with iQ={qlist[iref]}  rms(triplet)/rms(singlet)  mean(phi) rms(phi) of '
+                    'bands (0-based) '+' '.join(str(b) for b in bands)+'\n')
+            for iQ, ov, t, m, a in zip(qlist, overlap, trip_rms, mean, rms):
+                print(f'  iQ = {iQ}: overlap {ov:.6f}, triplet/singlet {t:.4f}; band mean/rms '
+                      + ', '.join(f'{b}: {x:+.3f}/{y:.3f}' for b, x, y in zip(bands, m, a)), flush=True)
+                f.write(f'{iQ[0]:4d} {iQ[1]:4d} {iQ[2]:4d} {ov:10.6f} {t:10.6f}  '
+                        + '  '.join(f'{x:10.6f} {y:10.6f}' for x, y in zip(m, a))+'\n')
+        cols = np.column_stack([kf, band]+[c for p in phis for c in (p.real, p.imag)])
+        np.savetxt('gap_nosym_fs.dat', cols, fmt=['%10.6f']*3+['%3d']+['%12.5e']*(2*len(phis)),
+                   header='kx ky kz (fractional) band, then Re Im of phi for iQ = '+' '.join(map(str, qlist)))
+    except OSError as e:
+        print(f'Error: Failed to write the Fermi-surface gap: {e}', flush=True)
 
 
 def _output_gap_nosym(delta: np.ndarray, uni: np.ndarray, kmap: np.ndarray, Nx: int, Ny: int, Nz: int,

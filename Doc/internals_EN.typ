@@ -51,6 +51,7 @@ Items refer to the manual by the name of the corresponding section.
   [`plibs._optical`, `_color`], [optical constants and material colour],
   [`plibs._fermiology`], [cyclotron mass, dHvA, band masses on a path],
   [`plibs._impurity`], [impurity supercell and the unfolded spectrum],
+  [`plibs._bdg`], [real-space BdG equations of the impurity supercell (local gap, LDOS, impurity levels)],
   [`plibs._nmr`], [NMR in the SC state],
   [`plibs._phonon_pairing`], [phonon-mediated pairing from EPA],
   [`plibs._wannier_io`], [EPA input, U/J parameter sets, Wannier real-space I/O],
@@ -99,6 +100,7 @@ For every `option`, `setup()` first reads the model (`plibs.import_hoppings` / `
   [25 `EILENBERGER_SURFACE`], [`plibs.calc_surface`, `calc_surface_dvector`],
   [26 `EILENBERGER_VORTEX`], [`plibs.calc_vortex`, `calc_vortex_lattice_periodic`, `calc_vortex_lattice_sc`, `calc_vortex_current`, `calc_vortex_maxwell`, `calc_vortex_chiral`, `calc_vortex_dvector`],
   [27 `NMR_SC`], [`plibs.nmr_qmesh`, `nmr_sweep`, `write_nmr_dat` → `plots.plot_nmr`],
+  [29 `BDG_IMPURITY`], [`plibs.calc_bdg_impurity` → `plots.plot_bdg_impurity`, `plot_impurity_spectrum`],
 )
 
 = Call graphs
@@ -142,7 +144,8 @@ The Krylov dimension of the symmetry-free version (`flibs.linearized_eliashberg_
 `plibs.calc_lin_eliash_nosym` sends the list of pair momenta to `flibs.linearized_eliashberg_nosym_scan`.
 For a fixed normal state, the momentum dependence of the interaction is through the transfer $k-k'$.
 The scan shares the transformed interaction across all $Q$ and starts each solve independently from the same seed.
-It returns the eigenvalues in input order and the gap at the first maximum.
+It returns the eigenvalues in input order and the gap at the first maximum; `sw_detail=True` adds the complex eigenvalue, the residual and the lowest-frequency gap of every $Q$.
+The kernel is not normal, so a solution $x$ found with the negative eigenvector $d_1$ projected out is not an eigenvector: from $A x - lambda x = h d_1$ it is restored as $x + h\/(lambda - lambda_1) d_1$.
 `PYRPA_NOSYM_CACHE_MB` limits the cache of transformed blocks (default 512 MiB).
 During $chi_0$ evaluation, `get_chi0_nosym` transforms each required $G_(a b)(r,tau)$ once and releases the cache before the $Q$ scan.
 The scan applies the same limit to the transformed interaction.
@@ -265,6 +268,7 @@ How to run them is described in `tests/README.md` and in the manual's appendix. 
   [`test_transport.py`], [Kubo$arrow.l.r$Boltzmann agreement in the DC limit, Wiedemann--Franz law, symmetrized interband heat-current vertex, band degeneracy, $bold(k)$-point weights, weak-field Hall response, relaxation-time models (EPA, FLEX), conductivities and Hall coefficient computed together (shared mesh)],
   [`test_optical.py`], [Optical constants and colour: reflectance-to-colour conversion (CIE XYZ, D65, sRGB), refractive index, reflectance, absorption, transmission, Kubelka--Munk],
   [`test_impurity.py`], [Impurity supercell and the unfolded spectrum (phase sign, sum rule), unfolding and CPA in a non-orthogonal basis],
+  [`test_bdg.py`], [Real-space BdG: against the $bold(k)$-space BdG spectrum, the BCS gap equation and the T-matrix impurity level; filling, temperature sweep],
   [`test_rpa_flex.py`], [Building blocks of RPA / FLEX / Eliashberg: interaction vertices, RPA matrix algebra, $chi_0$ and $phi_0$ against exact Lindhard and pair-bubble sums, the tail-corrected $chi_0$, `mkself` / `mkself_soc` and the double-counting cancellation, the Nambu solution of the nonlinear Eliashberg equation, self-energy regridding, the irreducible $bold(k)$ mesh under time reversal, reordering the orbital pairs of $chi_0$ and rejecting an invalid `chiolist` (missing reversed pair, duplicate), checking orbital indices and sites before they reach Fortran; Green function, FLEX and Eliashberg in the non-orthogonal (MLO) basis (matrix Dyson equation, covariance under scaling, orbital normalization); phonon-mediated pairing from EPA],
   [`test_eliash_nosym.py`], [Symmetry-free linearized Eliashberg (Zeeman field, FFLO), consistency with the SOC version (bare term $-V\/2$, triplet seed and parity projection, band-basis output), exact-kernel check of multi-orbital triplets, branch tracking under SOC],
   [`test_freq_grid.py`], [IR basis: reproducibility of the basis, exact $chi_0$, agreement of FLEX, linearized / nonlinear Eliashberg, SOC, `sw_nosym` and the phonon vertex with the $N_w -> infinity$ limit of the uniform grid, the tail correction being ignored, Padé from the sampling points],

@@ -52,6 +52,7 @@
   [`plibs._optical`, `_color`], [光学定数と物質の色],
   [`plibs._fermiology`], [サイクロトロン質量, dHvA, 経路上の有効質量],
   [`plibs._impurity`], [不純物スーパーセルと unfold したスペクトル],
+  [`plibs._bdg`], [不純物スーパーセルの実空間 BdG 方程式（局所ギャップ, LDOS, 不純物準位）],
   [`plibs._nmr`], [超伝導状態の NMR],
   [`plibs._phonon_pairing`], [EPA からのフォノン媒介の対相互作用],
   [`plibs._wannier_io`], [EPA の読み込み, U/J パラメータセット, Wannier 実空間形式の入出力],
@@ -100,6 +101,7 @@
   [25 `EILENBERGER_SURFACE`], [`plibs.calc_surface`, `calc_surface_dvector`],
   [26 `EILENBERGER_VORTEX`], [`plibs.calc_vortex`, `calc_vortex_lattice_periodic`, `calc_vortex_lattice_sc`, `calc_vortex_current`, `calc_vortex_maxwell`, `calc_vortex_chiral`, `calc_vortex_dvector`],
   [27 `NMR_SC`], [`plibs.nmr_qmesh`, `nmr_sweep`, `write_nmr_dat` → `plots.plot_nmr`],
+  [29 `BDG_IMPURITY`], [`plibs.calc_bdg_impurity` → `plots.plot_bdg_impurity`, `plot_impurity_spectrum`],
 )
 
 = 関数の相関図
@@ -142,7 +144,8 @@ SOC がある場合は Arnoldi 法を使う必要があります。べき乗法�
 
 `plibs.calc_lin_eliash_nosym` は対運動量のリストを `flibs.linearized_eliashberg_nosym_scan` に渡します。
 同じ常伝導状態では相互作用は移行運動量 $k-k'$ にのみ依存するため, 全 $Q$ で実空間・虚時間に変換した相互作用を共有できます。
-各 $Q$ で同じ初期ギャップから独立に解き, 入力順の固有値と, 最大固有値を最初に与えた $Q$ のギャップを返します。
+各 $Q$ で同じ初期ギャップから独立に解き, 入力順の固有値と, 最大固有値を最初に与えた $Q$ のギャップを返します。`sw_detail=True` では各 $Q$ の複素固有値, 残差, 最低周波数のギャップも返します。
+核は非正規なので, 負の固有ベクトル $d_1$ を射影で除いて求めた解 $x$ は固有ベクトルではありません。$A x - lambda x = h d_1$ から $x + h\/(lambda - lambda_1) d_1$ として戻します。
 変換済みブロックの保存上限は `PYRPA_NOSYM_CACHE_MB`（既定 512 MiB）です。
 $chi_0$ の計算では, `get_chi0_nosym` が必要な $G_(a b)(r,tau)$ を各成分につき 1 回だけ変換し, $Q$ 探索の前にキャッシュを解放します。
 $Q$ 探索では変換済み相互作用の保存に同じ上限を適用します。
@@ -265,6 +268,7 @@ NumPy から Fortran に移した処理（非直交 CPA, CPA スペクトルと�
   [`test_transport.py`], [直流極限での Kubo$arrow.l.r$ボルツマン一致, Wiedemann--Franz 則, 対称化されたバンド間熱流頂点, バンド縮退, $bold(k)$ 点の重み, 弱磁場ホール応答, 緩和時間モデル（EPA, FLEX）, 伝導係数とホール係数の同時計算（メッシュの共有）],
   [`test_optical.py`], [光学定数と色: 反射率から色への変換（CIE XYZ, D65, sRGB）, 屈折率, 反射率, 吸収係数, 透過, Kubelka--Munk],
   [`test_impurity.py`], [不純物スーパーセルと unfold したスペクトル（位相の符号, 総和則）, 非直交基底での unfold と CPA],
+  [`test_bdg.py`], [実空間 BdG: $bold(k)$ 空間の BdG・BCS ギャップ方程式・T 行列の不純物準位との照合, 電子数, 温度掃引],
   [`test_rpa_flex.py`], [RPA / FLEX / Eliashberg の構成要素: 相互作用頂点, RPA 行列代数, 厳密 Lindhard 和・対バブルとの照合による $chi_0$ と $phi_0$, tail 補正 $chi_0$, `mkself` / `mkself_soc` と二重計上の相殺, 非線形 Eliashberg の Nambu 解, 自己エネルギーの再グリッド, 時間反転対称性下の既約 $bold(k)$ メッシュ, $chi_0$ の軌道対の並べ替えと不正な `chiolist`（逆順の対の欠落, 重複）の検出, Fortran に渡す前の軌道番号とサイトの検査; 非直交（MLO）基底の Green 関数・FLEX・Eliashberg（行列の Dyson 方程式, スケールに対する共変性, 軌道の規格化）; EPA からのフォノン媒介の対相互作用],
   [`test_eliash_nosym.py`], [対称性を仮定しない線形 Eliashberg（Zeeman 場, FFLO）, SOC 版との整合（裸の項 $-V\/2$, triplet の初期値とパリティ射影, バンド基底の出力）, 多軌道 triplet の厳密カーネルとの照合, SOC 下のブランチ追跡],
   [`test_freq_grid.py`], [IR 基底: 基底の再現性, 厳密な $chi_0$, FLEX・線形 / 非線形 Eliashberg・SOC・`sw_nosym`・フォノン頂点が一様格子の $N_w -> infinity$ 極限と一致すること, IR での tail 補正の無視, サンプリング点からの Padé 接続],

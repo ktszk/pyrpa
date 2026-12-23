@@ -270,6 +270,7 @@ The calculation is chosen by the integer variable `option`; a `CalcMode` name al
   [23], [nonlinear Eliashberg equation (the gap below $T_c$)], [`sw_check_only`],
   [12, 13], [spin susceptibility in the SC state], [`delta0`, `gap_sym`],
   [27], [NMR in the SC state (Knight shift, $1\/T_1 T$)], [`nmr_*`],
+  [29], [superconducting state with impurities (real-space BdG)], [`imp_*`, `bdg_*`],
   table.cell(colspan: 3)[_Quasiclassical Eilenberger_],
   [24, 25, 26], [homogeneous / surface / vortex and vortex lattice], [`eil_*`],
 )
@@ -539,10 +540,13 @@ Solves the linearized Eliashberg equation as an eigenvalue problem using the eff
 
 === Linearized Eliashberg without symmetry assumptions (`sw_nosym`)
 
-With `sw_nosym=True`, option=15 solves the gap equation on the full Brillouin zone without assuming time-reversal or inversion symmetry (bare $G$, RPA), for situations that break them, such as a Zeeman field or pairs of finite momentum (FFLO). A spinless model (`sw_soc=False`) is spin-doubled automatically. There is no singlet/triplet projection; `gap_sym` only seeds the iteration. The FLEX self-energy is not supported (with `sw_self` the bare $G$ is still used).
+With `sw_nosym=True`, option=15 solves the gap equation on the full Brillouin zone without assuming time-reversal or inversion symmetry (bare $G$, RPA), for situations that break them, such as a Zeeman field or pairs of finite momentum (FFLO). A spinless model (`sw_soc=False`) is spin-doubled automatically. There is no singlet/triplet projection, so the mixing caused by the field is kept. `gap_sym` sets the seed and the solution to follow: at every $bold(Q)$ the largest $lambda$ whose gap has more than 1/4 of its weight in the even-frequency singlet (`gap_sym` $>= 0$) or triplet (negative) part; `gap_sym=-10` takes the largest $lambda$ of any character. The FLEX self-energy is not supported (with `sw_self` the bare $G$ is still used).
 
 - `zeeman_h` (3 components, eV): Zeeman field $H_Z = bold(h) dot bold(sigma)$ ($g mu_B B\/2$ absorbed). The chemical potential is re-solved at the same `fill`.
-- `fflo_q` (list of integer triples): the pair momenta $bold(Q) = (i_(Q x)\/N_x, i_(Q y)\/N_y, i_(Q z)\/N_z)$, e.g. `[[q, 0, 0] for q in range(5)]` scans along $k_x$. $chi_0$ and $V_Delta$ are computed once and reused for every $bold(Q)$; $lambda(bold(Q))$ goes to `lambda_Q.dat`, the gap to `gap_nosym.npz` and `gap_nosym.dat`.
+- `fflo_q` (list of integer triples): the pair momenta $bold(Q) = (i_(Q x)\/N_x, i_(Q y)\/N_y, i_(Q z)\/N_z)$, e.g. `[[q, 0, 0] for q in range(5)]` scans along $k_x$. $chi_0$ and $V_Delta$ are computed once and reused for every $bold(Q)$; $lambda(bold(Q))$ goes to `lambda_Q.dat`, the gap at the largest $lambda$ to `gap_nosym.npz` and `gap_nosym.dat`. The units are those of the primitive reciprocal lattice: in a body-centred cell (`brav=2`) the tetragonal [100] direction is `[n,n,-n]` and [110] is `[0,n,-n]`.
+- `lambda_Q.dat` lists the real part of $lambda$, its imaginary part, the residual $|A Delta - lambda Delta|$ and the weights of the gap at the lowest frequency (singlet even-, singlet odd-, triplet even-, triplet odd-frequency). A finite imaginary part means that two solutions have merged: the real part is then no transition criterion and the gap is not a single state. If the residual is large, raise `nosym_arnoldi_m`.
+- `gap_nosym_Q_<iQx>_<iQy>_<iQz>.npz`: the gap of every $bold(Q)$ as $Delta(bold(R))$ about the pair centre $bold(k)+bold(Q)\/2$. Give the name without extension as `eil_gap_file` to use it as the form factor of the Eilenberger modes (`delta0` still multiplies it band by band, so set `None`). Without SOC it holds only the even-frequency singlet part; the even-frequency triplet part along the field is `gap_triplet`.
+- `gap_nosym_shape.dat`, `gap_nosym_fs.dat`, `gap_nosym_fs.npz` (no SOC, orthogonal basis): the form factor $phi(bold(k)_F)$ on the zero-field Fermi surface compared with $bold(Q)=0$ (the first $bold(Q)$ if absent). `gap_nosym_shape.dat` holds the overlap, the triplet/singlet ratio, and the mean and rms on each band.
 - `nosym_arnoldi_m` (integer, default 60): dimension of the Krylov space; a small $lambda$ may need about 60 or more for $10^(-6)$ accuracy.
 
 == option=16: Gap Function Post-Processing (`GAP_FUNCTION`)
@@ -642,6 +646,15 @@ The bulk (spatially uniform) solver. With all `eil_*` sub-mode flags off it self
 
 - `eil_imp_sweep=True`: sweep the non-magnetic impurity rate $Gamma$ (`eil_imp_list`) and write $T_c(Gamma)$ to `eilenberger_tc.dat` — the Abrikosov–Gor'kov pair-breaking curve (no suppression for an isotropic $s$-wave by Anderson's theorem; strong suppression for sign-changing gaps). `eil_imp_c` interpolates Born ($-> infinity$) to unitary ($-> 0$) scattering.
 - `eil_pauli=True`: Zeeman (Maki) Pauli-limiting sweep — the singlet gap $Delta(h)$, the first-order spinodal/Chandrasekhar–Clogston transition, and the Zeeman-split DOS.
+- `eil_fflo=True`: Fulde–Ferrell (FF) state with a uniform pair momentum $bold(Q)$ for the given gap structure (`eil_gap_file`, `eil_gap_orbital`, or `gap_sym`/`delta0`), from the Eilenberger equation with $omega_n arrow.r omega_n + i(h + planck.reduce bold(v)_F dot bold(Q)\/2)$. For every temperature `eil_fflo.dat` gets the upper field of the uniform state (first-order transition included), the field range where FF is lower in energy than the uniform state, and $bold(Q)$ (fields converted with $g=2$).
+  - `eil_fflo_tc`: zero-field $T_c$ [K], the only pairing scale needed, so the experimental value can be used. `None`: from `eil_coupling` and `eil_wc`.
+  - `eil_fflo_dirs`: Cartesian directions of $bold(Q)$ to compare. `eil_fflo_trange`, `eil_fflo_nt`: range of $T\/T_c$ and number of points.
+  - `eil_fflo_vscale`: Fermi-velocity renormalization $m_"band"\/m^*$ (a number or a list over the bands); it also rescales the DOS.
+  - The Fermi surface is that of the Wannier model by default. For a 3D model, and always in a body-centred cell, set `eil_fs_nkz` above 1 (about 12 or more).
+  - `eil_fflo_orbital=True`: $B_"c2"(T)$ from the linearized equation with orbital depairing as well, written to `eil_fflo_orbital.dat`. `eil_fflo_dirs` are then the field directions and the modulation is $bold(Q) parallel bold(B)$. The columns are the orbital limit $B_"orb"$, $B_"c2"$ for $bold(Q)=0$ and for the best $bold(Q)$, and the Landau-level weights. The absolute Fermi velocity matters, so give the real lattice constants [Å] in `abc`.
+    - The Maki parameter $alpha_M = sqrt(2) B_"orb"(0)\/B_P$ ($B_P = Delta_0\/(sqrt(2) g mu_B\/2)$, $Delta_0 = 1.764 k_B T_c$) follows from the Fermi velocities. `eil_fflo_maki` (a number or a list) imposes values through a common factor on the velocities. `eil_fflo_g` is the $g$ factor, `eil_fflo_nll` the number of Landau levels.
+    - Only second-order transitions are covered. A first-order one, possible at large $alpha_M$, is not: compare with `eil_fflo_orbital=False`. FF and LO are degenerate at $B_"c2"$.
+  - Impurities are not included, nor is orbital depairing with `eil_fflo_orbital=False`, and $phi(bold(k)_F)$ is kept fixed for all $h$, $bold(Q)$ and $T$. Only a single $bold(Q)$ is treated; LO and other states can lower the energy further, so the FF region is a lower bound of the FFLO region (within purely paramagnetic depairing).
 - `eil_spin=True`: the spin-resolved ($2 times 2$) Zeeman response, contrasting a singlet/parallel d-vector ($bold(d) parallel bold(h)$, Pauli-limited) with a perpendicular d-vector ($bold(d) perp bold(h)$, Zeeman-immune).
 - `eil_lambda=True`: the superfluid density $rho_s(T)$ and penetration depth $lambda(T)$ (exponentially flat for a full gap, linear-in-$T$ for a nodal gap) → `penetration_depth.dat`.
 - `eil_fs=True`: the same on a Fermi surface with Fermi velocities (the model FS of `eil_fs_kind`, the Wannier-band FS for `'wannier'`, `'ellipse'` for `None`), giving the anisotropic $lambda_(x x), lambda_(y y)$ → `fs_penetration.dat`.
@@ -684,6 +697,36 @@ The sweep covers `nmr_nt` temperatures over `nmr_trange` (in units of $T_c$) and
 
 #detail[
   Before it starts, the run prints the spin channel in use, $Delta(0)$ and $T_c$, a scale check on the $bold(k)$-mesh/broadening hierarchy (the broadening must satisfy $delta gt.tilde v_F d k$), a cost estimate (the total scales as $N_T N_q N_k$), and — with `nmr_qconv=True` — the change in the $bold(q)$-sum between `nmr_qsize` and half that mesh.
+]
+
+== option=29: Superconducting State with Impurities (`BDG_IMPURITY`)
+
+Solves the real-space BdG equations (BCS mean field) on the impurity supercell of `option=21`: gap suppression around impurities, local density of states, impurity levels and the reduction of $T_c$.
+
+$ Delta_(i j) = -V_(i j) angle.l c_(j arrow.b) c_(i arrow.t) angle.r, quad H_"BdG" = mat(H - mu, Delta; Delta^dagger, -(H - mu)^*) $
+
+$i, j$ label sites and orbitals. Every $Delta_(i j)$ on a pair with an attraction is an independent unknown, so other symmetries can be admixed around an impurity. $mu$ is adjusted to the filling `fill` in the same iteration (fixed if `mu0` is set).
+
+*Settings*
+
+- `imp_cell`, `imp_sites`, `imp_conc`, `imp_seed`, `imp_V`: supercell and impurities (shared with `option=21`).
+- `bdg_V`: on-site attraction [eV] (positive: attraction); a number acts within each orbital, an $N_"orb" times N_"orb"$ matrix also between orbitals. `None` keeps the gap fixed in the `gap_sym` / `delta0` form, without self-consistency.
+- `bdg_Vbond`, `bdg_bonds`: attraction [eV] on bonds and the bonds themselves (lattice vectors, the opposite ones are added). $d$ and $p$ waves need nearest neighbours, $s plus.minus$ (`gap_sym=2`) needs `[[1,1,0],[1,-1,0]]`.
+- `gap_sym`, `delta0`: initial (or fixed) gap.
+- `bdg_temps`: list of temperatures [K], solved from the lowest up and stopped at the normal state. `None`: `tempK`.
+- `bdg_gap_file`, `bdg_gap_max`: Eliashberg gap (no extension) used instead of `gap_sym`, and its maximum on the Fermi surface [eV].
+- `bdg_eps`, `bdg_itemax`: convergence (gap on all bonds, and the filling) and iteration limit.
+- `bdg_ewin`, `bdg_eta`: energy window $plus.minus$`bdg_ewin` and broadening [eV] of the spectra; `None`: 6 and 0.1 times the gap.
+
+*Output* (maps and spectra at the lowest temperature)
+
+- `bdg_temp.dat`: mean and smallest gap, $mu$ and filling against temperature.
+- `bdg_gap.dat`: gap, filling, LDOS at $E=0$ and the gap on each bond, per site. "Gap" is the component of the initial symmetry, normalized to $|Delta_(i j)|$ of the strongest pair (nearest-neighbour $d$ wave: $Delta$ in $Delta(bold(k)) = 2 Delta (cos k_x - cos k_y)$).
+- `bdg_dos.dat`, `bdg_levels.dat`: density of states, and the low-energy levels with the number of sites they cover and their weight on the impurities.
+- `bdg_impurity.npz`, `bdg_impurity.png`, `bdg_spectrum.png`: all data, figure, unfolded spectral function.
+
+#detail[
+The matrix dimension is $2 N_"cell" N_"orb"$ and the time grows with its cube. Results depend on the size unless the level spacing of the supercell (about $2 pi planck.reduce v_F$ over its length) is well below the gap: check by changing `imp_cell`. $H$ must be spin independent (no SOC, field or magnetic impurity) in an orthogonal basis (`ftype` 0-2). There is no average over random placements: repeat with other `imp_seed`.
 ]
 
 = Color Plot Settings (`color_option`)
@@ -931,7 +974,7 @@ Parameters for the quasiclassical Eilenberger solvers.
   columns: (auto, auto, 1fr),
   [*Variable*], [*Type / Default*], [*Description*],
   [`eil_method`], [`'normalization'`], [(option=24) $(g, f)$ solver route: `'normalization'` (fast) or `'riccati'` (matches inhomogeneous kernel).],
-  [`eil_find_tc`, etc.], [`False`], [(option=24) Sub-mode flags: `eil_find_tc`, `eil_imp_sweep` (+ `eil_imp_list`), `eil_pauli`, `eil_spin`, `eil_lambda`, `eil_fs`, `eil_free_energy`.],
+  [`eil_find_tc`, etc.], [`False`], [(option=24) Sub-mode flags: `eil_find_tc`, `eil_imp_sweep` (+ `eil_imp_list`), `eil_pauli`, `eil_fflo`, `eil_spin`, `eil_lambda`, `eil_fs`, `eil_free_energy`.],
   [`eil_surf_beta`], [float / `0.7854`], [(option=25) Surface orientation [rad]: $0 = [100]$, $pi\/4 approx 0.785 = [110]$ ($d$-wave ZEBS).],
   [`eil_surf_dvector`], [bool / `False`], [(option=25) Self-consistent triplet d-vector surface texture.],
   [`eil_dvec_subratio`], [float / `0.9`], [Subdominant/dominant coupling ratio for d-vector textures ($tilde 0.85$ bulk threshold).],

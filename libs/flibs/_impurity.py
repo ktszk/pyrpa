@@ -6,7 +6,7 @@ import libs.flibs._loader as _loader
 # Public API of this submodule; keeps `from ._x import *` in __init__.py from
 # re-exporting numpy, scipy, ctypes and the sibling packages imported above.
 __all__ = [
-    'gen_imp_ham', 'dft_imp_ham', 'get_imp_spectrum', 'solve_cpa'
+    'gen_imp_ham', 'gen_bdg_ham', 'dft_imp_ham', 'get_imp_spectrum', 'solve_cpa'
 ]
 
 # --- ctypes signatures: set once at import.
@@ -24,6 +24,13 @@ _loader._lib.gen_imp_ham.argtypes = [
     ctypes.POINTER(ctypes.c_int64), ctypes.POINTER(ctypes.c_int64)            # Nr, Norb
 ]
 _loader._lib.gen_imp_ham.restype = None
+_loader._lib.gen_bdg_ham.argtypes = [
+    _loader.f_array(np.complex128),  # ham_bdg (out)
+    _loader.f_array(np.complex128),  # ham_imp
+    _loader.f_array(np.complex128),  # gap_imp
+    ctypes.POINTER(ctypes.c_int64), ctypes.POINTER(ctypes.c_int64)            # Nsite, Norb
+]
+_loader._lib.gen_bdg_ham.restype = None
 _loader._lib.get_dft_imp_ham.argtypes = [
     _loader.c_array(np.complex128),  # ham_k (out)
     _loader.c_array(np.complex128),  # ham_imp
@@ -80,6 +87,26 @@ def gen_imp_ham(rvec: np.ndarray, ham_r: np.ndarray, ham_i: np.ndarray, ham_ri: 
                              _loader.i64(Nimp), _loader.i64(Nsite),
                              _loader.i64(Nr), _loader.i64(Norb))
     return ham_imp
+
+
+def gen_bdg_ham(ham: np.ndarray, gap: np.ndarray, Norb: int = 1) -> np.ndarray:
+    """
+    @brief Real-space Bogoliubov-de Gennes matrix [[H, D], [D^+, -H*]] of a supercell in the basis
+    (c_up, c^+_down), for a spin-independent H.  Passed in Fortran order: a C-ordered buffer would
+    silently exchange D and D^+.
+    @param  ham: supercell Hamiltonian with mu subtracted [N, N], N = Norb*Nsite
+    @param  gap: gap D_ij = Delta(i up, j down) [N, N]
+    @param Norb: orbitals per site
+    @return ham_bdg: [2N, 2N] complex128, Fortran-ordered
+    """
+    N = len(ham)
+    if np.shape(ham) != (N, N) or np.shape(gap) != (N, N) or N % Norb:
+        raise ValueError(f'gen_bdg_ham: H {np.shape(ham)} and gap {np.shape(gap)} must be square of the same '
+                         f'size, a multiple of Norb={Norb}')
+    ham_bdg = np.empty((2*N, 2*N), dtype=np.complex128, order='F')
+    _loader._lib.gen_bdg_ham(ham_bdg, np.asfortranarray(ham, dtype=np.complex128),
+                             np.asfortranarray(gap, dtype=np.complex128), _loader.i64(N//Norb), _loader.i64(Norb))
+    return ham_bdg
 
 
 def dft_imp_ham(ham_imp: np.ndarray, klist: np.ndarray, rlist: np.ndarray) -> np.ndarray:
